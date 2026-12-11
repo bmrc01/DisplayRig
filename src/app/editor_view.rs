@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::ensure;
-use gpui::{DragMoveEvent, Point, point};
+use gpui::{ClickEvent, DragMoveEvent, Point, anchored, deferred, point};
 
 use super::dropdown::Dropdown;
 use super::theme::page_title;
@@ -629,14 +629,25 @@ impl Panel {
                         el.child(theme.muted().child("Disconnected"))
                     })
                     .when(!self.busy, |el| {
+                        let menu_target = target.clone();
                         el.tab_index(0)
+                            .on_mouse_up(
+                                gpui::MouseButton::Right,
+                                cx.listener(
+                                    move |panel, event: &gpui::MouseUpEvent, window, cx| {
+                                        panel.open_display_menu(
+                                            &menu_target,
+                                            event.position,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ),
+                            )
                             .cursor_move()
                             .focus_visible(move |el| el.border_color(theme.text))
-                            .on_click(cx.listener(move |panel, _, _, cx| {
-                                if let Some(editor) = panel.editor.as_mut() {
-                                    editor.select(&target);
-                                    cx.notify();
-                                }
+                            .on_click(cx.listener(move |panel, event: &ClickEvent, window, cx| {
+                                panel.select_display(&target, event, window, cx);
                             }))
                             .on_drag(DisplayDrag::new(id), drag_ghost(name, theme))
                     })
@@ -663,12 +674,11 @@ impl Panel {
             .flex_col()
             .gap_2()
             .child(heading("Arrangement"))
-            .child(
-                theme
-                    .muted()
-                    .child("Drag displays to arrange them. Edges snap together."),
-            )
+            .child(theme.muted().child(
+                "Right-click a display for options. Drag to arrange displays. Edges snap together.",
+            ))
             .child(surface)
+            .children(self.display_menu(editor, theme, cx))
             .children(
                 editor
                     .draft
@@ -681,19 +691,165 @@ impl Panel {
                     })
                     .map(|id| {
                         let target = id.clone();
-                        theme.button(
-                            (ElementId::from(id.clone()), "unplaced"),
-                            &self.display_name(id),
-                            !self.busy,
-                            cx.listener(move |panel, _, _, cx| {
-                                if let Some(editor) = panel.editor.as_mut() {
-                                    editor.select(&target);
-                                    cx.notify();
-                                }
-                            }),
-                        )
+                        let menu_target = target.clone();
+                        theme
+                            .button(
+                                (ElementId::from(id.clone()), "unplaced"),
+                                &self.display_name(id),
+                                !self.busy,
+                                cx.listener(move |panel, event: &ClickEvent, window, cx| {
+                                    panel.select_display(&target, event, window, cx);
+                                }),
+                            )
+                            .when(!self.busy, |el| {
+                                el.on_mouse_up(
+                                    gpui::MouseButton::Right,
+                                    cx.listener(
+                                        move |panel, event: &gpui::MouseUpEvent, window, cx| {
+                                            panel.open_display_menu(
+                                                &menu_target,
+                                                event.position,
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    ),
+                                )
+                            })
                     }),
             )
+    }
+
+    fn select_display(
+        &mut self,
+        id: &str,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(event, ClickEvent::Mouse(_)) {
+            if let Some(editor) = self.editor.as_mut() {
+                editor.select(id);
+                cx.notify();
+            }
+        } else {
+            self.open_display_menu(id, event.position(), window, cx);
+        }
+    }
+
+    fn open_display_menu(
+        &mut self,
+        id: &str,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_dropdown(window, cx);
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        editor.select(id);
+        let first = usize::from(
+            editor.draft.primary() == Some(id) || editor.draft.layout[id].mode.is_none(),
+        );
+        self.toggle_dropdown("Display actions", 2, first, window, cx);
+        if let Some(menu) = self.dropdown.as_mut() {
+            menu.display_position = Some(position);
+        }
+    }
+
+    fn display_menu(
+        &self,
+        editor: &Editor,
+        theme: Theme,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let menu = self.dropdown.as_ref()?;
+        let position = menu.display_position?;
+        let id = editor.draft.selected.as_deref()?;
+        let settings = editor.draft.layout.get(id)?;
+        let primary = settings.mode.is_some_and(DesktopMode::is_primary);
+        let main_id = id.to_owned();
+        let disable_id = id.to_owned();
+
+        let can_set_main = !primary && !self.busy && settings.mode.is_some();
+        let can_disable = editor.draft.layout.len() > 1 && !self.busy;
+        let list = theme
+            .combo_list("display-actions", "Display actions")
+            .w(px(200.))
+            .on_key_down(
+                cx.listener(move |panel, event: &gpui::KeyDownEvent, window, cx| {
+                    let Some(menu) = panel.dropdown.as_ref() else {
+                        return;
+                    };
+                    let index = match event.keystroke.key.as_str() {
+                        "up" | "home" if can_set_main => 0,
+                        "down" | "end" if can_disable => 1,
+                        _ => return,
+                    };
+                    window.focus(&menu.options[index], cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .shadow_md()
+            .occlude()
+            .on_mouse_down_out(cx.listener(|panel, _, window, cx| {
+                panel.dismiss_dropdown(window, cx);
+            }))
+            .child(
+                theme
+                    .combo_option(
+                        "primary",
+                        false,
+                        can_set_main,
+                        cx.listener(move |panel, _, window, cx| {
+                            panel.dismiss_dropdown(window, cx);
+                            if let Some(editor) = panel.editor.as_mut() {
+                                editor.draft.make_primary(&main_id);
+                                editor.replace_main = false;
+                                panel.status.clear();
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .track_focus(&menu.options[0])
+                    .child("Set as main display"),
+            )
+            .child(
+                theme
+                    .combo_option(
+                        "disable",
+                        false,
+                        can_disable,
+                        cx.listener(move |panel, _, window, cx| {
+                            panel.dismiss_dropdown(window, cx);
+                            if let Some(editor) = panel.editor.as_mut() {
+                                if editor.draft.primary() == Some(disable_id.as_str())
+                                    && !editor.draft.layout.iter().any(|(other, mode)| {
+                                        other != &disable_id
+                                            && mode.mode.is_some_and(DesktopMode::is_primary)
+                                    })
+                                {
+                                    editor.replace_main = true;
+                                } else {
+                                    match editor.disable(&disable_id) {
+                                        Ok(()) => panel.status.clear(),
+                                        Err(error) => panel.report_error(error),
+                                    }
+                                }
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .track_focus(&menu.options[1])
+                    .child("Disable"),
+            );
+        Some(deferred(
+            anchored()
+                .position(position)
+                .snap_to_window_with_margin(px(8.))
+                .child(list),
+        ))
     }
 
     fn disabled_displays(&self, editor: &Editor, theme: Theme, cx: &Context<Self>) -> Div {
@@ -766,9 +922,6 @@ impl Panel {
         let Some(settings) = editor.draft.layout.get(id) else {
             return div();
         };
-        let primary = settings.mode.is_some_and(DesktopMode::is_primary);
-        let main_id = id.to_owned();
-        let disable_id = id.to_owned();
         let (orientation, resolution, refresh) = mode_options(editor, id, *settings);
         let mut scales = self
             .displays
@@ -793,58 +946,9 @@ impl Panel {
                     .map(|percent| (format!("{percent}%"), Change::Scale(Some(percent)))),
             )
             .collect();
-        let mut section = theme.card().child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .flex_wrap()
-                .gap_2()
-                .child(heading(&self.display_name(id)))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(theme.button(
-                            "primary",
-                            if primary { "Main display" } else { "Make main" },
-                            !primary && !self.busy && settings.mode.is_some(),
-                            cx.listener(move |panel, _, _, cx| {
-                                if let Some(editor) = panel.editor.as_mut() {
-                                    editor.draft.make_primary(&main_id);
-                                    editor.replace_main = false;
-                                    panel.status.clear();
-                                    cx.notify();
-                                }
-                            }),
-                        ))
-                        .child(theme.button(
-                            "disable",
-                            "Disable",
-                            editor.draft.layout.len() > 1 && !self.busy,
-                            cx.listener(move |panel, _, _, cx| {
-                                if let Some(editor) = panel.editor.as_mut() {
-                                    if editor.draft.primary() == Some(disable_id.as_str())
-                                        && !editor.draft.layout.iter().any(|(other, mode)| {
-                                            other != &disable_id
-                                                && mode.mode.is_some_and(DesktopMode::is_primary)
-                                        })
-                                    {
-                                        editor.replace_main = true;
-                                    } else {
-                                        match editor.disable(&disable_id) {
-                                            Ok(()) => panel.status.clear(),
-                                            Err(error) => panel.report_error(error),
-                                        }
-                                    }
-                                    cx.notify();
-                                }
-                            }),
-                        )),
-                ),
-        );
-        if editor.replace_main {
-            section = section
+        let section = editor.replace_main.then(|| {
+            theme
+                .card()
                 .child(
                     theme
                         .muted()
@@ -893,8 +997,8 @@ impl Panel {
                                 }
                             }),
                         )),
-                );
-        }
+                )
+        });
         let controls = [
             (
                 "\u{e7ad}",
@@ -934,7 +1038,7 @@ impl Panel {
             .flex()
             .flex_col()
             .gap_1()
-            .child(section)
+            .children(section)
             .children(controls.into_iter().map(|(glyph, label, value, options)| {
                 let target = id.to_owned();
                 let control = Dropdown {

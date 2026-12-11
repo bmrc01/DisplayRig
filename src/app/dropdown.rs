@@ -24,7 +24,8 @@ pub(super) struct Dropdown<T> {
 pub(super) struct OpenDropdown {
     label: &'static str,
     trigger: Option<FocusHandle>,
-    options: Vec<FocusHandle>,
+    pub(super) options: Vec<FocusHandle>,
+    pub(super) display_position: Option<gpui::Point<Pixels>>,
     scroll: Scrollbar,
 }
 
@@ -40,7 +41,7 @@ impl Panel {
         true
     }
 
-    fn toggle_dropdown(
+    pub(super) fn toggle_dropdown(
         &mut self,
         label: &'static str,
         count: usize,
@@ -66,6 +67,7 @@ impl Panel {
         window.focus(&options[selected], cx);
         self.dropdown = Some(OpenDropdown {
             label,
+            display_position: None,
             trigger,
             options,
             scroll,
