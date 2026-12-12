@@ -46,4 +46,5 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [profile.release]
 lto = "thin"
+opt-level = "z"
 strip = "debuginfo"
