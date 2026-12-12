@@ -34,6 +34,7 @@ mod editor_view;
 mod navigation;
 #[cfg(test)]
 mod performance;
+mod welcome;
 #[cfg(not(test))]
 use crate::displays as switch_io;
 #[cfg(test)]
@@ -68,11 +69,11 @@ static APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
     ))
 });
 
-pub(crate) fn run() {
+pub(crate) fn run(first_run: bool) {
     gpui_platform::application()
         .with_windowing(WindowingRequest::Headless)
         .with_quit_mode(QuitMode::Explicit)
-        .run(|cx| {
+        .run(move |cx| {
             fluent_gpui::bind_text_box_keys(cx);
             cx.bind_keys([
                 KeyBinding::new("tab", NextControl, None),
@@ -186,6 +187,24 @@ pub(crate) fn run() {
             .detach();
             cx.spawn(async move |cx| {
                 let _icon = icon;
+                if first_run {
+                    let awakened = cx
+                        .update(|cx| {
+                            cx.request_windowing(WindowingRequest::Windowed(
+                                GraphicalEnvironment::detect(),
+                            ))
+                        })
+                        .await;
+                    let result = awakened.and_then(|_| cx.update(welcome::open));
+                    if let Err(error) = result {
+                        eprintln!("Could not open DisplayRig welcome window: {error:#}");
+                        cx.update(|cx| {
+                            if cx.windows().is_empty() {
+                                cx.request_windowing(WindowingRequest::Headless).detach();
+                            }
+                        });
+                    }
+                }
                 while let Ok(command) = commands.recv().await {
                     let command = match command {
                         Command::Shortcut(id, chord) => {
@@ -2058,3 +2077,14 @@ mod fluent_integration {
 
 #[cfg(debug_assertions)]
 pub(crate) use fluent_integration::smoke as fluent_smoke;
+
+pub(crate) fn preview_welcome(theme: &str) {
+    let choice = match theme {
+        "light" => ThemeChoice::Light,
+        "dark" => ThemeChoice::Dark,
+        _ => ThemeChoice::System,
+    };
+    gpui_platform::application().run(move |cx| {
+        welcome::open_with_theme(choice, cx).expect("open welcome preview");
+    });
+}

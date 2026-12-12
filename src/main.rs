@@ -41,6 +41,15 @@ fn main() {
         popover::frame_benchmark();
         return;
     }
+    if let Some(theme) = std::env::args().find_map(|arg| {
+        if arg == "--welcome-preview" {
+            return Some(String::new());
+        }
+        arg.strip_prefix("--welcome-preview=").map(str::to_owned)
+    }) {
+        app::preview_welcome(&theme);
+        return;
+    }
     if std::env::args().any(|arg| arg == "--settings-preview") {
         app::preview_settings();
         return;
@@ -50,15 +59,17 @@ fn main() {
         return;
     }
     let instance = tray::acquire_instance();
+    let mut first_run = false;
     velopack::VelopackApp::build()
         .set_auto_apply_on_startup(matches!(&instance, Ok(Some(_))))
+        .on_first_run(|_| first_run = true)
         .on_before_uninstall_fast_callback(|_| {
             let _ = startup::set_enabled(false);
         })
         .run();
 
     match instance {
-        Ok(Some(_instance)) => tray::run(),
+        Ok(Some(_instance)) => tray::run(first_run),
         Ok(None) => {}
         Err(error) => tray::show_error(&format!("Could not run DisplayRig.\n\n{error:#}")),
     }

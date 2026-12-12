@@ -51,10 +51,10 @@ pub(crate) fn acquire_instance() -> Result<Option<OwnedHandle>> {
     Ok((!already_running).then_some(instance))
 }
 
-pub(crate) fn run() {
+pub(crate) fn run(first_run: bool) {
     // SAFETY: This requests physical coordinates before creating any UI windows.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    crate::app::run();
+    crate::app::run(first_run);
 }
 
 pub(crate) fn show_error(message: &str) {
