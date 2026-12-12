@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 & (Join-Path $PSScriptRoot 'export-winui-radio-button.ps1') -Check
 & (Join-Path $PSScriptRoot 'export-winui-animated-tracks.ps1') -Check
 & (Join-Path $PSScriptRoot 'export-winui-controls.ps1') -Check
+& (Join-Path $PSScriptRoot 'export-winui-progress.ps1') -Check
 & (Join-Path $PSScriptRoot 'export-winui-title-bar.ps1') -Check
 & (Join-Path $PSScriptRoot 'export-winui-materials.ps1') -Check
 & (Join-Path $PSScriptRoot 'export-winui-scrollbar.ps1') -Check

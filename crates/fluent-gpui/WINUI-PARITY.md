@@ -348,3 +348,7 @@ Port targets [SettingsCard](https://github.com/CommunityToolkit/Windows/blob/432
 SettingsCard uses the Toolkit's right, left and vertical placement, 476/286 DIP breakpoints and passive/clickable variants. SettingsExpander composes a card header and item styles with optional header/footer slots; GPUI uses a measured clip and layout height with the 333 ms open/167 ms close source curves.
 
 Limits: no arbitrary XAML data templates or UI Automation provider parity, no system high-contrast palette or RTL mirroring, and no pixel-by-pixel native comparison.
+
+## Indeterminate progress
+
+`tools/export-winui-progress.ps1` reads the storyboard from `ProgressBar.xaml` and the indicator proportions and offsets from `ProgressBar.cpp` at the pinned WinUI revision. The two tracks use the shared Bézier sampler. Reduced motion freezes the first indicator near the center. Paused and error storyboards are outside this implementation.

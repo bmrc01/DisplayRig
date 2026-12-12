@@ -125,6 +125,7 @@ pub struct MenuFlyout {
     light: bool,
     invoked: Invoked,
     context_trigger: Option<AnyElement>,
+    context_button: Option<(crate::Button, Box<dyn FnOnce(crate::Button) -> AnyElement>)>,
     context_requested: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     native_acrylic: bool,
     icons: MenuIcons,
@@ -144,6 +145,7 @@ impl MenuFlyout {
             light: false,
             invoked: Rc::new(invoked),
             context_trigger: None,
+            context_button: None,
             context_requested: None,
             native_acrylic: false,
             icons: MenuIcons::default(),
@@ -168,6 +170,20 @@ impl MenuFlyout {
         self.context_trigger = Some(trigger.into_any_element());
         self
     }
+    /// Share one menu between a visible action button and the surrounding
+    /// context area (right click or Shift+F10).
+    pub fn context_with_button<E: IntoElement + 'static>(
+        mut self,
+        button: crate::Button,
+        content: impl FnOnce(crate::Button) -> E + 'static,
+    ) -> Self {
+        self.context_button = Some((
+            button,
+            Box::new(move |button| content(button).into_any_element()),
+        ));
+        self
+    }
+
     pub fn on_context_requested(
         mut self,
         handler: impl Fn(&mut Window, &mut App) + 'static,
@@ -229,7 +245,34 @@ impl RenderOnce for MenuFlyout {
 
         let pointer_requested = self.context_requested.clone();
         let keyboard_requested = self.context_requested;
-        let context_mode = self.context_trigger.is_some();
+        let context_trigger = self
+            .context_button
+            .map(|(button, content)| {
+                let action_state = state.clone();
+                #[cfg(windows)]
+                let native = native_button.clone();
+                content(
+                    button
+                        .customize(move |root| root.aria_expanded(open))
+                        .on_click(move |_, window, cx| {
+                            let bounds = action_state.borrow().bounds;
+                            let Some(bounds) = bounds else { return };
+                            let origin = point(bounds.right() - px(208.), bounds.bottom() + px(8.));
+                            #[cfg(windows)]
+                            if let Some(menu) = &native {
+                                let focus = action_state.borrow().trigger.clone();
+                                if menu.open(origin, true, focus, window, cx) {
+                                    return;
+                                }
+                            }
+                            action_state
+                                .borrow_mut()
+                                .show(first, Some(origin), window, cx);
+                        }),
+                )
+            })
+            .or(self.context_trigger);
+        let context_mode = context_trigger.is_some();
         let start_context = state.clone();
         let key_context = state.clone();
         div()
@@ -244,7 +287,7 @@ impl RenderOnce for MenuFlyout {
                     .relative()
                     .aria_label(self.label.clone())
                     .aria_expanded(open)
-                    .when_some(self.context_trigger, |e, content| {
+                    .when_some(context_trigger, |e, content| {
                         e.role(Role::Group)
                             .aria_keyshortcuts("Shift+F10")
                             .focus_visible(move |el| el.rounded(px(4.)).border_color(fg).border_1())

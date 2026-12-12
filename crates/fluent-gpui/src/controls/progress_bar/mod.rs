@@ -2,12 +2,27 @@ use crate::generated::control_resources::{PROGRESS_FILL_H, PROGRESS_TRACK_H, sur
 use crate::primitives::colors::system_fallback_accent;
 use gpui::{App, ElementId, IntoElement, Rgba, Role, SharedString, Window, div, prelude::*, px};
 
-/// Determinate progress, based on the default WinUI track/fill geometry.
+use crate::generated::progress::{CYCLE, TRACKS};
+use crate::primitives::motion::bezier;
+use std::time::Instant;
+
+fn indicators(seconds: f32) -> [(f32, f32); 2] {
+    TRACKS.map(|(width, from, to, start, end, [x1, y1, x2, y2])| {
+        let t = bezier(
+            (seconds % CYCLE - start) / (end - start),
+            (x1, y1),
+            (x2, y2),
+        );
+        (width * (from + (to - from) * t), width)
+    })
+}
+
+/// WinUI determinate and indeterminate progress, with a static reduced-motion state.
 #[derive(IntoElement)]
 pub struct ProgressBar {
     id: ElementId,
     label: SharedString,
-    percent: f32,
+    percent: Option<f32>,
     light: bool,
     accent: Option<Rgba>,
 }
@@ -16,9 +31,15 @@ impl ProgressBar {
         Self {
             id: id.into(),
             label: label.into(),
-            percent,
+            percent: Some(percent),
             light: false,
             accent: None,
+        }
+    }
+    pub fn indeterminate(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            percent: None,
+            ..Self::new(id, label, 0.)
         }
     }
     pub fn light_theme(mut self, light: bool) -> Self {
@@ -31,9 +52,40 @@ impl ProgressBar {
     }
 }
 impl RenderOnce for ProgressBar {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let percent = if self.percent.is_finite() {
-            self.percent.clamp(0., 100.)
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let accent = self
+            .accent
+            .unwrap_or_else(|| system_fallback_accent(self.light));
+        let Some(percent) = self.percent else {
+            let seconds = if cx.reduce_motion() {
+                CYCLE * 0.375
+            } else {
+                let start = window.use_keyed_state(self.id.clone(), cx, |_, _| Instant::now());
+                window.request_animation_frame();
+                start.read(cx).elapsed().as_secs_f32()
+            };
+            return div()
+                .id(self.id)
+                .role(Role::ProgressIndicator)
+                .aria_label(self.label)
+                .relative()
+                .overflow_hidden()
+                .flex_shrink_0()
+                .w_full()
+                .h(px(PROGRESS_FILL_H))
+                .children(indicators(seconds).map(|(left, width)| {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(gpui::relative(left))
+                        .w(gpui::relative(width))
+                        .h_full()
+                        .rounded_full()
+                        .bg(accent)
+                }));
+        };
+        let percent = if percent.is_finite() {
+            percent.clamp(0., 100.)
         } else {
             0.
         };
@@ -67,9 +119,17 @@ impl RenderOnce for ProgressBar {
                     .h_full()
                     .rounded_full()
                     .w(gpui::relative(percent / 100.))
-                    .bg(self
-                        .accent
-                        .unwrap_or_else(|| system_fallback_accent(self.light))),
+                    .bg(accent),
             )
     }
+}
+
+#[test]
+fn staggered_tracks_loop_and_stay_within_their_keyframes() {
+    assert_eq!(indicators(0.), indicators(CYCLE));
+    let middle = indicators(0.75);
+    assert!((middle[0].0 - 0.4).abs() < 0.001);
+    assert_eq!(middle[1], indicators(0.)[1]);
+    assert!(indicators(1.5)[0].0 >= 1.);
+    assert!(indicators(1.5)[1].0 < 1.);
 }

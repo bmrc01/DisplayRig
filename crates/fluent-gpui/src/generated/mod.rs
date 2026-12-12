@@ -8,6 +8,7 @@ pub(crate) mod radio_button;
 #[cfg(test)]
 pub(crate) mod navigation_cases;
 pub(crate) mod navigation_tokens;
+pub(crate) mod progress;
 pub(crate) mod scrollbar;
 pub(crate) mod title_bar;
 pub(crate) mod toolkit_settings;
