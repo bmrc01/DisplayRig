@@ -16,7 +16,7 @@ use crate::profiles::{
 
 mod brightness_control;
 mod scaling;
-pub(crate) use brightness_control::BrightnessControl;
+pub(crate) use brightness_control::{BrightnessControl, PowerControl};
 pub(crate) use scaling::SCALE_PERCENTAGES;
 use scaling::Scaling;
 
@@ -33,6 +33,7 @@ pub(crate) struct Display {
     scaling: Option<Scaling>,
     pub brightness: Option<u32>,
     pub brightness_control: Option<Arc<BrightnessControl>>,
+    pub power_control: Option<Arc<PowerControl>>,
 }
 
 impl Display {
@@ -43,6 +44,26 @@ impl Display {
             &SCALE_PERCENTAGES
         }
     }
+}
+
+// Fixtures are used only by the isolated popover preview; no monitor I/O.
+pub(crate) fn preview_displays() -> Vec<Display> {
+    [
+        ("preview-1", "Dell UltraSharp", 70),
+        ("preview-2", "Laptop display", 45),
+    ]
+    .into_iter()
+    .map(|(id, name, level)| Display {
+        id: id.into(),
+        name: name.into(),
+        active: true,
+        settings: DisplaySettings::default(),
+        scaling: None,
+        brightness: Some(level),
+        brightness_control: None,
+        power_control: None,
+    })
+    .collect()
 }
 
 pub(crate) struct Snapshot {
@@ -187,6 +208,27 @@ pub(crate) fn scan() -> Result<Snapshot> {
     let topology = enumerate(QDC_ALL_PATHS)?;
     let active = topology.active_layout().ok();
     let mut displays = topology.displays;
+    // Power capability probing is independent of brightness enumeration.
+    for (display, paths) in displays.values_mut() {
+        if !display.active {
+            continue;
+        }
+        if let Some(path) = paths.iter().find(|path| path.flags & PATH_ACTIVE != 0) {
+            let unique = topology
+                .active_paths
+                .iter()
+                .filter(|(endpoint, _)| *endpoint == source(path))
+                .count()
+                == 1;
+            if unique {
+                display.power_control = display
+                    .settings
+                    .mode
+                    .and_then(|mode| PowerControl::discover(path, mode, &display.id))
+                    .map(Arc::new);
+            }
+        }
+    }
     for device in brightness_devices().flatten() {
         let Ok(id) = device.device_path() else {
             continue;
@@ -619,6 +661,7 @@ fn enumerate(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Result<DisplayPaths> {
                     scaling: None,
                     brightness: None,
                     brightness_control: None,
+                    power_control: None,
                 },
                 Vec::new(),
             )

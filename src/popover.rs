@@ -28,6 +28,8 @@ pub(crate) struct Popover {
     focus: FocusHandle,
     scrollbar: Scrollbar,
     send: Sender<Command>,
+    mock: bool,
+    mock_message: Option<String>,
 }
 
 pub(crate) fn open(
@@ -42,12 +44,27 @@ pub(crate) fn open(
     let (display_id, bounds) =
         placement(anchor, rows, cx).map_or((None, fallback), |(id, bounds)| (Some(id), bounds));
 
+    open_at(bounds, display_id, controls, send, false, cx)
+}
+
+fn open_at(
+    bounds: Bounds<Pixels>,
+    display_id: Option<DisplayId>,
+    controls: Entity<Panel>,
+    send: Sender<Command>,
+    mock: bool,
+    cx: &mut App,
+) -> anyhow::Result<WindowHandle<Popover>> {
     let handle = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: None,
-            kind: WindowKind::PopUp,
-            show: false,
+            kind: if mock {
+                WindowKind::Normal
+            } else {
+                WindowKind::PopUp
+            },
+            show: mock,
             display_id,
             window_background: WINDOW_BACKDROP,
             is_resizable: false,
@@ -63,8 +80,8 @@ pub(crate) fn open(
                 cx.observe(&controls, |_, _, cx| cx.notify()).detach();
                 cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                     .detach();
-                cx.observe_window_activation(window, |_, window, _| {
-                    if !window.is_window_active() {
+                cx.observe_window_activation(window, move |_, window, _| {
+                    if !mock && !window.is_window_active() {
                         window.remove_window();
                     }
                 })
@@ -74,12 +91,63 @@ pub(crate) fn open(
                     focus,
                     scrollbar: Scrollbar::default(),
                     send,
+                    mock,
+                    mock_message: None,
                 }
             })
         },
     )?;
-    handle.update(cx, |_, window, _| window.activate_window())?;
+    handle.update(cx, |_, window, _| {
+        if mock {
+            if let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window) {
+                if let raw_window_handle::RawWindowHandle::Win32(handle) = handle.as_raw() {
+                    // Show only the isolated preview window.
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                            windows::Win32::Foundation::HWND(handle.hwnd.get() as _),
+                            windows::Win32::UI::WindowsAndMessaging::SW_SHOW,
+                        );
+                    }
+                }
+            }
+        }
+        window.activate_window()
+    })?;
     Ok(handle)
+}
+
+/// Standalone UI preview: no tray, display enumeration, or power commands.
+pub(crate) fn preview() {
+    gpui_platform::application().run(|cx| {
+        let controls = cx.new(|_| Panel::preview_panel());
+        let (send, _) = async_channel::unbounded();
+        let bounds = Bounds::centered(None, size(px(WIDTH), height(2)), cx);
+        open_at(bounds, None, controls, send, true, cx).expect("open preview");
+    });
+}
+
+fn monitor_off_icon() -> gpui::Div {
+    icon("\u{ea14}", 16.)
+}
+
+const POWER_WARNING: &str = "The physical power button may be needed to turn it back on.";
+
+struct PopoverTooltip(Theme, String);
+
+impl Render for PopoverTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(self.0.stroke)
+            .bg(self.0.surface)
+            .text_color(self.0.text)
+            .text_size(px(12.))
+            .max_w(px(280.))
+            .child(self.1.clone())
+    }
 }
 
 fn height(rows: usize) -> Pixels {
@@ -155,6 +223,33 @@ impl Render for Popover {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_window(window, self.controls.read(cx).theme_choice);
         let send = self.send.clone();
+        let mock = self.mock;
+        let mock_view = cx.entity().downgrade();
+        let mock_message = self.mock_message.clone();
+        let panel_view = self.controls.downgrade();
+        let ready = self.controls.read(cx).power_ready();
+        let supported = self
+            .controls
+            .read(cx)
+            .active_displays()
+            .filter(|d| d.power_control.is_some())
+            .count();
+        let total = self.controls.read(cx).active_displays().count();
+        let supported = if mock { 1 } else { supported };
+        let global_enabled = ready && supported > 0;
+        let global_label = if supported == 0 {
+            "No active monitors support power off".into()
+        } else if !ready {
+            "Turn off monitors is temporarily unavailable".into()
+        } else if supported == total {
+            format!("Turn off all monitors. {POWER_WARNING}")
+        } else {
+            format!(
+                "Turn off monitors ({supported} of {total}). Unsupported monitors stay on. {POWER_WARNING}"
+            )
+        };
+        let global_tooltip = global_label.clone();
+        let global_panel = self.controls.downgrade();
         let rows = self.controls.update(cx, |panel, cx| {
             div()
                 .id("active-displays")
@@ -164,6 +259,24 @@ impl Render for Popover {
                 .px_4()
                 .gap(px(ROW_GAP))
                 .children(panel.active_displays().map(|display| {
+                    let view = mock_view.clone();
+                    let panel_view = panel_view.clone();
+                    let id = display.id.clone();
+                    let can_turn_off = if mock {
+                        display.id == "preview-1"
+                    } else {
+                        display.power_control.is_some()
+                    };
+                    let enabled = ready && can_turn_off;
+                    let name = display.name.clone();
+                    let label = if !can_turn_off {
+                        format!("{name} does not support power off")
+                    } else if !ready {
+                        format!("Turn off {name} is temporarily unavailable")
+                    } else {
+                        format!("Turn off {name}. {POWER_WARNING}")
+                    };
+                    let tooltip = label.clone();
                     let row = div()
                         .flex()
                         .flex_col()
@@ -171,7 +284,47 @@ impl Render for Popover {
                         .h(px(ROW_HEIGHT))
                         .justify_center()
                         .gap_1()
-                        .child(div().truncate().child(display.name.clone()));
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(div().truncate().child(display.name.clone()))
+                                .child(
+                                    theme
+                                        .styled_button(
+                                            gpui::SharedString::from(format!(
+                                                "monitor-off-{}",
+                                                display.id
+                                            )),
+                                            ButtonStyle::Subtle,
+                                            enabled,
+                                            move |_, _, cx| {
+                                                if mock {
+                                                    let _ = view.update(cx, |popover, cx| {
+                                                        popover.mock_message = Some(
+                                                            "Preview: individual action only"
+                                                                .into(),
+                                                        );
+                                                        cx.notify();
+                                                    });
+                                                } else {
+                                                    let _ = panel_view.update(cx, |panel, cx| {
+                                                        panel.power_off(Some(id.clone()), cx)
+                                                    });
+                                                }
+                                            },
+                                        )
+                                        .w(px(32.))
+                                        .px_0()
+                                        .aria_label(label)
+                                        .tooltip(move |_, cx| {
+                                            cx.new(|_| PopoverTooltip(theme, tooltip.clone()))
+                                                .into()
+                                        })
+                                        .child(monitor_off_icon()),
+                                ),
+                        );
                     if let Some(level) = display.brightness {
                         row.child(
                             div()
@@ -221,7 +374,16 @@ impl Render for Popover {
                     .px_4()
                     .text_size(px(18.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Brightness"),
+                    .child("Brightness")
+                    .when_some(mock_message, |el, message| {
+                        el.child(
+                            div()
+                                .ml_auto()
+                                .text_size(px(11.))
+                                .text_color(theme.secondary)
+                                .child(message),
+                        )
+                    }),
             )
             .child(self.scrollbar.wrap(rows, theme))
             .child(
@@ -230,19 +392,52 @@ impl Render for Popover {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .justify_end()
+                    .justify_between()
                     .px_2()
                     .border_t_1()
                     .border_color(theme.stroke)
                     .bg(theme.surface)
                     .child(
                         theme
+                            .styled_button(
+                                "turn-off-all",
+                                ButtonStyle::Subtle,
+                                global_enabled,
+                                move |_, _, cx| {
+                                    if mock {
+                                        let _ = mock_view.update(cx, |popover, cx| {
+                                            popover.mock_message =
+                                                Some("Preview: global action only".into());
+                                            cx.notify();
+                                        });
+                                    } else {
+                                        let _ = global_panel
+                                            .update(cx, |panel, cx| panel.power_off(None, cx));
+                                    }
+                                },
+                            )
+                            .w(px(32.))
+                            .px_0()
+                            .aria_label(global_label)
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| PopoverTooltip(theme, global_tooltip.clone()))
+                                    .into()
+                            })
+                            .child(monitor_off_icon()),
+                    )
+                    .child(
+                        theme
                             .styled_button("settings", ButtonStyle::Subtle, true, move |_, _, _| {
                                 let _ = send.try_send(Command::Home);
                             })
-                            .child(icon("\u{e713}", 16.))
-                            .child("Display settings")
-                            .child(icon("\u{e76c}", 12.)),
+                            .w(px(32.))
+                            .px_0()
+                            .aria_label("Display settings")
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| PopoverTooltip(theme, "Display settings".into()))
+                                    .into()
+                            })
+                            .child(icon("\u{e713}", 16.)),
                     ),
             )
     }

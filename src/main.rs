@@ -33,6 +33,14 @@ fn data_dir() -> anyhow::Result<std::path::PathBuf> {
 
 #[cfg(windows)]
 fn main() {
+    if std::env::args().any(|arg| arg == "--settings-preview") {
+        app::preview_settings();
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--popover-preview") {
+        popover::preview();
+        return;
+    }
     let instance = tray::acquire_instance();
     velopack::VelopackApp::build()
         .set_auto_apply_on_startup(matches!(&instance, Ok(Some(_))))

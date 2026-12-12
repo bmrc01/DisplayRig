@@ -31,6 +31,7 @@ mod brightness;
 mod dropdown;
 mod editor_view;
 mod navigation;
+pub(crate) mod power;
 mod profile_confirmation;
 mod profile_picker;
 pub(crate) mod scrollbar;
@@ -421,6 +422,18 @@ impl TrayUi {
     }
 }
 
+pub(crate) fn preview_settings() {
+    gpui_platform::application().run(|cx| {
+        let panel = cx.new(|_| Panel {
+            page: Page::Settings,
+            preview_mock: true,
+            displays: displays::preview_displays(),
+            ..Panel::default()
+        });
+        open_panel(panel, cx).expect("open settings preview");
+    });
+}
+
 fn open_panel(panel: Entity<Panel>, cx: &mut App) -> Result<WindowHandle<Panel>> {
     let bounds = Bounds::centered(None, size(px(700. + COMPACT_PANE_WIDTH), px(670.)), cx);
     let window = cx.open_window(
@@ -524,6 +537,7 @@ fn activate_profile_popup(window: &Window) -> Result<()> {
 pub(crate) struct Panel {
     updates: Option<Entity<Updates>>,
     pub(crate) theme_choice: ThemeChoice,
+    preview_mock: bool,
     page: Page,
     navigation: Navigation,
     home_scroll: Scrollbar,
@@ -596,6 +610,14 @@ fn slider_level(area: Bounds<Pixels>, x: Pixels) -> u32 {
 }
 
 impl Panel {
+    pub(crate) fn preview_panel() -> Self {
+        Self {
+            preview_mock: true,
+            displays: displays::preview_displays(),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn active_displays(&self) -> impl Iterator<Item = &Display> {
         self.displays.iter().filter(|display| display.active)
     }
