@@ -247,11 +247,15 @@ fn open_physical_monitor(
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct PowerControl(PowerIdentity);
+pub(crate) struct PowerControl {
+    _identity: PowerIdentity,
+}
 
 impl PowerControl {
     pub(super) fn new(identity: PowerIdentity) -> Self {
-        Self(identity)
+        Self {
+            _identity: identity,
+        }
     }
 
     pub(super) fn probe(
