@@ -2,6 +2,12 @@
 
 Reference: [microsoft-ui-xaml at 68e78f2212bf](https://github.com/microsoft/microsoft-ui-xaml/tree/68e78f2212bfde7eea23c3b069b57ab6d3805852). Compare at the same theme, system accent, DPI and reduced-motion setting.
 
+The examples use [WinUI Gallery v3.0.4](https://github.com/microsoft/WinUI-Gallery/tree/v3.0.4) as their UX reference. The Gallery exporter pins the search metadata, title-bar search width and sidebar glyphs; it does not generate control implementations. Unsupported input, list and menu variants are not shown as if implemented.
+
+The Home has its own Fluent GPUI brand and hero illustration. The upstream resource links, sample thumbnails, and featured catalog are provided under the Microsoft MIT notice in `WINUI-LICENSE.txt`. GPUI implements the carousel, history, and favorites. Cards for controls not ported here lead to a clearly marked reference page. Verify the upstream data and assets with `tools/export-winui-home.ps1 -SourceDir <WinUI-Gallery-v3.0.4-checkout> -Check`.
+
+The category pages use the pinned Gallery's card metadata and thumbnails, ordered by title. Their title stays fixed over a vertically scrolling card grid. The Fluent GPUI-specific samples remain available under their own titles. The Materials page can apply Desktop Acrylic to the whole window on supported Windows versions; it does not claim that inline overlays use the system backdrop.
+
 ## Source organization
 
 Handwritten controls follow WinUI family names under `src/controls/`; single-file families may use either `family.rs` or `family/mod.rs`. CheckBox, ProgressBar, ScrollViewer, TextBox and ToolTip now use family directories. This follows the pinned source's dedicated `controls/dev/ProgressBar` and `controls/dev/NavigationView` families and shared templates in `controls/dev/CommonStyles` (including CheckBox, ScrollViewer, TextBox and ToolTip). Keep the crate-root re-exports in `src/lib.rs` stable for consumers. Handwritten implementations stay under `controls/`; exporter outputs stay under `generated/`. CommunityToolkit Settings controls have separate upstream provenance, pin and license; a future Toolkit-named handwritten/generated submodule migration is still pending and must preserve the public re-exports.

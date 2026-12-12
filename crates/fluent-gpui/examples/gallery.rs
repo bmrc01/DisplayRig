@@ -1,21 +1,11 @@
 use std::time::{Duration, Instant};
 
 use fluent_gpui::{
-    Button, ButtonTheme, ButtonVariant, ComboBox, ComboBoxItem, ComboBoxTheme, NavigationFrame,
-    NavigationTheme, NavigationView, NavigationViewEntry, NavigationViewItem, PaneDisplayMode,
-    TitleBar,
-};
-use fluent_gpui::{CheckBox, CheckState, ScrollViewer};
-use fluent_gpui::{
-    ContentDialog, DialogAction, Expander, FluentTooltip, InfoBar, InfoSeverity, ListView,
-    MenuFlyout, MenuFlyoutItem, ProgressBar, SettingsCard, SettingsContentAlignment,
-    SettingsExpander, Slider, ToggleSwitch, RadioButtons,
-};
-use fluent_gpui::{
-    MaterialTokens, NavigationPaneState, SystemMaterial, TextBox, bind_text_box_keys,
-};
-use fluent_gpui::{
+    Button, ButtonTheme, ButtonVariant, ComboBoxTheme, MaterialTokens, NavigationFrame,
+    NavigationPaneState, NavigationTheme, NavigationView, NavigationViewEntry, NavigationViewItem,
     NavigationViewItemHeader, NavigationViewItemSeparator, NavigationViewItemSeparatorOrientation,
+    PaneDisplayMode, ScrollViewer, SettingsCard, SettingsContentAlignment, SettingsExpander,
+    SystemMaterial, TextBox, TitleBar, ToggleSwitch, bind_text_box_keys,
 };
 use gpui::{
     App, Bounds, Context, Div, Font, FontFallbacks, Transformation, Window, WindowBounds,
@@ -110,10 +100,29 @@ fn settings_angle(progress: f32) -> f32 {
 #[path = "gallery/catalog.rs"]
 mod catalog;
 
+#[path = "gallery/demos.rs"]
+mod demos;
+#[path = "gallery/home.rs"]
+mod home;
+#[path = "gallery/search.rs"]
+mod search;
+#[path = "gallery/settings_page.rs"]
+mod settings_page;
+#[path = "gallery/winui_gallery.rs"]
+mod winui_gallery;
+
 use catalog::{CATEGORIES, Page};
 
 struct Gallery {
     page: Page,
+    home: home::Home,
+    settings: settings_page::Settings,
+    demo_samples: demos::DemoState,
+    search: search::SearchState,
+    search_box: gpui::Entity<TextBox>,
+    search_scroll: gpui::ScrollHandle,
+    _search_changes: gpui::Subscription,
+    _search_shortcut: gpui::Subscription,
     previous_page: Option<Page>,
     history: Vec<Page>,
     expanded_categories: std::collections::HashSet<usize>,
@@ -122,20 +131,7 @@ struct Gallery {
     light: bool,
     material: SystemMaterial,
     native_material: bool,
-    button_clicks: u32,
-    two_state: CheckState,
-    tri_state: CheckState,
-    disable_checks: bool,
-    disable_buttons: bool,
-    radio_choice: usize,
     gallery_toggle: bool,
-    gallery_value: f32,
-    gallery_expanded: bool,
-    gallery_dialog: bool,
-    selected_collection: usize,
-    text_boxes: [gpui::Entity<TextBox>; 3],
-    demo_command: gpui::SharedString,
-    zoom_step: u8,
     scroll_choice: usize,
     scroll_group_open: bool,
     scroll_compact: bool,
@@ -144,14 +140,89 @@ struct Gallery {
 }
 
 impl Gallery {
+    fn new(window: &Window, cx: &mut Context<Self>) -> Self {
+        let settings = settings_page::Settings::load();
+        let light = settings.light(window);
+        let weak_gallery = cx.entity().downgrade();
+        let search_box = cx.new(|cx| {
+            TextBox::new("", cx)
+                .placeholder(winui_gallery::SEARCH_PLACEHOLDER)
+                .query_button(move |_, cx| {
+                    weak_gallery
+                        .update(cx, |view: &mut Gallery, cx| {
+                            search::submit(view, None, cx);
+                        })
+                        .ok();
+                })
+        });
+        let search_changes = cx.observe(&search_box, |view: &mut Gallery, field, cx| {
+            if view.search.text_changed(field.read(cx).text()) {
+                cx.notify();
+            }
+        });
+        let target_window = window.window_handle();
+        let shortcut_box = search_box.downgrade();
+        let search_shortcut = cx.intercept_keystrokes(move |event, window, cx| {
+            let keys = &event.keystroke;
+            if window.window_handle() == target_window
+                && keys.key == "f"
+                && keys.modifiers.control
+                && !keys.modifiers.alt
+                && !keys.modifiers.shift
+                && let Some(field) = shortcut_box.upgrade()
+            {
+                search::focus(&field, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        });
+        Gallery {
+            search: Default::default(),
+            search_box,
+            search_scroll: Default::default(),
+            _search_changes: search_changes,
+            _search_shortcut: search_shortcut,
+            page: Page::Home,
+            home: home::Home::load(),
+            settings,
+            demo_samples: demos::DemoState::new(cx),
+            previous_page: None,
+            history: Vec::new(),
+            expanded_categories: Default::default(),
+            gear_started: None,
+            pane: NavigationPaneState::default(),
+            light,
+            material: SystemMaterial::Solid,
+            native_material: false,
+            gallery_toggle: false,
+            scroll_choice: 0,
+            scroll_group_open: true,
+            scroll_compact: false,
+            scroll_top: false,
+            header_expanded: true,
+        }
+    }
+
     fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
         if page == Page::Settings && !cx.reduce_motion() {
             self.gear_started = Some(Instant::now());
         }
         if self.page != page {
+            self.settings.play_invoke();
             self.history.push(self.page);
             self.previous_page = Some(self.page);
             self.page = page;
+            if let Some(index) = CATEGORIES
+                .iter()
+                .position(|group| group.items.contains(&page))
+            {
+                self.expanded_categories.insert(index);
+            }
+            if page == Page::Home {
+                self.home.enter();
+            } else {
+                self.home.visit(page);
+            }
         }
         cx.notify();
     }
@@ -159,6 +230,11 @@ impl Gallery {
 
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let light = self.settings.light(window);
+        if light != self.light {
+            self.light = light;
+            self.native_material = self.material.apply(window, light);
+        }
         let size = window.viewport_size();
         self.pane
             .update_size(f32::from(size.width), f32::from(size.height));
@@ -180,12 +256,32 @@ impl Render for Gallery {
         };
         let button_theme = button_theme.with_accent(combo_box_theme(self.light).accent);
         let text_accent = combo_box_theme(self.light).accent;
-        for field in &self.text_boxes {
-            field.update(cx, |field, cx| {
-                field.set_theme(self.light, text_accent, text_selection_accent(), cx)
-            });
+        let selection_accent = text_selection_accent();
+        self.search_box.update(cx, |field, cx| {
+            field.set_theme(self.light, text_accent, selection_accent, cx);
+        });
+        self.demo_samples
+            .sync_text_theme(self.light, text_accent, selection_accent, cx);
+        let home_animation = self.home.progress(cx.reduce_motion());
+        if self.page == Page::Home && home_animation.2 {
+            window.request_animation_frame();
         }
+        let narrow_home = size.width < px(641.);
+        let home_surface = if self.light {
+            NavigationTheme::light().content
+        } else {
+            NavigationTheme::dark().content
+        };
         let make_page = |page: Page| {
+            if page == Page::Home {
+                return home::render(self, narrow_home, home_surface, home_animation, cx);
+            }
+            if page == Page::All || page.category_index().is_some() {
+                return home::catalog_view(page, self.light, narrow_home, cx);
+            }
+            if page == Page::Settings {
+                return settings_page::render(self, cx);
+            }
             let title = page.title();
             let card_focus = if self.light {
                 gpui::rgb(0x202020)
@@ -245,26 +341,27 @@ impl Render for Gallery {
                 .flex_col()
                 .gap(px(12.))
                 .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(32.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(title),
+                    div().flex_none().flex().items_center().justify_between()
+                        .child(div().text_size(px(32.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                        .children(home::favorite_button(self, page, cx)),
                 )
                 .child(div().flex_none().opacity(0.78).child(page.description()))
-                .when(page == Page::Home, |el| {
-                    el.child(
-                        Button::new("browse-all-controls", "Browse all controls")
-                            .theme(button_theme)
-                            .on_click(cx.listener(|view, _: &gpui::ClickEvent, _, cx| {
-                                view.navigate(Page::All, cx)
-                            })),
-                    )
+                .when_some(if let Page::Reference(index) = page { Some(index) } else { None }, |el, index| {
+                    el.child("This sample is part of the upstream WinUI Gallery and has not been ported to Fluent GPUI.")
+                        .child(home::reference(self, index))
                 })
-                .when(page == Page::All, |el| catalog(el, catalog::all_controls()))
-                .when_some(page.category_index(), |el, index| {
-                    catalog(el, CATEGORIES[index].items.to_vec())
+                .when(page == Page::SearchResults, |el| {
+                    let matches = catalog::search(&self.search.submitted);
+                    let label = format!("Search results for “{}”", self.search.submitted);
+                    let el = el.child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(label));
+                    if matches.is_empty() {
+                        el.child("No results found.")
+                    } else {
+                        catalog(el, matches)
+                    }
                 })
+                .children(demos::render(page, self, cx))
                 .when(page == Page::NavigationView, |el| {
                     el.child(
                         div()
@@ -458,117 +555,6 @@ impl Render for Gallery {
                         )),
                     )
                 })
-                .when(page == Page::CheckBox, |el| {
-                    let accent = combo_box_theme(self.light).accent;
-                    let changed = cx.listener(|view, state: &CheckState, _, cx| {
-                        view.tri_state = *state;
-                        cx.notify();
-                    });
-                    let binary = cx.listener(|view, state: &CheckState, _, cx| {
-                        view.two_state = *state;
-                        cx.notify();
-                    });
-                    let disable = cx.listener(|view, value: &bool, _, cx| {
-                        view.disable_checks = *value;
-                        cx.notify();
-                    });
-                    el.child(
-                        CheckBox::new("two-state-checkbox", "Two states")
-                            .state(self.two_state)
-                            .enabled(!self.disable_checks)
-                            .light_theme(self.light)
-                            .with_accent(accent)
-                            .on_state_changed(move |state, w, cx| binary(&state, w, cx)),
-                    )
-                    .child(
-                        CheckBox::new("tri-state-checkbox", "Cycle all three states")
-                            .three_state(true)
-                            .state(self.tri_state)
-                            .enabled(!self.disable_checks)
-                            .light_theme(self.light)
-                            .with_accent(accent)
-                            .on_state_changed(move |state, window, cx| changed(&state, window, cx)),
-                    )
-                    .child(format!("Current state: {:?}", self.tri_state))
-                    .child(
-                        ToggleSwitch::new("disable-checks", "Disable checkboxes")
-                            .light_theme(self.light)
-                            .with_accent(accent)
-                            .on(self.disable_checks)
-                            .on_changed(move |value, w, cx| disable(&value, w, cx)),
-                    )
-                })
-                .when(page == Page::RadioButton, |el| {
-                    let changed = cx.listener(|view, index: &usize, _, cx| { view.radio_choice = *index; cx.notify(); });
-                    el.child(div().text_size(px(14.)).text_color(if self.light { gpui::rgb(0x000000) } else { gpui::rgb(0xffffff) }).child("Options:"))
-                    .child(RadioButtons::new("view-radio-group", "Options", ["Option 1", "Option 2", "Option 3"])
-                        .selected(self.radio_choice).light_theme(self.light).with_accent(text_accent)
-                        .on_selection_changed(move |index, window, cx| changed(&index, window, cx)))
-                })
-                .when(page == Page::ToggleSwitch, |el| {
-                    let accent = combo_box_theme(self.light).accent;
-                    let light = self.light;
-                    let on_toggle = cx.listener(|view, value: &bool, _, cx| {
-                        view.gallery_toggle = *value;
-                        cx.notify();
-                    });
-                    el.child(
-                        ToggleSwitch::new("demo-switch", "Show previews")
-                            .on(self.gallery_toggle)
-                            .light_theme(light)
-                            .with_accent(accent)
-                            .on_changed(move |value, window, cx| on_toggle(&value, window, cx)),
-                    )
-                    .child(
-                        ToggleSwitch::new("demo-switch-disabled", "Disabled")
-                            .on(true)
-                            .enabled(false)
-                            .light_theme(light)
-                            .with_accent(accent),
-                    )
-                })
-                .when(page == Page::Slider, |el| {
-                    let accent = combo_box_theme(self.light).accent;
-                    let light = self.light;
-                    let on_slider = cx.listener(|view, value: &f32, _, cx| {
-                        view.gallery_value = *value;
-                        cx.notify();
-                    });
-                    el.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(16.))
-                            .child(
-                                Slider::new("demo-slider", "Example value")
-                                    .range(0., 100., 5.)
-                                    .value(self.gallery_value)
-                                    .light_theme(light)
-                                    .with_accent(accent)
-                                    .on_changed(move |value, window, cx| {
-                                        on_slider(&value, window, cx)
-                                    }),
-                            )
-                            .child(format!("{:.0}%", self.gallery_value)),
-                    )
-                })
-                .when(page == Page::Expander, |el| {
-                    let light = self.light;
-                    let on_expand = cx.listener(|view, expanded: &bool, _, cx| {
-                        view.gallery_expanded = *expanded;
-                        cx.notify();
-                    });
-                    el.child(
-                        Expander::new(
-                            "demo-expander",
-                            "Advanced view options",
-                            div().child("Choose how items appear in the list."),
-                        )
-                        .expanded(self.gallery_expanded)
-                        .light_theme(light)
-                        .on_changed(move |expanded, window, cx| on_expand(&expanded, window, cx)),
-                    )
-                })
                 .when(page == Page::SettingsCard, |el| {
                     let light = self.light;
                     let changed = cx.listener(|view, on: &bool, _, cx| {
@@ -616,108 +602,6 @@ impl Render for Gallery {
                         .item(SettingsCard::new("wct-item-end", "Last used")
                             .content("Favorites")))
                 })
-                .when(page == Page::ToolTip, |el| {
-                    let light = self.light;
-                    el.child(
-                        div()
-                            .id("tooltip-preview")
-                            .child("Hover for a tooltip")
-                            .tooltip(move |_, cx| {
-                                cx.new(|_| {
-                                    FluentTooltip::new(
-                                        "A tooltip gives a short hint about a control.",
-                                        light,
-                                    )
-                                })
-                                .into()
-                            }),
-                    )
-                })
-                .when(page == Page::ProgressBar, |el| {
-                    let accent = combo_box_theme(self.light).accent;
-                    let light = self.light;
-                    el.child(
-                        ProgressBar::new(
-                            "demo-progress",
-                            "Example progress",
-                            self.gallery_value,
-                        )
-                        .light_theme(light)
-                        .with_accent(accent),
-                    )
-                })
-                .when(page == Page::InfoBar, |el| {
-                    let accent = combo_box_theme(self.light).accent;
-                    let light = self.light;
-                    el.child(
-                        InfoBar::new(
-                            "demo-info",
-                            "Collection",
-                            "The example collection is ready.",
-                        )
-                        .severity(InfoSeverity::Success)
-                        .light_theme(light)
-                        .with_accent(accent),
-                    )
-                })
-                .when(page == Page::ContentDialog, |el| {
-                    let accent = combo_box_theme(self.light).accent;
-                    let light = self.light;
-                    el.child(
-                        Button::new("show-demo-dialog", "Open shortcut dialog")
-                            .theme(button_theme)
-                            .on_click(cx.listener(|view, _: &gpui::ClickEvent, _, cx| {
-                                view.gallery_dialog = true;
-                                cx.notify();
-                            })),
-                    )
-                    .when(self.gallery_dialog, |el| {
-                        let dismiss = cx.listener(|view, _: &DialogAction, _, cx| {
-                            view.gallery_dialog = false;
-                            cx.notify();
-                        });
-                        #[derive(IntoElement)]
-                        struct ShortcutOption {
-                            light: bool,
-                            accent: gpui::Rgba,
-                        }
-                        impl RenderOnce for ShortcutOption {
-                            fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-                                let checked =
-                                    window.use_keyed_state("sample-option", cx, |_, _| {
-                                        CheckState::Unchecked
-                                    });
-                                CheckBox::new("sample-checkbox", "Enable this shortcut")
-                                    .light_theme(self.light)
-                                    .with_accent(self.accent)
-                                    .state(*checked.read(cx))
-                                    .on_state_changed(move |next, _, cx| {
-                                        checked.update(cx, |value, cx| {
-                                            *value = next;
-                                            cx.notify();
-                                        });
-                                    })
-                            }
-                        }
-                        el.child(
-                            ContentDialog::new(
-                                "shortcuts-dialog-demo",
-                                "Save activation shortcut?",
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child("Preview only. No keyboard shortcuts will change.")
-                                    .child(ShortcutOption { light, accent }),
-                                move |action, window, cx| dismiss(&action, window, cx),
-                            )
-                            .labels("Save", "Cancel")
-                            .secondary_label("Don't Save")
-                            .default_button(DialogAction::Primary)
-                            .button_theme(button_theme)
-                            .light_theme(light),
-                        )
-                    })
-                })
                 .when(page == Page::Materials, |el| {
                     let tokens = MaterialTokens::for_theme(self.light);
                     let material = self.material;
@@ -749,10 +633,11 @@ impl Render for Gallery {
                             }),
                         ),
                     )
-                    .child(if self.native_material {
-                        "Windows compositor backdrop active"
-                    } else {
-                        "Opaque surface (solid or system fallback)"
+                    .child(match (self.material, self.native_material) {
+                        (SystemMaterial::DesktopAcrylic, true) => "Native Windows Desktop Acrylic is active",
+                        (SystemMaterial::Solid, _) => "Solid background",
+                        (_, true) => "Native Windows backdrop is active",
+                        (_, false) => "The Windows backdrop is unavailable; using a solid fallback",
                     })
                     .child(
                         div()
@@ -760,188 +645,10 @@ impl Render for Gallery {
                             .px(px(14.))
                             .py(px(10.))
                             .bg(tokens.combo.fallback)
-                            .child("In-app Acrylic: opaque fallback in this GPUI renderer"),
+                            .child("Inline control overlays use a separate fallback surface"),
                     )
                 })
-                .when(page == Page::ListView, |el| {
-                    el.child({
-                        let apply = cx.listener(|view, id: &usize, _, cx| {
-                            view.selected_collection = *id;
-                            cx.notify();
-                        });
-                        ListView::new(
-                            "sample-collections",
-                            "Collections",
-                            [
-                                MenuFlyoutItem::new(0, "Favorites"),
-                                MenuFlyoutItem::new(1, "Reading"),
-                                MenuFlyoutItem::new(2, "Unavailable collection").disabled(),
-                                MenuFlyoutItem::new(3, "Travel"),
-                                MenuFlyoutItem::new(4, "Ideas"),
-                            ],
-                            move |id, w, cx| apply(&id, w, cx),
-                        )
-                        .selected(Some(self.selected_collection))
-                        .theme(self.light, combo_box_theme(self.light).accent)
-                    })
-                })
-                .when(page == Page::MenuFlyout, |el| {
-                    el.child({
-                        let command = cx.listener(|view, id: &usize, _, cx| {
-                            view.demo_command = match id {
-                                0 => "Edit collection",
-                                1 => "Duplicate collection",
-                                _ => "Delete collection",
-                            }
-                            .into();
-                            cx.notify();
-                        });
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .child(
-                                MenuFlyout::new(
-                                    "sample-menu",
-                                    "Collection actions",
-                                    [
-                                        MenuFlyoutItem::new(0, "Edit collection"),
-                                        MenuFlyoutItem::new(1, "Duplicate collection"),
-                                        MenuFlyoutItem::Separator,
-                                        MenuFlyoutItem::new(2, "Delete collection").disabled(),
-                                    ],
-                                    move |id, w, cx| command(&id, w, cx),
-                                )
-                                .light_theme(self.light)
-                                .native_acrylic(true),
-                            )
-                            .child(self.demo_command.clone())
-                    })
-                    .child(
-                        MenuFlyout::new(
-                            "sample-item-context",
-                            "Item actions",
-                            [
-                                MenuFlyoutItem::new(0, "Add to favorites"),
-                                MenuFlyoutItem::new(1, "Copy item"),
-                                MenuFlyoutItem::Separator,
-                                MenuFlyoutItem::new(2, "Remove item").disabled(),
-                            ],
-                            {
-                                let run = cx.listener(|view, id: &usize, _, cx| {
-                                    view.demo_command =
-                                        if *id == 0 { "Add to favorites" } else { "Copy item" }.into();
-                                    cx.notify();
-                                });
-                                move |id, w, cx| run(&id, w, cx)
-                            },
-                        )
-                        .command_icon(0, '\u{e735}')
-                        .command_icon(1, '\u{e8c8}')
-                        .command_icon(2, '\u{e74d}')
-                        .context_trigger(
-                            div()
-                                .border_1()
-                                .rounded(px(4.))
-                                .p(px(12.))
-                                .child("Sample item: right-click or press Shift+F10"),
-                        )
-                        .light_theme(self.light)
-                        .native_acrylic(true),
-                    )
-                })
-                .when(page == Page::TextBox, |el| {
-                    el.children(
-                        self.text_boxes
-                            .iter()
-                            .cloned()
-                            .map(|field| div().w(px(360.)).max_w_full().child(field)),
-                    )
-                })
-                .when(page == Page::ComboBox, |el| {
-                    let theme = combo_box_theme(self.light);
-                    el.child(
-                        ComboBox::new("zoom-step", "Zoom step")
-                            .items(
-                                [1_u8, 5, 10, 15, 20]
-                                    .map(|step| ComboBoxItem::new(step, format!("{step}%"))),
-                            )
-                            .selected(Some(self.zoom_step))
-                            .theme(theme)
-                            .on_selection_changed({
-                                let on_select = cx.listener(|view, step: &u8, _, cx| {
-                                    view.zoom_step = *step;
-                                    cx.notify();
-                                });
-                                move |step, window, cx| on_select(&step, window, cx)
-                            }),
-                    )
-                    .child(format!("Selected: {}%", self.zoom_step))
-                    .child(
-                        ComboBox::new("disabled-combobox", "Disabled")
-                            .items([ComboBoxItem::new(5_u8, "5%")])
-                            .selected(Some(5))
-                            .enabled(false)
-                            .theme(theme),
-                    )
-                })
-                .when(page == Page::Button, |el| {
-                    let disable = cx.listener(|view, value: &bool, _, cx| {
-                        view.disable_buttons = *value;
-                        cx.notify();
-                    });
-                    let examples = [
-                        ("default-button", "Standard", ButtonVariant::Standard),
-                        ("accent-button", "Accent", ButtonVariant::Accent),
-                        ("subtle-button", "Subtle", ButtonVariant::Subtle),
-                    ];
-                    el.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(12.))
-                            .mt(px(8.))
-                            .children(examples.map(|(id, label, variant)| {
-                                Button::new(id, label)
-                                    .theme(button_theme)
-                                    .variant(variant)
-                                    .enabled(!self.disable_buttons)
-                                    .on_click(cx.listener(|view, _: &gpui::ClickEvent, _, cx| {
-                                        view.button_clicks = view.button_clicks.saturating_add(1);
-                                        cx.notify();
-                                    }))
-                            })),
-                    )
-                    .child(
-                        ToggleSwitch::new("disable-buttons", "Disable buttons")
-                            .light_theme(self.light)
-                            .with_accent(combo_box_theme(self.light).accent)
-                            .on(self.disable_buttons)
-                            .on_changed(move |value, w, cx| disable(&value, w, cx)),
-                    )
-                    .child(format!("Activations: {}", self.button_clicks))
-                })
-                .when(page == Page::TitleBar, |el| {
-                    el.child(
-                        TitleBar::new("Sample title bar")
-                            .subtitle("Preview")
-                            .is_back_button_visible(true)
-                            .is_pane_toggle_button_visible(true),
-                    )
-                })
-                .when(page == Page::Settings, |el| {
-                    el.child(
-                        div()
-                            .id("theme")
-                            .cursor_pointer()
-                            .child("Toggle light / dark")
-                            .on_click(cx.listener(|view, _: &gpui::ClickEvent, window, cx| {
-                                view.light = !view.light;
-                                view.native_material = view.material.apply(window, view.light);
-                                cx.notify();
-                            })),
-                    )
-                })
+                .into_any_element()
         };
         let current = NavigationFrame::new("gallery-frame", self.page, make_page(self.page));
         let content = if let Some(previous) = self.previous_page {
@@ -964,6 +671,11 @@ impl Render for Gallery {
             if let Some(page) = view.history.pop() {
                 view.previous_page = Some(view.page);
                 view.page = page;
+                if page == Page::Home {
+                    view.home.enter();
+                } else {
+                    view.home.visit(page);
+                }
                 cx.notify();
             }
         });
@@ -1030,27 +742,37 @@ impl Render for Gallery {
             .footer_menu_items([NavigationViewItem::new(Page::Settings, "Settings")
                 .icon(settings_icon(gear_angle, theme))])
             .is_pane_toggle_button_visible(false)
-            .selected(Some(self.page))
-            .display_mode(PaneDisplayMode::Auto)
+            .selected(Some(match self.page {
+                Page::Reference(index) => home::reference_section(index)
+                    .map(Page::Category)
+                    .unwrap_or(self.page),
+                page => page,
+            }))
+            .display_mode(self.settings.pane_mode())
             .pane_open(Some(self.pane.is_open()))
             .theme(theme)
             .fluent_item_colors(self.light)
             .on_pane_toggle(move |open, window, cx| set_pane_open(&open, window, cx))
             .on_item_invoked(move |page, window, cx| on_item(&page, window, cx));
+        let titlebar_search = search::render(self, theme, window, cx);
         div()
+            .id("fluent-gallery")
             .size_full()
             .flex()
             .flex_col()
             .child(
-                TitleBar::new("Fluent GPUI")
+                TitleBar::new("Fluent GPUI Gallery")
+                    .content_with_drag_space(
+                        px(winui_gallery::SEARCH_MAX_WIDTH),
+                        px(32.),
+                        titlebar_search,
+                    )
                     .custom_caption_glyphs(!self.native_material)
-                    .subtitle("Gallery")
-                    .is_back_button_visible(true)
-                    .is_back_button_enabled(!self.history.is_empty())
-                    .is_pane_toggle_button_visible(true)
+                    .is_back_button_visible(!self.history.is_empty())
+                    .is_pane_toggle_button_visible(!self.settings.top())
                     .on_back_requested(move |window, cx| on_back(&(), window, cx))
                     .on_pane_toggle_requested(move |window, cx| on_pane(&(), window, cx))
-                    .icon(microsoft_icon("\u{e8a5}"))
+                    .icon(home::brand_mark())
                     .theme(theme),
             )
             .child(div().flex_1().min_h_0().min_w_0().child(nav))
@@ -1058,6 +780,10 @@ impl Render for Gallery {
 }
 
 fn main() {
+    #[cfg(all(windows, feature = "visual-fixture"))]
+    if let Some((page, output)) = snapshot_request() {
+        return capture_page(page, output);
+    }
     gpui_platform::application().run(|cx: &mut App| {
         bind_text_box_keys(cx);
         let bounds = Bounds::centered(None, size(px(1050.), px(620.)), cx);
@@ -1070,55 +796,195 @@ fn main() {
             },
             |window, cx| {
                 window.set_window_title("Fluent GPUI Gallery");
-                cx.new(|cx| Gallery {
-                    page: Page::Home,
-                    previous_page: None,
-                    history: Vec::new(),
-                    expanded_categories: Default::default(),
-                    gear_started: None,
-                    pane: NavigationPaneState::default(),
-                    light: false,
-                    material: SystemMaterial::Solid,
-                    native_material: false,
-                    button_clicks: 0,
-                    two_state: CheckState::Checked,
-                    tri_state: CheckState::Unchecked,
-                    disable_checks: false,
-                    disable_buttons: false,
-                    radio_choice: 0,
-                    gallery_toggle: false,
-                    gallery_value: 45.,
-                    gallery_expanded: false,
-                    gallery_dialog: false,
-                    selected_collection: 0,
-                    text_boxes: [
-                        cx.new(|cx| {
-                            TextBox::new("", cx)
-                                .header("Collection name")
-                                .placeholder("For example, Favorites")
-                        }),
-                        cx.new(|cx| {
-                            TextBox::new("Fluent GPUI", cx)
-                                .header("Read only")
-                                .read_only(true)
-                        }),
-                        cx.new(|cx| {
-                            TextBox::new("Unavailable", cx)
-                                .header("Disabled")
-                                .enabled(false)
-                        }),
-                    ],
-                    demo_command: "No command invoked".into(),
-                    zoom_step: 5,
-                    scroll_choice: 0,
-                    scroll_group_open: true,
-                    scroll_compact: false,
-                    scroll_top: false,
-                    header_expanded: true,
-                })
+                cx.new(|cx| Gallery::new(window, cx))
             },
         )
         .expect("open gallery");
         cx.activate(true);
     });
+}
+
+/// Off-screen parity fixture. It does not update history or preferences.
+#[cfg(all(windows, feature = "visual-fixture"))]
+fn snapshot_request() -> Option<(Page, std::path::PathBuf)> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new("--snapshot")) {
+        return None;
+    }
+    let page = match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("home") => Page::Home,
+        Some("basic-input") => Page::Category(0),
+        Some("settings") => Page::Settings,
+        Some("navigation") => Page::NavigationView,
+        _ => panic!("expected home, basic-input, settings, or navigation"),
+    };
+    Some((page, args.next().expect("snapshot output filename").into()))
+}
+
+#[cfg(all(windows, feature = "visual-fixture"))]
+fn capture_page(page: Page, output: std::path::PathBuf) {
+    gpui_platform::application().run(move |cx: &mut App| {
+        let screen = cx.displays()[0].visible_bounds();
+        let ws = if page == Page::Home {
+            size(px(1360.), px(850.))
+        } else {
+            size(px(936.), px(780.))
+        };
+        let bounds = Bounds {
+            origin: gpui::point(screen.origin.x - ws.width - px(40.), screen.origin.y),
+            size: ws,
+        };
+        let handle = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitleBar::window_options("Fluent GPUI Gallery")),
+                    focus: false,
+                    ..Default::default()
+                },
+                |window, cx| {
+                    cx.new(|cx| {
+                        let mut gallery = Gallery::new(window, cx);
+                        gallery.page = page;
+                        if page == Page::Home {
+                            gallery.settings = settings_page::Settings::default();
+                            gallery.home = home::Home::documentation_preview();
+                        }
+                        gallery
+                    })
+                },
+            )
+            .expect("open Gallery snapshot");
+        cx.update_window(*handle, |_, window, _| window.resize(ws))
+            .expect("size Gallery snapshot");
+        cx.spawn(async move |cx| {
+            // Allow the native client size and the decoded sample icons to settle.
+            cx.background_executor()
+                .timer(Duration::from_millis(350))
+                .await;
+            cx.update(|cx| {
+                cx.update_window(*handle, |_, window, _| {
+                    window.on_next_frame(move |window, cx| {
+                        window
+                            .render_to_image()
+                            .expect("read Gallery frame")
+                            .save(output)
+                            .expect("save Gallery frame");
+                        cx.quit();
+                    });
+                    window.refresh();
+                })
+                .expect("capture Gallery window");
+            });
+        })
+        .detach();
+    });
+}
+
+#[cfg(all(test, feature = "visual-fixture"))]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn search_uses_the_rendered_text_box_and_keyboard(gpui_cx: &mut gpui::TestAppContext) {
+        gpui_cx.update(bind_text_box_keys);
+        let (view, cx) = gpui_cx.add_window_view(|window, cx| Gallery::new(window, cx));
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("ctrl-f");
+        assert!(cx.update(|window, cx| {
+            let view = view.read(cx);
+            gpui::Focusable::focus_handle(view.search_box.read(cx), cx).is_focused(window)
+        }));
+        cx.simulate_input("radio");
+        cx.simulate_keystrokes("down enter");
+        assert_eq!(cx.update(|_, cx| view.read(cx).page), Page::RadioButton);
+        assert!(cx.update(|_, cx| view.read(cx).expanded_categories.contains(&0)));
+
+        cx.simulate_keystrokes("ctrl-f ctrl-a");
+        cx.simulate_input("unknown");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(cx.update(|_, cx| view.read(cx).page), Page::SearchResults);
+        assert_eq!(
+            cx.update(|_, cx| view.read(cx).search.submitted.clone()),
+            "unknown"
+        );
+
+        cx.simulate_keystrokes("ctrl-f ctrl-a");
+        cx.simulate_input("toggle");
+        cx.run_until_parked();
+        let field = cx
+            .debug_bounds("gallery-search-field")
+            .expect("search field");
+        let popup = cx
+            .debug_bounds("gallery-search-popup")
+            .expect("suggestions");
+        assert_eq!(popup.left(), field.left());
+        assert_eq!(popup.size.width, field.size.width);
+        assert!(popup.top() >= field.bottom());
+        let match_row = cx
+            .debug_bounds("gallery-search-result-0")
+            .expect("result row");
+        cx.simulate_click(match_row.center(), gpui::Modifiers::none());
+        assert_eq!(cx.update(|_, cx| view.read(cx).page), Page::ToggleSwitch);
+    }
+
+    #[gpui::test]
+    fn every_registered_demo_renders(gpui_cx: &mut gpui::TestAppContext) {
+        let (view, cx) = gpui_cx.add_window_view(|window, cx| Gallery::new(window, cx));
+        for page in catalog::all_controls() {
+            cx.update(|_, cx| view.update(cx, |view, cx| view.navigate(page, cx)));
+            cx.run_until_parked();
+            assert_eq!(cx.update(|_, cx| view.read(cx).page), page);
+        }
+    }
+
+    #[gpui::test]
+    fn search_draws_nonoverlapping_drag_targets(gpui_cx: &mut gpui::TestAppContext) {
+        let (_, cx) = gpui_cx.add_window_view(|window, cx| Gallery::new(window, cx));
+        cx.simulate_resize(gpui::size(px(1260.), px(780.)));
+        cx.run_until_parked();
+        let search = cx
+            .debug_bounds("gallery-search-field")
+            .expect("search field");
+        let top = cx
+            .debug_bounds("title-content-drag-top")
+            .expect("top drag region");
+        let bottom = cx
+            .debug_bounds("title-content-drag-bottom")
+            .expect("bottom drag region");
+        let left = cx
+            .debug_bounds("title-content-drag-left")
+            .expect("left drag region");
+        let right = cx
+            .debug_bounds("title-content-drag-right")
+            .expect("right drag region");
+        assert!(top.size.height > px(0.) && top.bottom() <= search.top());
+        assert!(bottom.size.height > px(0.) && bottom.top() >= search.bottom());
+        assert!(left.size.width > px(0.) && left.right() <= search.left());
+        assert!(right.size.width > px(0.) && right.left() >= search.right());
+    }
+
+    #[gpui::test]
+    fn category_cards_wrap_and_open_their_sample(gpui_cx: &mut gpui::TestAppContext) {
+        gpui_cx.update(|cx| cx.set_reduce_motion(true));
+        let (view, cx) = gpui_cx.add_window_view(|window, cx| Gallery::new(window, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(620.)));
+        cx.update(|_, cx| view.update(cx, |view, cx| view.navigate(Page::Category(0), cx)));
+        cx.run_until_parked();
+        let button = cx.debug_bounds("home-card-Button").expect("Button card");
+        let checkbox = cx
+            .debug_bounds("home-card-CheckBox")
+            .expect("CheckBox card");
+        let picker = cx
+            .debug_bounds("home-card-ColorPicker")
+            .expect("reference card");
+        assert_eq!(button.size.width, px(300.));
+        assert_eq!(button.size.height, px(96.));
+        assert_eq!(checkbox.top(), button.top());
+        assert_eq!(checkbox.left() - button.right(), px(12.));
+        assert!(picker.top() > button.top());
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        assert_eq!(cx.update(|_, cx| view.read(cx).page), Page::Button);
+    }
 }

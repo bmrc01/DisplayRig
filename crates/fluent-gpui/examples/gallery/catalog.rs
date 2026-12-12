@@ -1,11 +1,14 @@
 use self::Page::*;
+use super::winui_gallery::*;
 
-// Sections match the WinUI Gallery's ControlInfoData.json; only implemented
-// samples are registered. This registry drives the sidebar and both indexes.
+// The sidebar groups match Gallery ControlInfoData.json. "items" are the locally
+// implemented samples; the category card grid also includes upstream references.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
     Home,
     All,
+    SearchResults,
+    Reference(usize),
     Category(usize),
     Button,
     CheckBox,
@@ -40,52 +43,89 @@ pub struct Category {
 pub const CATEGORIES: &[Category] = &[
     Category {
         title: "Basic input",
-        icon: "\u{e8a5}",
-        items: &[Button, CheckBox, ComboBox, RadioButton, Slider, ToggleSwitch],
+        icon: BASIC_INPUT_ICON,
+        items: &[
+            Button,
+            CheckBox,
+            ComboBox,
+            RadioButton,
+            Slider,
+            ToggleSwitch,
+        ],
     },
     Category {
         title: "Collections",
-        icon: "\u{e8fd}",
+        icon: COLLECTIONS_ICON,
         items: &[ListView],
     },
     Category {
+        title: "Date & time",
+        icon: DATE_AND_TIME_ICON,
+        items: &[],
+    },
+    Category {
         title: "Dialogs & flyouts",
-        icon: "\u{e8a7}",
+        icon: DIALOGS_AND_FLYOUTS_ICON,
         items: &[ContentDialog],
     },
     Category {
         title: "Layout",
-        icon: "\u{e8a9}",
+        icon: LAYOUT_ICON,
         items: &[Expander, SettingsCard, SettingsExpander],
     },
     Category {
+        title: "Media",
+        icon: MEDIA_ICON,
+        items: &[],
+    },
+    Category {
         title: "Menus & toolbars",
-        icon: "\u{e700}",
+        icon: MENUS_AND_TOOLBARS_ICON,
         items: &[MenuFlyout],
     },
     Category {
+        title: "Motion",
+        icon: MOTION_ICON,
+        items: &[],
+    },
+    Category {
         title: "Navigation",
-        icon: "\u{e71d}",
+        icon: NAVIGATION_ICON,
         items: &[NavigationView],
     },
     Category {
         title: "Scrolling",
-        icon: "\u{e9f3}",
+        icon: SCROLLING_ICON,
         items: &[ScrollView, ScrollViewer],
     },
     Category {
+        title: "Shell",
+        icon: SHELL_ICON,
+        items: &[],
+    },
+    Category {
         title: "Status & info",
-        icon: "\u{e946}",
+        icon: STATUS_AND_INFO_ICON,
         items: &[InfoBar, ProgressBar, ToolTip],
     },
     Category {
+        title: "Styles",
+        icon: STYLES_ICON,
+        items: &[],
+    },
+    Category {
+        title: "System",
+        icon: SYSTEM_ICON,
+        items: &[],
+    },
+    Category {
         title: "Text",
-        icon: "\u{e8d2}",
+        icon: TEXT_ICON,
         items: &[TextBox],
     },
     Category {
         title: "Windowing",
-        icon: "\u{e737}",
+        icon: MULTIPLE_WINDOWS_ICON,
         items: &[TitleBar],
     },
 ];
@@ -102,6 +142,8 @@ impl Page {
         match self {
             Home => "Home",
             All => "All",
+            SearchResults => "Search results",
+            Reference(index) => super::home::details(index).title,
             Category(i) => CATEGORIES[i].title,
             Button => "Button",
             CheckBox => "CheckBox",
@@ -132,6 +174,8 @@ impl Page {
         match self {
             Home => "Explore Fluent controls and examples built in Rust with GPUI.",
             All => "Browse every control available in this Gallery.",
+            SearchResults => "Controls and samples matching your search.",
+            Reference(index) => super::home::details(index).description,
             Category(_) => "Choose a control to open its interactive sample.",
             Button => "Standard, accent and subtle actions.",
             CheckBox => "Two-state and indeterminate selections.",
@@ -162,7 +206,10 @@ impl Page {
         match self {
             Home => "\u{e80f}",
             Category(i) => CATEGORIES[i].icon,
-            Button | All => "\u{e8a5}",
+            All => ALL_ICON,
+            Button => BASIC_INPUT_ICON,
+            SearchResults => "\u{e721}",
+            Reference(_) => "\u{e943}",
             CheckBox => "\u{e73e}",
             ComboBox | Expander => "\u{e70d}",
             ContentDialog | TitleBar => "\u{e737}",
@@ -179,6 +226,29 @@ impl Page {
     }
 }
 
+pub fn search(query: &str) -> Vec<Page> {
+    let tokens: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let mut matches: Vec<_> = all_controls()
+        .into_iter()
+        .filter(|page| {
+            let title = page.title().to_lowercase();
+            let tags: Vec<_> = search_tags(page.title())
+                .iter()
+                .map(|tag| tag.to_lowercase())
+                .collect();
+            tokens
+                .iter()
+                .all(|token| title.contains(token) || tags.iter().any(|tag| tag.contains(token)))
+        })
+        .collect();
+    let query = query.trim().to_lowercase();
+    matches.sort_by_key(|page| !page.title().to_lowercase().starts_with(&query));
+    matches
+}
+
 pub fn all_controls() -> Vec<Page> {
     let mut items: Vec<_> = CATEGORIES
         .iter()
@@ -191,6 +261,14 @@ pub fn all_controls() -> Vec<Page> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_matches_all_words_across_titles_and_winui_tags() {
+        assert_eq!(search("RADIO option"), vec![RadioButton]);
+        assert_eq!(search(" three   STATE "), vec![CheckBox]);
+        assert!(search("radio unknown").is_empty());
+        assert!(search("   ").is_empty());
+    }
 
     #[test]
     fn all_index_lists_each_registered_sample_once_in_alphabetical_order() {
