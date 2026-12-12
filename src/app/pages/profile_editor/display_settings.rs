@@ -136,6 +136,11 @@ impl DisplayPanel {
             .flex()
             .flex_col()
             .gap_1()
+            .child(
+                crate::app::theme::section_title(&self.display_name(id))
+                    .truncate()
+                    .mb_1(),
+            )
             .children(section)
             .children(controls.into_iter().map(|(glyph, label, value, options)| {
                 let target = id.to_owned();

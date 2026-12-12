@@ -14,6 +14,34 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 impl Editor {
+    fn move_display(&mut self, id: &str, key: &str) {
+        let mut rects = self.draft.rectangles();
+        let Some(mut wanted) = rects.remove(id) else {
+            return;
+        };
+        let others: Vec<_> = rects.into_values().collect();
+        // Align the free axis with the closest display on the requested edge.
+        // Keeping the old coordinate can leave only one pixel of shared edge.
+        let Some(anchor) = others.iter().min_by_key(|r| match key {
+            "left" => (r.x, r.y.abs_diff(wanted.y)),
+            "right" => (-r.right(), r.y.abs_diff(wanted.y)),
+            "up" => (r.y, r.x.abs_diff(wanted.x)),
+            _ => (-r.bottom(), r.x.abs_diff(wanted.x)),
+        }) else {
+            return;
+        };
+        (wanted.x, wanted.y) = match key {
+            "left" => (anchor.x - wanted.width, anchor.y),
+            "right" => (anchor.right(), anchor.y),
+            "up" => (anchor.x, anchor.y - wanted.height),
+            "down" => (anchor.x, anchor.bottom()),
+            _ => return,
+        };
+        if let Some(rect) = snap(wanted, &others, 0) {
+            self.draft.position(id, rect);
+        }
+    }
+
     fn drop_position(
         &self,
         drag: &DisplayDrag,
@@ -122,6 +150,7 @@ impl DisplayPanel {
                     .mode
                     .is_some_and(DesktopMode::is_primary);
                 let target = id.to_owned();
+                let keyboard_target = target.clone();
                 let connected = self.displays.iter().any(|display| display.id == id);
                 let area = frame.project(rect);
                 let w = area.size.width;
@@ -152,11 +181,21 @@ impl DisplayPanel {
                             .max_w_full()
                             .truncate()
                             .px_1()
-                            .text_sm()
+                            .text_size(px(14.))
+                            .line_height(px(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(name.clone()),
                     )
-                    .when(main, |el| el.child(theme.muted().child("Main display")))
+                    .when(main && h > px(44.), |el| {
+                        el.child(theme.muted().child("Main display"))
+                    })
+                    .when(connected && h > px(76.) && w > px(112.), |el| {
+                        el.child(
+                            theme
+                                .muted()
+                                .child(format!("{} × {}", rect.width, rect.height)),
+                        )
+                    })
                     .when(!connected && h > px(38.), |el| {
                         el.child(theme.muted().child("Disconnected"))
                     })
@@ -173,6 +212,28 @@ impl DisplayPanel {
                     .top(area.origin.y)
                     .w(w)
                     .h(h)
+                    .id((ElementId::from(id.to_owned()), "tile-keys"))
+                    .on_key_down(
+                        cx.listener(move |panel, event: &gpui::KeyDownEvent, _, cx| {
+                            if panel.busy || panel.switching {
+                                return;
+                            }
+                            let key = event.keystroke.key.as_str();
+                            if key == "enter" || key == "space" {
+                                panel.select_display(&keyboard_target, cx);
+                                cx.stop_propagation();
+                            } else if event.keystroke.modifiers.shift
+                                && matches!(key, "left" | "right" | "up" | "down")
+                            {
+                                if let Some(editor) = panel.editor.as_mut() {
+                                    editor.select(&keyboard_target);
+                                    editor.move_display(&keyboard_target, key);
+                                    cx.notify();
+                                }
+                                cx.stop_propagation();
+                            }
+                        }),
+                    )
                     .child(self.display_menu(editor, id, tile, theme, cx))
             }))
             .when_some(
@@ -198,7 +259,7 @@ impl DisplayPanel {
             .gap_2()
             .child(heading("Arrangement"))
             .child(theme.muted().child(
-                "Right-click a display for options. Drag to arrange displays. Edges snap together.",
+                "Drag displays or use Shift + arrow keys to move them. Right-click or press Shift + F10 for options.",
             ))
             .child(surface)
             .children(
@@ -267,7 +328,7 @@ impl DisplayPanel {
         let opener = owner.clone();
         MenuFlyout::new(
             (ElementId::from(id.clone()), "actions"),
-            "Display actions",
+            format!("{} display actions", self.display_name(&id)),
             items,
             move |action, _, cx| {
                 let _ = owner.update(cx, |panel, cx| {
@@ -301,6 +362,8 @@ impl DisplayPanel {
                 });
             },
         )
+        .command_icon(0, '\u{e73e}')
+        .command_icon(1, '\u{e738}')
         .context_trigger(tile)
         .light_theme(theme.light)
         .on_context_requested(move |_, cx| {
@@ -375,11 +438,7 @@ impl DisplayPanel {
 }
 
 fn heading(title: &str) -> Div {
-    div()
-        .text_size(px(18.))
-        .line_height(px(24.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(title.to_owned())
+    crate::app::theme::section_title(title)
 }
 
 #[derive(Clone, Copy)]
@@ -466,5 +525,39 @@ impl Render for DragLabel {
             .text_size(px(14.))
             .text_color(self.theme.on_accent)
             .child(self.name.clone())
+    }
+}
+
+#[test]
+fn keyboard_placement_aligns_edges_and_keeps_the_main_origin() {
+    use crate::profiles::{DisplaySettings, Profiles, arrangement::Draft};
+    let screen = |x| DisplaySettings {
+        mode: Some(DesktopMode {
+            x,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }),
+        ..Default::default()
+    };
+    let mut editor = Editor::new(
+        Draft {
+            layout: [("main".into(), screen(0)), ("side".into(), screen(1920))].into(),
+            ..Default::default()
+        },
+        Default::default(),
+        &[],
+        &Profiles::default(),
+    );
+    for (key, position) in [
+        ("up", (0, -1080)),
+        ("left", (-1920, 0)),
+        ("down", (0, 1080)),
+        ("right", (1920, 0)),
+    ] {
+        editor.move_display("side", key);
+        let mode = editor.draft.layout["side"].mode.unwrap();
+        assert_eq!((mode.x, mode.y), position);
+        assert_eq!(editor.draft.primary(), Some("main"));
     }
 }
