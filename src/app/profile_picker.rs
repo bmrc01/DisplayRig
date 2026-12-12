@@ -6,10 +6,10 @@ use gpui::{
     size,
 };
 
+use crate::profiles::{Layout, layout_matches};
 use crate::shortcuts::Chord;
 use crate::tray::Command;
 
-use super::scrollbar::Scrollbar;
 use super::theme::{BODY_FONT, Theme, ThemeChoice};
 use super::{activate_profile_popup, profile_popup_options};
 
@@ -19,25 +19,83 @@ const FOOTER_HEIGHT: f32 = 36.;
 const RELEASE_POLL_INTERVAL: Duration = Duration::from_millis(15);
 
 pub(super) struct Picker {
-    names: Vec<String>,
-    selected: usize,
-    finished: bool,
+    choices: Choices,
     focus: FocusHandle,
-    scroll: Scrollbar,
     theme: ThemeChoice,
     send: Sender<Command>,
 }
 
-pub(super) fn open(
-    names: Vec<String>,
+struct Row {
+    name: String,
+    in_use: bool,
+}
+
+impl Row {
+    fn status(&self) -> Option<&'static str> {
+        self.in_use.then_some("In use")
+    }
+}
+
+struct Choices {
+    rows: Vec<Row>,
     selected: usize,
+    finished: bool,
+}
+
+impl Choices {
+    fn new(profiles: impl IntoIterator<Item = (String, Layout)>, active: Option<&Layout>) -> Self {
+        let rows: Vec<_> = profiles
+            .into_iter()
+            .map(|(name, layout)| Row {
+                name,
+                in_use: active.is_some_and(|current| layout_matches(&layout, current)),
+            })
+            .collect();
+        let selected = rows
+            .iter()
+            .position(|row| row.in_use)
+            .map_or(0, |index| (index + 1) % rows.len());
+        Self {
+            rows,
+            selected,
+            finished: false,
+        }
+    }
+
+    fn advance(&mut self) {
+        if !self.finished && !self.rows.is_empty() {
+            self.selected = (self.selected + 1) % self.rows.len();
+        }
+    }
+
+    fn apply(&mut self, index: usize, send: &Sender<Command>, close: impl FnOnce()) {
+        if self.finished {
+            return;
+        }
+        let Some(row) = self.rows.get(index) else {
+            return;
+        };
+        self.finished = true;
+        if row.in_use {
+            close();
+        } else {
+            let _ = send.try_send(Command::Profile(row.name.clone()));
+        }
+    }
+}
+
+pub(super) fn open(
+    profiles: impl IntoIterator<Item = (String, Layout)>,
+    active: Option<&Layout>,
     chord: Chord,
     theme: ThemeChoice,
     send: Sender<Command>,
     cx: &mut App,
 ) -> anyhow::Result<WindowHandle<Picker>> {
-    let footer = if names.is_empty() { 0. } else { FOOTER_HEIGHT };
-    let height = HEADER_HEIGHT + ROW_HEIGHT * names.len().clamp(1, 7) as f32 + 18. + footer;
+    let choices = Choices::new(profiles, active);
+    let has_profiles = !choices.rows.is_empty();
+    let footer = if has_profiles { FOOTER_HEIGHT } else { 0. };
+    let height = HEADER_HEIGHT + ROW_HEIGHT * choices.rows.len().clamp(1, 7) as f32 + 18. + footer;
     let handle = cx.open_window(
         profile_popup_options(size(px(360.), px(height)), cx),
         |window, cx| {
@@ -49,36 +107,14 @@ pub(super) fn open(
                     .detach();
                 cx.observe_window_activation(window, |picker: &mut Picker, window, _| {
                     if !window.is_window_active() {
-                        picker.finished = true;
+                        picker.choices.finished = true;
                         window.remove_window();
                     }
                 })
                 .detach();
-                let scroll = Scrollbar::default();
-                if !names.is_empty() {
-                    scroll.scroll.scroll_to_item(selected);
-                    cx.spawn(async move |picker, cx| {
-                        loop {
-                            let waiting = picker.update(cx, |picker, _| {
-                                if !picker.finished && !chord.modifiers_held() {
-                                    picker.apply(picker.selected);
-                                }
-                                !picker.finished
-                            });
-                            if !waiting.unwrap_or(false) {
-                                return;
-                            }
-                            cx.background_executor().timer(RELEASE_POLL_INTERVAL).await;
-                        }
-                    })
-                    .detach();
-                }
                 Picker {
-                    names,
-                    selected,
-                    finished: false,
+                    choices,
                     focus,
-                    scroll,
                     theme,
                     send,
                 }
@@ -86,64 +122,63 @@ pub(super) fn open(
         },
     )?;
     handle.update(cx, |_, window, _| activate_profile_popup(window))??;
+    if has_profiles {
+        cx.spawn(async move |cx| {
+            while chord.modifiers_held() {
+                cx.background_executor().timer(RELEASE_POLL_INTERVAL).await;
+                if handle
+                    .read_with(cx, |picker, _| picker.choices.finished)
+                    .unwrap_or(true)
+                {
+                    return;
+                }
+            }
+            let _ = handle.update(cx, |picker, window, _| {
+                picker.apply(picker.choices.selected, window);
+            });
+        })
+        .detach();
+    }
     Ok(handle)
 }
 
 impl Picker {
     pub(super) fn advance(&mut self, cx: &mut Context<Self>) {
-        if !self.finished && !self.names.is_empty() {
-            self.select((self.selected + 1) % self.names.len(), cx);
-        }
-    }
-
-    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.selected = index;
-        self.scroll.scroll.scroll_to_item(index);
+        self.choices.advance();
         cx.notify();
     }
 
-    fn apply(&mut self, index: usize) {
-        if !self.finished
-            && let Some(name) = self.names.get(index)
-        {
-            self.finished = true;
-            let _ = self.send.try_send(Command::Profile(name.clone()));
-        }
+    fn apply(&mut self, index: usize, window: &mut Window) {
+        self.choices
+            .apply(index, &self.send, || window.remove_window());
     }
 }
 
 impl Render for Picker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_window(window, self.theme);
-        let rows = div()
-            .id("profile-picker-list")
-            .role(gpui::Role::ListBox)
-            .aria_label("Saved profiles")
-            .flex()
-            .flex_col()
-            .px_2()
-            .pb_2()
-            .when(self.names.is_empty(), |el| {
-                el.child(theme.muted().px_2().py_2().child("No saved profiles"))
-            })
-            .children(self.names.iter().enumerate().map(|(index, name)| {
-                div()
-                    .id(("choose-profile", index))
-                    .role(gpui::Role::ListBoxOption)
-                    .aria_selected(index == self.selected)
-                    .flex()
-                    .items_center()
-                    .px_2()
-                    .rounded(px(4.))
-                    .when(index == self.selected, |el| {
-                        el.bg(theme.navigation_theme().selected)
-                    })
-                    .on_click(cx.listener(move |picker, _, _, _| picker.apply(index)))
-                    .h(px(ROW_HEIGHT))
-                    .aria_label(name.clone())
-                    .tab_stop(false)
-                    .child(div().min_w_0().truncate().child(name.clone()))
-            }));
+        let weak = cx.entity().downgrade();
+        let mut list = fluent_gpui::ListView::new(
+            "profile-picker-list",
+            "Saved profiles",
+            self.choices
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| fluent_gpui::MenuFlyoutItem::new(index, row.name.clone())),
+            move |index, window, cx| {
+                let _ = weak.update(cx, |picker, _| picker.apply(index, window));
+            },
+        )
+        .selected(Some(self.choices.selected))
+        .handle_keys(false)
+        .max_height(px(ROW_HEIGHT * 7.))
+        .theme(theme.light, theme.accent);
+        for (index, row) in self.choices.rows.iter().enumerate() {
+            if let Some(status) = row.status() {
+                list = list.trailing_label(index, status);
+            }
+        }
         div()
             .id("profile-picker")
             .track_focus(&self.focus)
@@ -160,25 +195,27 @@ impl Render for Picker {
             .line_height(px(20.))
             .text_color(theme.text)
             .on_key_down(cx.listener(|picker, event: &KeyDownEvent, window, cx| {
-                let last = picker.names.len().saturating_sub(1);
+                let last = picker.choices.rows.len().saturating_sub(1);
                 let selected = match event.keystroke.key.as_str() {
                     "escape" => {
-                        picker.finished = true;
+                        picker.choices.finished = true;
                         window.remove_window();
                         cx.stop_propagation();
                         return;
                     }
                     "enter" if !event.is_held => {
-                        picker.apply(picker.selected);
+                        picker.apply(picker.choices.selected, window);
+                        cx.stop_propagation();
                         return;
                     }
-                    "up" => picker.selected.saturating_sub(1),
-                    "down" => (picker.selected + 1).min(last),
+                    "up" => picker.choices.selected.saturating_sub(1),
+                    "down" => (picker.choices.selected + 1).min(last),
                     "home" => 0,
                     "end" => last,
                     _ => return,
                 };
-                picker.select(selected, cx);
+                picker.choices.selected = selected;
+                cx.notify();
                 cx.stop_propagation();
             }))
             .child(
@@ -192,8 +229,18 @@ impl Render for Picker {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Switch profile"),
             )
-            .child(self.scroll.wrap(rows, theme))
-            .when(!self.names.is_empty(), |el| {
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .px_2()
+                    .pb_2()
+                    .when(self.choices.rows.is_empty(), |el| {
+                        el.child(theme.muted().px_2().py_2().child("No saved profiles"))
+                    })
+                    .when(!self.choices.rows.is_empty(), |el| el.child(list)),
+            )
+            .when(!self.choices.rows.is_empty(), |el| {
                 el.child(
                     theme
                         .muted()
@@ -207,5 +254,62 @@ impl Render for Picker {
                         .child("Press again to cycle. Release to apply. Esc cancels."),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn choices() -> Choices {
+        let active = Layout::from([("one".into(), Default::default())]);
+        Choices::new(
+            [
+                ("Desk".repeat(80), active.clone()),
+                (
+                    "TV".into(),
+                    Layout::from([("two".into(), Default::default())]),
+                ),
+            ],
+            Some(&active),
+        )
+    }
+
+    #[test]
+    fn cycle_keeps_in_use_label_and_closes_without_dispatch() {
+        let mut choices = choices();
+        let (send, receive) = async_channel::unbounded();
+        assert_eq!(choices.selected, 1);
+        assert_eq!(choices.rows[0].name, "Desk".repeat(80));
+        assert_eq!(choices.rows[0].status(), Some("In use"));
+        assert_eq!(choices.rows[1].name, "TV");
+        assert_eq!(choices.rows[1].status(), None);
+        choices.advance();
+        assert_eq!(choices.selected, 0);
+        assert_eq!(choices.rows[0].status(), Some("In use"));
+        choices.advance();
+        assert_eq!(choices.selected, 1);
+        choices.advance();
+        let mut closed = false;
+        choices.apply(choices.selected, &send, || closed = true);
+        assert!(closed);
+        choices.apply(1, &send, || panic!("already closed"));
+        assert!(receive.is_empty());
+    }
+
+    #[test]
+    fn click_uses_clicked_row_and_release_cannot_override_it() {
+        let (send, receive) = async_channel::unbounded();
+        let mut rows = choices();
+        let mut closed = false;
+        rows.apply(0, &send, || closed = true);
+        assert!(closed && receive.is_empty());
+
+        let mut rows = choices();
+        rows.advance();
+        rows.apply(1, &send, || panic!("expected confirmation"));
+        rows.apply(rows.selected, &send, || panic!("already dispatched"));
+        assert!(matches!(receive.try_recv(), Ok(Command::Profile(name)) if name == "TV"));
+        assert!(receive.is_empty());
     }
 }

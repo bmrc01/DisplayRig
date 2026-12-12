@@ -722,10 +722,83 @@ fn shortcut_keycap(label: String, theme: Theme, invalid: bool, large: bool) -> D
         .text_size(px(if large { 16. } else { 12. }))
         .font_weight(FontWeight::SEMIBOLD)
         .child(match label.as_str() {
-            "Win" => icon("\u{e782}", if large { 19. } else { 12. }),
+            "Win" => div().child(windows_key_mark(
+                if large { 18. } else { 12. },
+                if invalid {
+                    theme.error
+                } else {
+                    theme.on_accent
+                },
+            )),
             "Shift" => div()
                 .text_size(px(if large { 24. } else { 16. }))
                 .child("⇧"),
             _ => div().child(label),
         })
+}
+
+fn windows_key_mark(side: f32, color: gpui::Rgba) -> gpui::Stateful<Div> {
+    let gap = px(2.);
+    let tile = (px(side) - gap) / 2.;
+    let row = || {
+        div()
+            .flex()
+            .gap(gap)
+            .children((0..2).map(|_| div().size(tile).flex_shrink_0().bg(color)))
+    };
+    div()
+        .size(px(side))
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .gap(gap)
+        .id("windows-key-mark")
+        .role(Role::Image)
+        .aria_label("Windows")
+        .child(row())
+        .child(row())
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "uses a hidden GPUI window on a real Windows desktop"]
+fn windows_keycaps_draw_without_a_private_font_glyph() {
+    struct KeycapPreview;
+
+    impl gpui::Render for KeycapPreview {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let dark = Theme::for_window(window, super::theme::ThemeChoice::Dark);
+            let light = Theme::for_window(window, super::theme::ThemeChoice::Light);
+            div().flex().gap(px(16.)).children(
+                [(dark, false), (light, false), (dark, true), (light, true)]
+                    .into_iter()
+                    .flat_map(|(theme, invalid)| {
+                        [
+                            shortcut_keycap("Win".into(), theme, invalid, false),
+                            shortcut_keycap("Win".into(), theme, invalid, true),
+                        ]
+                    }),
+            )
+        }
+    }
+
+    gpui_platform::application()
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .run(|cx| {
+            let window = cx
+                .open_window(
+                    gpui::WindowOptions {
+                        show: false,
+                        focus: false,
+                        ..Default::default()
+                    },
+                    |_, cx| cx.new(|_| KeycapPreview),
+                )
+                .expect("open isolated keycap preview");
+            cx.update_window(gpui::AnyWindowHandle::from(window), |_, window, cx| {
+                window.draw(cx).clear(cx)
+            })
+            .expect("draw both Windows keycap sizes");
+            cx.quit();
+        });
 }

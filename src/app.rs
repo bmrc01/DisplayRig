@@ -323,18 +323,11 @@ impl TrayUi {
                 } else {
                     let profiles = Profiles::load()?.entries;
                     let active = displays::current_layout().ok();
-                    let selected = active
-                        .and_then(|active| {
-                            profiles
-                                .values()
-                                .position(|saved| layout_matches(saved, &active))
-                        })
-                        .map_or(0, |index| (index + 1) % profiles.len());
                     let theme = panel.theme_choice;
                     self.close_popover(cx);
                     self.picker = Some(profile_picker::open(
-                        profiles.into_keys().collect(),
-                        selected,
+                        profiles,
+                        active.as_ref(),
                         chord,
                         theme,
                         send.clone(),
@@ -801,9 +794,7 @@ impl Panel {
                     }
                 }
                 Ok((None, None)) => {
-                    panel.switching = false;
-                    panel.status = "This profile is already active.".into();
-                    panel.finish_popup(popup, None);
+                    panel.finish_profile_noop(popup);
                 }
                 Err(error) => {
                     panel.report_error(error);
@@ -880,6 +871,11 @@ impl Panel {
             }
         })
         .detach();
+    }
+
+    fn finish_profile_noop(&mut self, popup: Option<WindowId>) {
+        self.switching = false;
+        self.finish_popup(popup, None);
     }
 
     fn finish_preview(&mut self, keep: bool, cx: &mut Context<Self>) {
