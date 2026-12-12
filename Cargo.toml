@@ -9,6 +9,7 @@ readme = "README.md"
 publish = false
 
 [features]
+visual-tests = ["gpui_platform/test-support"]
 hot-reload = ["gpui/hot-reload"]
 
 [target.'cfg(windows)'.dependencies]

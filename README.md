@@ -25,6 +25,18 @@ Open **Display settings → New profile**, choose and arrange your screens, then
 
 Customize these keys under **Shortcuts**. A shortcut assigned directly to a profile applies it immediately without confirmation.
 
+In the editor, focus a display and press **Enter** to select it, **Shift + arrow keys** to move it, or **Shift + F10** for display options.
+
+The profile thumbnail highlights the primary display. Profiles that need a disconnected display are unavailable until it reconnects. Use **…**, right-click or press **Shift + F10** on a profile to move, duplicate or delete it. The order also applies to the tray and picker. Duplicates have no shortcut. Deleting a profile leaves your current display settings unchanged.
+
+Under **Settings → Display profiles**, export layouts to JSON or import them as new profiles. Name conflicts create numbered copies. Shortcuts stay local. Layouts refer to the original Windows display IDs, so you may need to edit them on another PC.
+
+If brightness becomes unavailable, DisplayRig retries three times in the background. If the control doesn't return, check the monitor's DDC/CI setting and select **Refresh**.
+
+## Check the interface
+
+Run `cargo run --locked --features visual-tests -- --fluent-smoke` on Windows to exercise navigation and capture the Home, Shortcuts and Settings pages in hidden windows. The fixtures use simulated monitors and write compact dark and regular light PNGs to the build directory. The visual test feature is optional.
+
 ## Build from source
 
 On Windows, install [Rust](https://rustup.rs/), the MSVC C++ build tools, and the Windows SDK. Run `cargo build --release --locked`, then open `target/release/displayrig.exe`.

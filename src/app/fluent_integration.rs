@@ -186,11 +186,55 @@ pub(crate) fn smoke() {
         .with_quit_mode(QuitMode::Explicit)
         .run(|cx| {
             fluent_gpui::bind_text_box_keys(cx);
+            let layout: Layout = displays::preview_displays()
+                .into_iter()
+                .enumerate()
+                .map(|(i, d)| {
+                    (
+                        d.id,
+                        crate::profiles::DisplaySettings {
+                            mode: Some(crate::profiles::DesktopMode {
+                                width: 1920,
+                                height: 1080,
+                                x: 1920 * i as i32,
+                                y: 0,
+                            }),
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect();
             let panel = cx.new(|_| DisplayPanel {
+                theme_choice: ThemeChoice::Dark,
+                active: Some(layout.clone()),
                 startup_enabled: Some(false),
                 profiles: Some(Profiles {
                     entries: (1..=8)
-                        .map(|i| (format!("Desk {i}"), Layout::new()))
+                        .map(|i| {
+                            (
+                                if i == 2 {
+                                    "A long profile name for testing narrow windows".into()
+                                } else {
+                                    match i {
+                                        1 => "Desk".into(),
+                                        3 => "Laptop only".into(),
+                                        _ => format!("Workspace {i}"),
+                                    }
+                                },
+                                layout
+                                    .iter()
+                                    .skip(usize::from(i == 3))
+                                    .take(if i == 1 { 2 } else { 1 })
+                                    .map(|(k, v)| {
+                                        let mut settings = *v;
+                                        if i == 3 {
+                                            settings.mode.as_mut().unwrap().x = 0;
+                                        }
+                                        (k.clone(), settings)
+                                    })
+                                    .collect(),
+                            )
+                        })
                         .collect(),
                     ..Default::default()
                 }),
@@ -245,10 +289,59 @@ pub(crate) fn smoke() {
                         .clone();
                         window
                             .update(cx, |_, w, cx| {
+                                #[cfg(feature = "visual-tests")]
+                                capture_fixture(w, cx, name, "compact");
                                 check_page(name, &scroll, w, cx);
                             })
                             .expect("scroll page");
                     });
+                }
+                #[cfg(feature = "visual-tests")]
+                {
+                    cx.update(|cx| {
+                        window
+                            .update(cx, |_, w, _| w.resize(size(px(748.), px(670.))))
+                            .unwrap();
+                        panel.update(cx, |p, cx| {
+                            p.startup_error = None;
+                            p.theme_choice = ThemeChoice::Light;
+                            for display in &mut p.displays {
+                                display.settings = p.active.as_ref().unwrap()[&display.id];
+                            }
+                            cx.notify();
+                        });
+                    });
+                    // A hidden Windows client applies its new size asynchronously.
+                    // Start pane motion at that size before sampling the first page.
+                    cx.background_executor()
+                        .timer(Duration::from_millis(150))
+                        .await;
+                    cx.update(|cx| window.update(cx, |_, w, cx| w.draw(cx).clear(cx)).unwrap());
+                    for (name, page) in [
+                        ("Home", Page::Home),
+                        ("Settings", Page::Settings),
+                        ("Shortcuts", Page::Shortcuts),
+                    ] {
+                        cx.update(|cx| {
+                            panel.update(cx, |p, cx| {
+                                p.navigate(page, cx);
+                                for scroll in
+                                    [&p.home_scroll, &p.settings_scroll, &p.shortcuts_scroll]
+                                {
+                                    scroll.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                                }
+                            });
+                            window.update(cx, |_, w, cx| w.draw(cx).clear(cx)).unwrap();
+                        });
+                        cx.background_executor()
+                            .timer(Duration::from_millis(450))
+                            .await;
+                        cx.update(|cx| {
+                            window
+                                .update(cx, |_, w, cx| capture_fixture(w, cx, name, "regular"))
+                                .unwrap()
+                        });
+                    }
                 }
                 cx.update(|cx| {
                     panel.update(cx, |panel, cx| {
@@ -270,4 +363,19 @@ pub(crate) fn smoke() {
             })
             .detach();
         });
+}
+
+#[cfg(feature = "visual-tests")]
+fn capture_fixture(w: &mut Window, cx: &mut App, name: &str, size: &str) {
+    w.draw(cx).clear(cx);
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join(format!("{name}-{size}.png"));
+    // A width change is measured in prepaint. Draw again for adaptive card layout.
+    w.draw(cx).clear(cx);
+    w.draw(cx).clear(cx);
+    w.render_to_image()
+        .expect("capture hidden GPUI fixture")
+        .save(output)
+        .expect("save fixture");
 }
