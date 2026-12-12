@@ -493,7 +493,7 @@ impl DisplayPanel {
             .when_some(self.shortcut_service_error.as_ref(), |el, error| {
                 el.child(theme.muted().text_color(theme.error).child(error.clone()))
             })
-            .child(section_title("Brightness").mb_2())
+            .child(section_title("Brightness").mb_1())
             .children([Action::Decrease, Action::Increase].map(|action| {
                 let chord = settings.chord(&action);
                 self.shortcut_row(ShortcutTarget::Global(action), chord, theme, cx)
@@ -504,10 +504,7 @@ impl DisplayPanel {
                         .control_row(
                             icon("\u{e9e9}", 20.),
                             "Brightness step",
-                            Some(
-                                "Adjusts each supported active display from its current level."
-                                    .into(),
-                            ),
+                            Some("Amount to change with each keypress.".into()),
                         )
                         .child(
                             Dropdown {
@@ -533,7 +530,7 @@ impl DisplayPanel {
                         ),
                 ),
             )
-            .child(section_title("Profiles").mt_6())
+            .child(section_title("Profiles").mt_5())
             .child(theme.muted().mb_2().child(
                 "Direct shortcuts apply profiles immediately. The picker asks you to confirm.",
             ))
@@ -636,7 +633,7 @@ impl DisplayPanel {
                 },
                 self.shortcut_registration_errors.get(action),
             ),
-            ShortcutTarget::Profile => ("Shortcut to apply".to_owned(), "\u{e7f4}", None),
+            ShortcutTarget::Profile => ("Keyboard shortcut".to_owned(), "\u{e765}", None),
         };
         let enabled = self.hotkeys.is_some() && !self.busy && !self.switching;
         let error = self

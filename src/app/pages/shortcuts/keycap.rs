@@ -13,24 +13,37 @@ pub(super) fn shortcut_keycap(label: String, theme: Theme, invalid: bool, large:
         .px(px(if large { 18. } else { 6. }))
         .rounded(px(if large { 8. } else { 4. }))
         .border_1()
-        .border_color(if invalid { theme.error } else { theme.accent })
+        .border_color(if invalid {
+            theme.error
+        } else if large {
+            theme.accent
+        } else {
+            theme.stroke
+        })
         .bg(if invalid {
             theme.error.alpha(0.14)
+        } else if !large {
+            theme.inset
         } else {
             theme.accent
         })
         .text_color(if invalid {
             theme.error
+        } else if !large {
+            theme.text
         } else {
             theme.on_accent
         })
-        .text_size(px(if large { 16. } else { 12. }))
+        .text_size(px(if large { 18. } else { 12. }))
+        .line_height(px(if large { 24. } else { 16. }))
         .font_weight(FontWeight::SEMIBOLD)
         .child(match label.as_str() {
             "Win" => div().child(windows_key_mark(
                 if large { 18. } else { 12. },
                 if invalid {
                     theme.error
+                } else if !large {
+                    theme.text
                 } else {
                     theme.on_accent
                 },

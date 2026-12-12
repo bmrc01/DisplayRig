@@ -547,7 +547,13 @@ impl Render for TrayBrightness {
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .child(div().truncate().child(display.name.clone()))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child(display.name.clone()),
+                                )
                                 .child(monitor_off_button(
                                     gpui::SharedString::from(format!("monitor-off-{}", display.id)),
                                     theme,

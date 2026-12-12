@@ -1,5 +1,5 @@
 //! Native main window and the panel rendered inside it.
-use crate::app::theme::{BODY_FONT, ButtonStyle, Theme, WINDOW_BACKDROP};
+use crate::app::theme::{BODY_FONT, ButtonStyle, Theme, WINDOW_BACKDROP, icon};
 use crate::app::{
     APP_ICON, DisplayPanel, NextControl, PreviousControl, native_window,
     navigation::COMPACT_PANE_WIDTH, show_hidden_window,
@@ -223,15 +223,84 @@ impl Render for DisplayPanel {
                 )
             })
             .when(!self.status.is_empty(), |el| {
+                let working = self.busy && !self.error;
+                let severity = if self.error {
+                    fluent_gpui::InfoSeverity::Error
+                } else if working || self.switching {
+                    fluent_gpui::InfoSeverity::Informational
+                } else {
+                    fluent_gpui::InfoSeverity::Success
+                };
                 el.child(
-                    fluent_gpui::InfoBar::new("displayrig-status", "", self.status.clone())
-                        .light_theme(theme.light)
-                        .with_accent(theme.accent)
-                        .severity(if self.error {
-                            fluent_gpui::InfoSeverity::Error
-                        } else {
-                            fluent_gpui::InfoSeverity::Informational
-                        }),
+                    div()
+                        .w_full()
+                        .flex_shrink_0()
+                        .when(working, |el| {
+                            el.child(
+                                fluent_gpui::ProgressBar::indeterminate(
+                                    "panel-working",
+                                    self.status.clone(),
+                                )
+                                .light_theme(theme.light)
+                                .with_accent(theme.accent),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_2()
+                                .py_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .max_h(px(128.))
+                                        .id("panel-message")
+                                        .overflow_y_scroll()
+                                        .child(
+                                            fluent_gpui::InfoBar::new(
+                                                "displayrig-status",
+                                                "",
+                                                self.status.clone(),
+                                            )
+                                            .light_theme(theme.light)
+                                            .with_accent(theme.accent)
+                                            .severity(severity),
+                                        ),
+                                )
+                                .when(!working, |el| {
+                                    el.child(
+                                        theme
+                                            .styled_button(
+                                                "dismiss-status",
+                                                ButtonStyle::Subtle,
+                                                true,
+                                                cx.listener(|panel, _, _, cx| {
+                                                    panel.status.clear();
+                                                    panel.error = false;
+                                                    cx.notify();
+                                                }),
+                                            )
+                                            .customize(move |el| {
+                                                el.w(px(32.))
+                                                    .px_0()
+                                                    .aria_label("Dismiss notification")
+                                                    .tooltip(move |_, cx| {
+                                                        cx.new(|_| {
+                                                            fluent_gpui::FluentTooltip::new(
+                                                                "Dismiss",
+                                                                theme.light,
+                                                            )
+                                                        })
+                                                        .into()
+                                                    })
+                                            })
+                                            .icon(icon("\u{e711}", 14.)),
+                                    )
+                                }),
+                        ),
                 )
             })
             .when_some(self.profile_action_dialog(theme, cx), |el, dialog| {

@@ -212,6 +212,19 @@ impl Render for ProfileConfirmation {
         let detail = div()
             .w_full()
             .child(div().truncate().child(self.name.clone()))
+            .when_some(seconds, |el, remaining| {
+                el.child(
+                    div().my_2().child(
+                        fluent_gpui::ProgressBar::new(
+                            "revert-progress",
+                            "Time remaining before restoring displays",
+                            remaining as f32 * 100. / super::CONFIRMATION.as_secs_f32(),
+                        )
+                        .light_theme(theme.light)
+                        .with_accent(theme.accent),
+                    ),
+                )
+            })
             .child(
                 fluent_gpui::InfoBar::new("confirmation-status", "", description.clone())
                     .severity(if failed {
@@ -285,10 +298,17 @@ impl Render for ProfileConfirmation {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(18.))
+                    .text_size(px(20.))
+                    .line_height(px(28.))
+                    .font_family("Segoe UI Variable Display")
                     .child("Switch profile"),
             )
             .child(div().truncate().child(self.name.clone()))
+            .child(
+                fluent_gpui::ProgressBar::indeterminate("switch-progress", description.clone())
+                    .light_theme(theme.light)
+                    .with_accent(theme.accent),
+            )
             .child(
                 theme
                     .muted()

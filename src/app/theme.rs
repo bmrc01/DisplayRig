@@ -194,6 +194,7 @@ impl Theme {
 
     pub(crate) fn muted(self) -> Div {
         div()
+            .font_family("Segoe UI Variable Small")
             .text_size(px(12.))
             .line_height(px(16.))
             .text_color(self.secondary)
@@ -293,11 +294,14 @@ pub(super) fn page(title: &str) -> Div {
         .flex()
         .flex_col()
         .gap_1()
-        .child(page_title(title).mb_4())
+        .child(page_title(title).mb_2())
 }
 
 pub(super) fn section_title(title: &str) -> Div {
     div()
+        .font_family("Segoe UI Variable Display")
+        .text_size(px(20.))
+        .line_height(px(28.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title.to_owned())
 }

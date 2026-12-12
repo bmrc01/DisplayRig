@@ -2,7 +2,7 @@ use gpui::{Context, Div, SharedString, div, img, prelude::*, px};
 
 use crate::updates::State;
 
-use crate::app::theme::{ButtonStyle, Theme, icon};
+use crate::app::theme::{ButtonStyle, Theme};
 use crate::app::{APP_ICON, DisplayPanel};
 
 #[derive(Clone, Copy)]
@@ -80,7 +80,11 @@ impl DisplayPanel {
                 None,
             ),
         };
-        let mut updates = theme.control_row(icon("\u{e895}", 20.), title, detail);
+        // SettingsExpander already aligns the item with the header text.
+        let mut updates = fluent_gpui::SettingsCard::new("app-updates", title);
+        if let Some(detail) = detail {
+            updates = updates.description(detail);
+        }
         if let Some((action, label)) = button {
             let (style, enabled) = match action {
                 Action::Check => (ButtonStyle::Standard, true),
@@ -110,21 +114,27 @@ impl DisplayPanel {
                     .label(label),
             );
         }
-        if let Some(State::Downloading {
-            percent: Some(percent),
-            ..
-        }) = state
-        {
+        let progress = match state {
+            Some(State::Downloading {
+                percent: Some(percent),
+                ..
+            }) if *percent < 100 => Some(fluent_gpui::ProgressBar::new(
+                "update-progress",
+                "Update download",
+                f32::from(*percent),
+            )),
+            Some(State::Checking | State::Downloading { .. } | State::Restarting) => Some(
+                fluent_gpui::ProgressBar::indeterminate("update-working", title),
+            ),
+            _ => None,
+        };
+        if let Some(progress) = progress {
             updates = updates.footer(
-                div().ml(px(58.)).mr(px(44.)).mb_3().child(
-                    fluent_gpui::ProgressBar::new(
-                        "update-progress",
-                        "Update download",
-                        f32::from(*percent),
-                    )
-                    .light_theme(theme.light)
-                    .with_accent(theme.accent),
-                ),
+                div()
+                    .ml(px(58.))
+                    .mr(px(44.))
+                    .mb_3()
+                    .child(progress.light_theme(theme.light).with_accent(theme.accent)),
             );
         }
         div().w_full().child(
