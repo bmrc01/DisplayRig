@@ -14,7 +14,7 @@ impl DisplayPanel {
         cx: &Context<Self>,
     ) -> Div {
         page("Settings")
-            .child(section_title("Appearance & behavior").mb_2())
+            .child(section_title("Appearance & behavior").mb_1())
             .child(
                 theme.control_card(
                     theme
@@ -32,7 +32,46 @@ impl DisplayPanel {
             .when_some(self.startup_error.as_ref(), |el, error| {
                 el.child(theme.muted().text_color(theme.error).child(error.clone()))
             })
-            .child(section_title("About").mt_6().mb_2())
+            .child(section_title("Display profiles").mt_5().mb_1())
+            .child(
+                theme.control_card(
+                    theme
+                        .control_row(
+                            icon("\u{e8b7}", 20.),
+                            "Transfer layouts",
+                            Some("Import adds copies. Shortcuts stay on this PC.".into()),
+                        )
+                        .child(
+                            gpui::div()
+                                .flex()
+                                .gap_2()
+                                .child(theme.button(
+                                    "profiles-import",
+                                    "Import…",
+                                    !self.busy && !self.switching,
+                                    cx.listener(|panel, _, _, cx| {
+                                        panel.transfer_profiles(true, cx)
+                                    }),
+                                ))
+                                .child(
+                                    theme.button(
+                                        "profiles-export",
+                                        "Export…",
+                                        !self.busy
+                                            && !self.switching
+                                            && self
+                                                .profiles
+                                                .as_ref()
+                                                .is_some_and(|p| !p.entries.is_empty()),
+                                        cx.listener(|panel, _, _, cx| {
+                                            panel.transfer_profiles(false, cx)
+                                        }),
+                                    ),
+                                ),
+                        ),
+                ),
+            )
+            .child(section_title("About").mt_5().mb_1())
             .child(self.version_card(theme, cx))
     }
 

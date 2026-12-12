@@ -122,7 +122,7 @@ impl DisplayPanel {
             )
             .child(
                 div()
-                    .mt_6()
+                    .mt_5()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -158,11 +158,12 @@ impl DisplayPanel {
                 self.profiles
                     .iter()
                     .flat_map(|profiles| {
-                        profiles.entries.iter().map(|(name, saved)| {
+                        profiles.ordered().into_iter().map(|(name, saved)| {
                             (name, saved, profiles.shortcuts.profiles.get(name))
                         })
                     })
-                    .map(|(name, saved, chord)| {
+                    .enumerate()
+                    .map(|(index, (name, saved, chord))| {
                         let active = self
                             .active
                             .as_ref()
@@ -171,41 +172,96 @@ impl DisplayPanel {
                         let edit_name = name.clone();
                         let apply_layout = saved.clone();
                         let apply_name = name.clone();
-                        let subtitle = match (active, chord) {
-                            (true, Some(chord)) => Some(format!("In use · {chord}").into()),
-                            (true, None) => Some("In use".into()),
-                            (false, Some(chord)) => Some(chord.to_string().into()),
-                            (false, None) => None,
+                        let missing = self.snapshot_loaded
+                            && saved
+                                .keys()
+                                .any(|id| !self.displays.iter().any(|d| d.id == *id));
+                        let count = saved.len();
+                        let mut subtitle = match count {
+                            1 => "1 display".to_string(),
+                            _ => format!("{count} displays"),
                         };
-                        theme.control_card(
-                            theme
-                                .control_row(icon("\u{e8a5}", 20.), name.clone(), subtitle)
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_2()
-                                        .child(theme.button(
-                                            (id.clone(), "edit"),
-                                            "Edit",
-                                            enabled,
-                                            cx.listener(move |panel, _, _, cx| {
-                                                panel.open_editor(Some(edit_name.clone()), cx)
-                                            }),
-                                        ))
-                                        .child(theme.button(
-                                            (id, "apply"),
-                                            "Apply",
-                                            enabled && !saved.is_empty() && !active,
-                                            cx.listener(move |panel, _, _, cx| {
-                                                panel.apply(
-                                                    apply_name.clone(),
-                                                    apply_layout.clone(),
-                                                    cx,
+                        if let Some(chord) = chord {
+                            subtitle.push_str(&format!(" · {chord}"));
+                        }
+                        if missing {
+                            subtitle = "Display disconnected".into();
+                        }
+                        let title = name.clone();
+                        let thumb = crate::app::layout_thumbnail(saved, theme, 64., 36.);
+                        let apply = theme
+                            .button(
+                                (id.clone(), "apply"),
+                                "Apply",
+                                enabled && !saved.is_empty() && !active && !missing,
+                                cx.listener(move |panel, _, _, cx| {
+                                    panel.apply(apply_name.clone(), apply_layout.clone(), cx)
+                                }),
+                            )
+                            .customize({
+                                let label = format!("Apply {name}");
+                                move |el| el.aria_label(label)
+                            });
+                        let edit = theme
+                            .button(
+                                (id, "edit"),
+                                "Edit",
+                                enabled,
+                                cx.listener(move |panel, _, _, cx| {
+                                    panel.open_editor(Some(edit_name.clone()), cx)
+                                }),
+                            )
+                            .customize({
+                                let label = format!("Edit {name}");
+                                move |el| el.aria_label(label)
+                            });
+                        self.profile_menu(name, index, theme, cx, move |more| {
+                            theme.card().relative().child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .when(active, |el| {
+                                        el.child(
+                                            div()
+                                                .absolute()
+                                                .left(px(-16.))
+                                                .w(px(3.))
+                                                .h(px(24.))
+                                                .rounded_full()
+                                                .bg(theme.accent),
+                                        )
+                                    })
+                                    .child(thumb)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(div().truncate().child(title))
+                                            .child(theme.muted().truncate().child(subtitle)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .when(active, |el| {
+                                                el.child(
+                                                    div()
+                                                        .flex()
+                                                        .gap_1()
+                                                        .items_center()
+                                                        .text_color(theme.accent)
+                                                        .child(icon("\u{e73e}", 14.))
+                                                        .child("In use"),
                                                 )
-                                            }),
-                                        )),
-                                ),
-                        )
+                                            })
+                                            .when(wide || active || missing, |el| el.child(edit))
+                                            .when(!active && !missing, |el| el.child(apply))
+                                            .child(more),
+                                    ),
+                            )
+                        })
                     }),
             )
     }

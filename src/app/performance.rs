@@ -349,7 +349,10 @@ fn windows_and_pages() {
                         let start = Instant::now();
                         let picker = profile_picker::open_with_visibility(
                             [("Desk".to_string(), desk), ("TV".to_string(), tv)],
-                            Some(&active),
+                            Some(&displays::ProfileState {
+                                connected: active.keys().cloned().collect(),
+                                active: active.clone(),
+                            }),
                             crate::shortcuts::Chord::space(),
                             ThemeChoice::System,
                             send,

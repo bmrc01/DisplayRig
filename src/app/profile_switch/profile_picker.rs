@@ -26,13 +26,19 @@ pub(in crate::app) struct ProfilePicker {
 }
 
 struct Row {
+    layout: Layout,
     name: String,
     in_use: bool,
+    available: bool,
 }
 
 impl Row {
     fn status(&self) -> Option<&'static str> {
-        self.in_use.then_some("In use")
+        if !self.available {
+            Some("Disconnected")
+        } else {
+            self.in_use.then_some("In use")
+        }
     }
 }
 
@@ -48,7 +54,9 @@ impl Choices {
             .into_iter()
             .map(|(name, layout)| Row {
                 name,
+                available: true,
                 in_use: active.is_some_and(|current| layout_matches(&layout, current)),
+                layout,
             })
             .collect();
         let selected = rows
@@ -62,9 +70,23 @@ impl Choices {
         }
     }
 
+    fn check_displays(&mut self, state: &crate::displays::ProfileState) {
+        for row in &mut self.rows {
+            row.available = state.available(&row.layout);
+        }
+        if self.rows.get(self.selected).is_some_and(|r| !r.available) {
+            self.advance();
+        }
+    }
+
     fn advance(&mut self) {
         if !self.finished && !self.rows.is_empty() {
-            self.selected = (self.selected + 1) % self.rows.len();
+            for _ in 0..self.rows.len() {
+                self.selected = (self.selected + 1) % self.rows.len();
+                if self.rows[self.selected].available {
+                    break;
+                }
+            }
         }
     }
 
@@ -76,7 +98,7 @@ impl Choices {
             return;
         };
         self.finished = true;
-        if row.in_use {
+        if row.in_use || !row.available {
             close();
         } else {
             let _ = send.try_send(Command::PreviewProfile(row.name.clone()));
@@ -86,25 +108,28 @@ impl Choices {
 
 pub(in crate::app) fn open(
     profiles: impl IntoIterator<Item = (String, Layout)>,
-    active: Option<&Layout>,
+    state: Option<&crate::displays::ProfileState>,
     chord: Chord,
     theme: ThemeChoice,
     send: Sender<Command>,
     cx: &mut App,
 ) -> anyhow::Result<WindowHandle<ProfilePicker>> {
-    open_with_visibility(profiles, active, chord, theme, send, true, cx)
+    open_with_visibility(profiles, state, chord, theme, send, true, cx)
 }
 
 pub(in crate::app) fn open_with_visibility(
     profiles: impl IntoIterator<Item = (String, Layout)>,
-    active: Option<&Layout>,
+    state: Option<&crate::displays::ProfileState>,
     chord: Chord,
     theme: ThemeChoice,
     send: Sender<Command>,
     show: bool,
     cx: &mut App,
 ) -> anyhow::Result<WindowHandle<ProfilePicker>> {
-    let choices = Choices::new(profiles, active);
+    let mut choices = Choices::new(profiles, state.map(|s| &s.active));
+    if let Some(state) = state {
+        choices.check_displays(state);
+    }
     let has_profiles = !choices.rows.is_empty();
     let footer = if has_profiles { FOOTER_HEIGHT } else { 0. };
     let height = HEADER_HEIGHT + ROW_HEIGHT * choices.rows.len().clamp(1, 7) as f32 + 18. + footer;
@@ -179,11 +204,10 @@ impl Render for ProfilePicker {
         let mut list = fluent_gpui::ListView::new(
             "profile-picker-list",
             "Saved profiles",
-            self.choices
-                .rows
-                .iter()
-                .enumerate()
-                .map(|(index, row)| fluent_gpui::MenuFlyoutItem::new(index, row.name.clone())),
+            self.choices.rows.iter().enumerate().map(|(index, row)| {
+                let item = fluent_gpui::MenuFlyoutItem::new(index, row.name.clone());
+                if row.available { item } else { item.disabled() }
+            }),
             move |index, window, cx| {
                 let _ = weak.update(cx, |picker, _| picker.apply(index, window));
             },
@@ -193,6 +217,10 @@ impl Render for ProfilePicker {
         .max_height(px(ROW_HEIGHT * 7.))
         .theme(theme.light, theme.accent);
         for (index, row) in self.choices.rows.iter().enumerate() {
+            list = list.leading(
+                index,
+                crate::app::layout_thumbnail(&row.layout, theme, 40., 22.),
+            );
             if let Some(status) = row.status() {
                 list = list.trailing_label(index, status);
             }
@@ -226,10 +254,25 @@ impl Render for ProfilePicker {
                         cx.stop_propagation();
                         return;
                     }
-                    "up" => picker.choices.selected.saturating_sub(1),
-                    "down" => (picker.choices.selected + 1).min(last),
-                    "home" => 0,
-                    "end" => last,
+                    "up" => (0..picker.choices.selected)
+                        .rev()
+                        .find(|&i| picker.choices.rows[i].available)
+                        .unwrap_or(picker.choices.selected),
+                    "down" => (picker.choices.selected + 1..=last)
+                        .find(|&i| picker.choices.rows[i].available)
+                        .unwrap_or(picker.choices.selected),
+                    "home" => picker
+                        .choices
+                        .rows
+                        .iter()
+                        .position(|r| r.available)
+                        .unwrap_or(0),
+                    "end" => picker
+                        .choices
+                        .rows
+                        .iter()
+                        .rposition(|r| r.available)
+                        .unwrap_or(last),
                     _ => return,
                 };
                 picker.choices.selected = selected;
@@ -243,7 +286,9 @@ impl Render for ProfilePicker {
                     .flex()
                     .items_center()
                     .px_4()
-                    .text_size(px(18.))
+                    .text_size(px(20.))
+                    .line_height(px(28.))
+                    .font_family("Segoe UI Variable Display")
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Switch profile"),
             )
@@ -291,6 +336,23 @@ mod tests {
             ],
             Some(&active),
         )
+    }
+
+    #[test]
+    fn disconnected_profiles_are_skipped_and_never_dispatched() {
+        let mut choices = choices();
+        choices.check_displays(&crate::displays::ProfileState {
+            active: choices.rows[0].layout.clone(),
+            connected: ["one".to_string()].into(),
+        });
+        assert_eq!(choices.rows[1].status(), Some("Disconnected"));
+        assert_eq!(choices.selected, 0);
+        choices.advance();
+        assert_eq!(choices.selected, 0);
+        let (tx, rx) = async_channel::unbounded();
+        let mut closed = false;
+        choices.apply(1, &tx, || closed = true);
+        assert!(closed && rx.is_empty());
     }
 
     #[test]

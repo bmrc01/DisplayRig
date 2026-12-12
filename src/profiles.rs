@@ -22,6 +22,8 @@ use crate::shortcuts::ShortcutSettings;
 pub(crate) struct Profiles {
     #[serde(deserialize_with = "read_entries")]
     pub entries: BTreeMap<String, Layout>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
     #[serde(default, skip_serializing_if = "ShortcutSettings::is_default")]
     pub shortcuts: ShortcutSettings,
 }
@@ -70,6 +72,121 @@ enum ProfileFile {
 }
 
 impl Profiles {
+    pub fn ordered(&self) -> Vec<(&String, &Layout)> {
+        let mut remaining: BTreeMap<_, _> = self.entries.iter().collect();
+        let mut result: Vec<_> = self
+            .order
+            .iter()
+            .filter_map(|name| remaining.remove_entry(name))
+            .collect();
+        result.extend(remaining);
+        result
+    }
+
+    pub fn move_by(&mut self, name: &str, delta: isize) -> Result<()> {
+        let mut names: Vec<_> = self.ordered().into_iter().map(|(n, _)| n.clone()).collect();
+        let index = names
+            .iter()
+            .position(|n| n == name)
+            .context("Profile not found.")?;
+        let target = index.saturating_add_signed(delta).min(names.len() - 1);
+        names.swap(index, target);
+        self.order = names;
+        Ok(())
+    }
+
+    pub fn delete(&mut self, name: &str) -> Result<()> {
+        self.entries.remove(name).context("Profile not found.")?;
+        self.shortcuts.profiles.remove(name);
+        self.order.retain(|n| n != name);
+        Ok(())
+    }
+
+    pub fn add_copy(&mut self, name: &str, layout: Layout) -> Result<()> {
+        let name = name.trim();
+        ensure!(
+            !name.is_empty()
+                && name.encode_utf16().count() <= 80
+                && !name.chars().any(char::is_control),
+            "Invalid profile name."
+        );
+        ensure!(!layout.is_empty(), "Empty profile.");
+        let mut candidate = name.to_string();
+        for i in 2.. {
+            if !self.entries.contains_key(&candidate) {
+                break;
+            }
+            let suffix = format!(" ({i})");
+            let mut base = name.to_string();
+            while base.encode_utf16().count() + suffix.len() > 80 {
+                base.pop();
+            }
+            candidate = format!("{base}{suffix}");
+        }
+        if self.order.is_empty() {
+            self.order = self.entries.keys().cloned().collect();
+        }
+        self.entries.insert(candidate.clone(), layout);
+        self.order.push(candidate);
+        Ok(())
+    }
+
+    pub fn export(&self, path: &Path) -> Result<()> {
+        let live = profile_path()?;
+        ensure!(
+            path != live
+                && (!path.try_exists()?
+                    || !live.try_exists()?
+                    || fs::canonicalize(path)? != fs::canonicalize(&live)?),
+            "Choose a different file from the live profile store."
+        );
+        Self {
+            entries: self.entries.clone(),
+            order: self.order.clone(),
+            ..Self::default()
+        }
+        .write(path)
+    }
+
+    pub fn import(&mut self, path: &Path) -> Result<usize> {
+        let file = File::open(path)?;
+        ensure!(
+            file.metadata()?.len() <= 4_194_304,
+            "Profile file is too large."
+        );
+        let source: Self =
+            serde_json::from_reader(BufReader::new(file)).context("Invalid profile file")?;
+        ensure!(!source.entries.is_empty(), "No profiles to import.");
+        // Stage the whole import before exposing any of it, including to callers
+        // that may retain this value after an invalid entry.
+        let mut staged = Self {
+            entries: self.entries.clone(),
+            order: self
+                .ordered()
+                .into_iter()
+                .map(|(name, _)| name.clone())
+                .collect(),
+            ..Self::default()
+        };
+        for (name, layout) in source.ordered() {
+            ensure!(
+                layout.iter().all(|(id, settings)| !id.trim().is_empty()
+                    && settings.mode.is_none_or(|m| (1..=65535).contains(&m.width)
+                        && (1..=65535).contains(&m.height)
+                        && m.x.unsigned_abs() <= 1_000_000
+                        && m.y.unsigned_abs() <= 1_000_000)
+                    && settings
+                        .refresh_rate
+                        .is_none_or(|r| r.denominator != 0 && r.numerator != 0)),
+                "Invalid display settings in {name}."
+            );
+            staged.add_copy(name, layout.clone())?;
+        }
+        self.entries = staged.entries;
+        self.order = staged.order;
+        Ok(source.entries.len())
+    }
+
     pub fn rename(&mut self, old: &str, new: String) -> Result<()> {
         if old == new {
             return Ok(());
@@ -84,6 +201,11 @@ impl Profiles {
             .context("The profile could not be found.")?;
         if let Some(shortcut) = self.shortcuts.profiles.remove(old) {
             self.shortcuts.profiles.insert(new.clone(), shortcut);
+        }
+        for name in &mut self.order {
+            if name == old {
+                *name = new.clone();
+            }
         }
         self.entries.insert(new, layout);
         Ok(())
@@ -108,6 +230,7 @@ impl Profiles {
                             })
                             .collect(),
                         shortcuts: ShortcutSettings::default(),
+                        order: Vec::new(),
                     },
                 })
             }
@@ -296,6 +419,65 @@ mod tests {
         assert_eq!(
             profiles.entries["Desk"]["other"],
             DisplaySettings::default()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn transfer_preserves_order_and_keeps_shortcuts_local() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("layouts.json");
+        let mut profiles = Profiles::default();
+        let layout = Layout::from([("monitor".into(), DisplaySettings::default())]);
+        profiles.add_copy("A", layout.clone())?;
+        profiles.add_copy("Z", layout.clone())?;
+        profiles.move_by("Z", -1)?;
+        profiles.rename("Z", "X".into())?;
+        let chord = profiles
+            .shortcuts
+            .chord(&crate::shortcuts::Action::ProfilePicker)
+            .unwrap();
+        profiles.shortcuts.profiles.insert("X".into(), chord);
+        profiles.export(&file)?;
+        let mut imported = Profiles::default();
+        assert_eq!(imported.import(&file)?, 2);
+        assert_eq!(imported.order, ["X", "A"]);
+        assert!(imported.shortcuts.profiles.is_empty());
+        profiles.import(&file)?;
+        assert_eq!(profiles.order, ["X", "A", "X (2)", "A (2)"]);
+        assert_eq!(profiles.entries["X (2)"], layout);
+        assert_eq!(profiles.shortcuts.profiles.len(), 1);
+        profiles.delete("X")?;
+        assert!(profiles.shortcuts.profiles.is_empty());
+        assert_eq!(profiles.order, ["A", "X (2)", "A (2)"]);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_import_never_leaves_partial_changes() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("layouts.json");
+        fs::write(&file, r#"{"entries":{"A":{"monitor":null},"Z":{}}}"#)?;
+        let mut profiles = Profiles::default();
+        assert!(profiles.import(&file).is_err());
+        assert!(profiles.entries.is_empty() && profiles.order.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn copy_suffix_respects_utf16_limit_and_stale_order_is_ignored() -> Result<()> {
+        let name = "🎮".repeat(40);
+        let mut profiles = Profiles::default();
+        let layout = Layout::from([("display".into(), Default::default())]);
+        profiles.add_copy(&name, layout.clone())?;
+        profiles.add_copy(&name, layout)?;
+        profiles.order = vec!["unknown".into(), name.clone(), name.clone()];
+        assert_eq!(profiles.ordered().len(), 2);
+        assert!(
+            profiles
+                .entries
+                .keys()
+                .all(|n| n.encode_utf16().count() <= 80)
         );
         Ok(())
     }

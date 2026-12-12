@@ -155,6 +155,25 @@ impl DisplayPaths {
     }
 }
 
+pub(crate) struct ProfileState {
+    pub active: Layout,
+    pub connected: BTreeSet<String>,
+}
+
+impl ProfileState {
+    pub fn available(&self, layout: &Layout) -> bool {
+        !layout.is_empty() && layout.keys().all(|id| self.connected.contains(id))
+    }
+}
+
+pub(crate) fn profile_state() -> Result<ProfileState> {
+    let topology = enumerate(QDC_ALL_PATHS)?;
+    Ok(ProfileState {
+        active: topology.active_layout()?,
+        connected: topology.displays.into_keys().collect(),
+    })
+}
+
 pub(crate) fn current_layout() -> Result<Layout> {
     let layout = enumerate(QDC_ONLY_ACTIVE_PATHS)?.active_layout()?;
     ensure!(!layout.is_empty(), "Windows reported no active displays.");

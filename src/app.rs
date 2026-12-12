@@ -28,8 +28,10 @@ mod components;
 mod display_refresh;
 #[cfg(debug_assertions)]
 mod fluent_integration;
+mod layout_thumbnail;
 mod main_window;
 mod navigation;
+use layout_thumbnail::layout_thumbnail;
 mod pages;
 #[cfg(test)]
 mod performance;
@@ -130,6 +132,12 @@ fn show_hidden_window(hwnd: HWND) -> Result<()> {
     Ok(())
 }
 
+enum DiscardAction {
+    Cancel,
+    Close,
+    Quit(async_channel::Sender<Command>),
+}
+
 /// Shared GPUI entity and render root of the main window. Feature modules
 /// implement the operations they own on this type.
 #[derive(Default)]
@@ -155,6 +163,8 @@ struct DisplayPanel {
     profiles: Option<Profiles>,
     active: Option<Layout>,
     editor: Option<Editor>,
+    delete_profile: Option<String>,
+    discard_editor: Option<DiscardAction>,
     profile_name: Option<(Entity<fluent_gpui::TextBox>, bool)>,
     pending: Option<PendingPreview>,
     confirmation_status: Option<(WindowId, ConfirmationStatus)>,
@@ -237,6 +247,15 @@ impl DisplayPanel {
 
     fn request_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.shortcut_capture = None;
+        self.profile_name = None;
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.dirty(self.profiles.as_ref()))
+        {
+            self.cancel_editor(DiscardAction::Close, cx);
+            return false;
+        }
         if self.switching && !self.confirmation_in_progress() {
             self.close_requested = true;
             self.finish_preview(false, cx);

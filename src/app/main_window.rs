@@ -234,6 +234,9 @@ impl Render for DisplayPanel {
                         }),
                 )
             })
+            .when_some(self.profile_action_dialog(theme, cx), |el, dialog| {
+                el.child(dialog)
+            })
             .when_some(self.profile_name_dialog(theme, cx), |el, dialog| {
                 el.child(dialog)
             })

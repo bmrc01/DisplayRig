@@ -121,25 +121,33 @@ struct ProfileMenu {
 impl ProfileMenu {
     fn refresh(&mut self) -> Result<()> {
         let profiles = Profiles::load().ok();
-        let names = profiles
-            .as_ref()
-            .map(|profiles| profiles.entries.keys().cloned().collect::<Vec<_>>());
+        let names = profiles.as_ref().map(|profiles| {
+            profiles
+                .ordered()
+                .into_iter()
+                .map(|(name, _)| name.clone())
+                .collect::<Vec<_>>()
+        });
         if names.is_none() || self.names != names {
             self.rebuild(names)?;
         }
 
         if let Some(profiles) = profiles.filter(|profiles| !profiles.entries.is_empty()) {
-            let active = displays::current_layout().ok();
+            let state = displays::profile_state().ok();
             for (item, saved) in self
                 .submenu
                 .items()
                 .into_iter()
-                .zip(profiles.entries.values())
+                .zip(profiles.ordered().into_iter().map(|(_, layout)| layout))
             {
                 if let MenuItemKind::Check(item) = item {
-                    let checked = active
+                    let checked = state
                         .as_ref()
-                        .is_some_and(|active| layout_matches(saved, active));
+                        .is_some_and(|s| layout_matches(saved, &s.active));
+                    let available = state.as_ref().is_none_or(|s| s.available(saved));
+                    if item.is_enabled() != available {
+                        item.set_enabled(available);
+                    }
                     // Windows toggles check items on selection. Always restore the layout's state.
                     if item.is_checked() != checked {
                         item.set_checked(checked);

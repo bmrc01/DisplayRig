@@ -14,6 +14,7 @@ use anyhow::{Result, ensure};
 use gpui::{Context, Div, Window, div, prelude::*, px};
 
 pub(in crate::app) struct Editor {
+    initial: (String, Layout),
     draft: Draft,
     // An explicit clear is staged as Some(None).
     shortcut_change: Option<Option<Chord>>,
@@ -31,6 +32,14 @@ enum Change {
 }
 
 impl Editor {
+    pub(in crate::app) fn dirty(&self, profiles: Option<&Profiles>) -> bool {
+        self.initial.0 != self.draft.name
+            || self.initial.1 != self.draft.layout
+            || self
+                .shortcut_change
+                .is_some_and(|change| change != self.saved_shortcut(profiles))
+    }
+
     pub(in crate::app) fn shortcut_action(&self) -> ShortcutAction {
         ShortcutAction::Profile(self.draft.original_name.clone().unwrap_or_default())
     }
@@ -102,6 +111,7 @@ impl Editor {
             .or_else(|| draft.layout.keys().next().map(String::as_str))
             .map(str::to_owned);
         Self {
+            initial: (draft.name.clone(), draft.layout.clone()),
             draft,
             shortcut_change: None,
             modes,
@@ -430,6 +440,9 @@ impl DisplayPanel {
                         .shortcuts
                         .set(&ShortcutAction::Profile(name.clone()), chord)?;
                 }
+                if !profiles.order.is_empty() && !profiles.order.contains(&name) {
+                    profiles.order.push(name.clone());
+                }
                 profiles.entries.insert(name, layout);
                 if shortcut_to_register.is_none() {
                     profiles.save()?;
@@ -485,7 +498,10 @@ impl DisplayPanel {
                         div()
                             .min_w_0()
                             .max_w_full()
-                            .child(page_title(title).truncate()),
+                            .child(page_title(title).truncate())
+                            .when(editor.dirty(self.profiles.as_ref()), |el| {
+                                el.child(theme.muted().child("Unsaved changes"))
+                            }),
                     )
                     .child(
                         div()
@@ -506,9 +522,7 @@ impl DisplayPanel {
                                 "Cancel",
                                 can_edit,
                                 cx.listener(|panel, _, _, cx| {
-                                    panel.editor = None;
-                                    panel.status.clear();
-                                    cx.notify();
+                                    panel.cancel_editor(crate::app::DiscardAction::Cancel, cx);
                                 }),
                             ))
                             .child(

@@ -78,6 +78,8 @@ pub(crate) fn run(first_run: bool) {
                         if let Some(controls) = &ui.panel {
                             controls.update(cx, |panel, _| {
                                 panel.editor = None;
+                                panel.delete_profile = None;
+                                panel.discard_editor = None;
                                 panel.profile_name = None;
                                 panel.close_requested = false;
                                 panel.main_power_needed.store(false, Ordering::Relaxed);
@@ -249,6 +251,25 @@ impl WindowManager {
         }
         match command {
             Command::Quit => {
+                // Keep the command loop live if the user cancels the discard prompt.
+                if let Some(window) = self.main_window
+                    && window.update(cx, |panel, window, cx| {
+                        if !panel
+                            .editor
+                            .as_ref()
+                            .is_some_and(|e| e.dirty(panel.profiles.as_ref()))
+                        {
+                            return false;
+                        }
+                        panel.shortcut_capture = None;
+                        panel.profile_name = None;
+                        panel.cancel_editor(super::DiscardAction::Quit(send.clone()), cx);
+                        window.activate_window();
+                        true
+                    })?
+                {
+                    return Ok(());
+                }
                 self.quitting = true;
                 self.destroy_tray_brightness(cx);
                 self.close_profile_picker(cx);
@@ -338,13 +359,17 @@ impl WindowManager {
                 if let Some(window) = self.profile_picker {
                     window.update(cx, |picker, _, cx| picker.advance(cx))?;
                 } else {
-                    let profiles = Profiles::load()?.entries;
-                    let active = displays::current_layout().ok();
+                    let saved = Profiles::load()?;
+                    let profiles = saved
+                        .ordered()
+                        .into_iter()
+                        .map(|(name, layout)| (name.clone(), layout.clone()));
+                    let state = displays::profile_state().ok();
                     let theme = panel.theme_choice;
                     self.close_tray_brightness(cx);
                     self.profile_picker = Some(profile_picker::open(
                         profiles,
-                        active.as_ref(),
+                        state.as_ref(),
                         chord,
                         theme,
                         send.clone(),
