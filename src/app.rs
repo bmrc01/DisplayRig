@@ -1,7 +1,10 @@
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::sync::{Arc, LazyLock};
+use std::sync::{
+    Arc, LazyLock,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
 
 use crate::displays::{self, Display, Snapshot};
@@ -29,6 +32,12 @@ mod brightness;
 mod dropdown;
 mod editor_view;
 mod navigation;
+#[cfg(test)]
+mod performance;
+#[cfg(not(test))]
+use crate::displays as switch_io;
+#[cfg(test)]
+use performance::switch_io;
 pub(crate) mod power;
 mod profile_confirmation;
 mod profile_picker;
@@ -117,6 +126,8 @@ pub(crate) fn run() {
                                 panel.editor = None;
                                 panel.profile_name = None;
                                 panel.close_requested = false;
+                                panel.main_power_needed.store(false, Ordering::Relaxed);
+                                panel.cancel_unused_power_refresh();
                                 panel.navigation = Default::default();
                                 panel.settings_icon = Default::default();
                                 panel.home_scroll = Scrollbar::default();
@@ -132,6 +143,9 @@ pub(crate) fn run() {
                         .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed)
                     {
                         ui.popover = None;
+                        if let Some(controls) = &ui.controls {
+                            controls.update(cx, |panel, _| panel.tray_popover_hidden());
+                        }
                     }
                     if ui
                         .picker
@@ -264,9 +278,7 @@ impl TrayUi {
                     self.close_popover(cx);
                 } else {
                     let controls = self.controls(cx);
-                    if cx.windows().is_empty() {
-                        controls.update(cx, Panel::request_refresh);
-                    }
+                    controls.update(cx, Panel::prepare_tray_scan);
                     self.popover = Some(popover::open(anchor, controls, send.clone(), cx)?);
                 }
             }
@@ -387,8 +399,11 @@ impl TrayUi {
             })?;
         }
         let controls = self.controls(cx);
-        controls.update(cx, Panel::request_refresh);
-        controls.update(cx, |panel, cx| panel.navigate(page, cx));
+        controls.update(cx, |panel, cx| {
+            panel.main_power_needed.store(true, Ordering::Relaxed);
+            panel.navigate(page, cx);
+            panel.request_refresh(cx);
+        });
         self.main_window = Some(open_panel(controls, cx)?);
         Ok(())
     }
@@ -554,6 +569,15 @@ pub(crate) struct Panel {
     brightness_drag: Option<(WindowId, String)>,
     brightness_updates: BTreeMap<String, BrightnessUpdate>,
     refresh_pending: bool,
+    refresh_pending_power_only: bool,
+    refresh_in_flight: bool,
+    refresh_published: bool,
+    snapshot_loaded: bool,
+    power_controls_fresh: bool,
+    power_refresh_needed: bool,
+    tray_power_needed: Arc<AtomicBool>,
+    main_power_needed: Arc<AtomicBool>,
+    power_probe_paused: Arc<AtomicBool>,
     queued_profile: Option<(Layout, ApplyMode)>,
     queued_brightness: Vec<i32>,
     last_brightness_shortcut: Option<Instant>,
@@ -578,6 +602,17 @@ enum ApplyMode {
 }
 
 impl ApplyMode {
+    fn run(self, layout: &Layout) -> Result<(Option<displays::Preview>, Option<Result<Snapshot>>)> {
+        let preview = switch_io::preview(layout)?;
+        match (self, preview) {
+            (Self::Immediate { .. }, Some(preview)) => {
+                preview.commit()?;
+                Ok((None, Some(switch_io::scan())))
+            }
+            (_, preview) => Ok((preview, None)),
+        }
+    }
+
     fn popup(self) -> Option<WindowId> {
         match self {
             Self::Confirm(popup) => popup,
@@ -601,6 +636,21 @@ impl Panel {
             preview_mock: true,
             displays: displays::preview_displays(),
             ..Self::default()
+        }
+    }
+
+    pub(crate) fn tray_popover_hidden(&mut self) {
+        self.tray_power_needed.store(false, Ordering::Relaxed);
+        self.cancel_unused_power_refresh();
+    }
+
+    fn cancel_unused_power_refresh(&mut self) {
+        if self.refresh_pending_power_only
+            && !self.main_power_needed.load(Ordering::Relaxed)
+            && !self.tray_power_needed.load(Ordering::Relaxed)
+        {
+            self.refresh_pending = false;
+            self.refresh_pending_power_only = false;
         }
     }
 
@@ -642,16 +692,66 @@ impl Panel {
         }
     }
 
+    fn prepare_tray_scan(&mut self, cx: &mut Context<Self>) {
+        self.tray_power_needed.store(true, Ordering::Relaxed);
+        // The command prepares data before renderer startup and again at open.
+        // An existing scan observes tray_power_needed, and completion retries
+        // incomplete power probes. Never replace a pending topology refresh.
+        if self.refresh_in_flight || self.refresh_pending {
+            return;
+        }
+        if !self.snapshot_loaded {
+            self.request_refresh(cx);
+        } else if (!self.power_controls_fresh || self.power_refresh_needed) {
+            self.request_power_refresh(cx);
+        }
+    }
+
     fn request_refresh(&mut self, cx: &mut Context<Self>) {
         if self.switching {
             return;
         }
-        self.active = None;
+        // Drop cached availability while topology is revalidated. The controls
+        // retain identity only and revalidate the target again before acting.
+        self.power_controls_fresh = false;
+        self.power_refresh_needed = false;
+        self.refresh_pending_power_only = false;
+        for display in &mut self.displays {
+            display.power_control = None;
+        }
+        if self.refresh_in_flight {
+            self.refresh_pending = true;
+            self.refresh_pending_power_only = false;
+            cx.notify();
+            return;
+        }
         if self.busy || self.brightness_in_flight() {
             self.refresh_pending = true;
+            self.refresh_pending_power_only = false;
             cx.notify();
         } else {
-            self.refresh(cx);
+            self.refresh_pending = false;
+            self.refresh_with_busy(cx, true, false);
+        }
+    }
+
+    fn request_power_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.switching {
+            return;
+        }
+        self.power_controls_fresh = false;
+        self.power_refresh_needed = false;
+        for display in &mut self.displays {
+            display.power_control = None;
+        }
+        if self.refresh_in_flight || self.busy || self.brightness_in_flight() {
+            self.refresh_pending = true;
+            self.refresh_pending_power_only = true;
+            cx.notify();
+        } else {
+            self.refresh_pending = false;
+            self.refresh_pending_power_only = false;
+            self.refresh_with_busy(cx, false, true);
         }
     }
 
@@ -662,30 +762,46 @@ impl Panel {
         complete: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        if self.busy {
+        if !self.begin_work(message, cx) {
             return;
+        }
+        let worker = cx.background_executor().spawn(async move { job() });
+        cx.spawn(async move |panel, cx| {
+            let result = worker.await;
+            let _ = panel.update(cx, |panel, cx| {
+                panel.finish_work(result, complete, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn begin_work(&mut self, message: &str, cx: &mut Context<Self>) -> bool {
+        if self.busy {
+            return false;
         }
         self.busy = true;
         self.error = false;
         self.status = message.into();
         cx.notify();
-        let worker = cx.background_executor().spawn(async move { job() });
-        cx.spawn(async move |panel, cx| {
-            let result = worker.await;
-            let _ = panel.update(cx, |panel, cx| {
-                panel.busy = false;
-                match result {
-                    Ok(value) => {
-                        panel.status.clear();
-                        complete(panel, value, cx);
-                    }
-                    Err(error) => panel.report_error(error),
-                }
-                cx.notify();
-                panel.start_pending_work(cx);
-            });
-        })
-        .detach();
+        true
+    }
+
+    fn finish_work<T>(
+        &mut self,
+        result: Result<T>,
+        complete: impl FnOnce(&mut Self, T, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
+        self.busy = false;
+        match result {
+            Ok(value) => {
+                self.status.clear();
+                complete(self, value, cx);
+            }
+            Err(error) => self.report_error(error),
+        }
+        cx.notify();
+        self.start_pending_work(cx);
     }
 
     fn start_pending_work(&mut self, cx: &mut Context<Self>) {
@@ -698,12 +814,16 @@ impl Panel {
         }
         if let Some((layout, mode)) = self.queued_profile.take() {
             self.apply_profile(layout, mode, cx);
-        } else if std::mem::take(&mut self.refresh_pending) {
-            self.refresh(cx);
-        } else {
-            for delta in std::mem::take(&mut self.queued_brightness) {
-                self.step_all_brightness(delta, cx);
+        } else if self.refresh_pending && !self.refresh_in_flight {
+            self.refresh_pending = false;
+            if std::mem::take(&mut self.refresh_pending_power_only) {
+                self.refresh_with_busy(cx, false, true);
+            } else {
+                self.refresh(cx);
             }
+        } else if !self.queued_brightness.is_empty() {
+            let steps = std::mem::take(&mut self.queued_brightness);
+            self.step_all_brightness(&steps, cx);
         }
     }
 
@@ -713,11 +833,127 @@ impl Panel {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.work(
-            "Reading displays…",
-            || Ok((displays::scan(), Profiles::load())),
-            |panel, (snapshot, profiles), _| {
-                match profiles {
+        self.refresh_with_busy(cx, true, false);
+    }
+
+    fn refresh_with_busy(&mut self, cx: &mut Context<Self>, show_busy: bool, power_only: bool) {
+        if self.refresh_in_flight
+            || (show_busy && !self.begin_work("Reading displays.", cx))
+            || (!show_busy && self.busy)
+        {
+            return;
+        }
+        // A previous scan may have yielded its optional probes to a profile.
+        self.power_probe_paused.store(false, Ordering::Relaxed);
+        self.refresh_in_flight = true;
+        self.refresh_published = false;
+        let (send, receive) = async_channel::unbounded();
+        let (complete_send, complete_receive) = async_channel::bounded(1);
+        let tray_power_needed = Arc::clone(&self.tray_power_needed);
+        let main_power_needed = Arc::clone(&self.main_power_needed);
+        let power_probe_paused = Arc::clone(&self.power_probe_paused);
+        let worker = std::thread::Builder::new()
+            .name("displayrig-display-scan".into())
+            .spawn(move || {
+                let can_probe = || {
+                    (tray_power_needed.load(Ordering::Relaxed)
+                        || main_power_needed.load(Ordering::Relaxed))
+                        && !power_probe_paused.load(Ordering::Relaxed)
+                };
+                let publish = |snapshot| {
+                    let _ = send.try_send(snapshot);
+                };
+                #[cfg(test)]
+                let snapshot = performance::scan(can_probe, publish, power_only);
+                #[cfg(not(test))]
+                let snapshot = if power_only {
+                    displays::scan_power_with_preview(can_probe, publish)
+                } else {
+                    displays::scan_with_preview(can_probe, publish)
+                };
+                let _ = complete_send.try_send((snapshot, Profiles::load()));
+            });
+        if let Err(error) = worker {
+            self.refresh_in_flight = false;
+            if show_busy {
+                self.busy = false;
+            }
+            self.report_error(error.into());
+            cx.notify();
+            return;
+        }
+        cx.spawn(async move |panel, cx| {
+            while let Ok(snapshot) = receive.recv().await {
+                let _ = panel.update(cx, |panel, cx| {
+                    if panel.refresh_published {
+                        panel.update_power_availability(snapshot, cx);
+                    } else if power_only {
+                        panel.refresh_published = true;
+                        panel.update_power_availability(snapshot, cx);
+                    } else {
+                        panel.refresh_published = true;
+                        panel.update_displays(Ok(snapshot));
+                        // Release brightness controls as soon as the light
+                        // snapshot arrives. Power preflight may continue.
+                        if show_busy {
+                            panel.busy = false;
+                        }
+                    }
+                    if panel.active_displays().next().is_some() {
+                        // The main window already has its data; don't keep a
+                        // status banner open for a tray-only probe.
+                        if !power_only {
+                            panel.status.clear();
+                        }
+                    } else {
+                        panel.status = "Checking monitor power controls.".into();
+                    }
+                    cx.notify();
+                    panel.start_pending_work(cx);
+                });
+            }
+            let result = match complete_receive.recv().await {
+                Ok(result) => result,
+                Err(_) => {
+                    let _ = panel.update(cx, |panel, cx| {
+                        panel.refresh_in_flight = false;
+                        if show_busy {
+                            panel.busy = false;
+                        }
+                        panel.report_error(anyhow::anyhow!("The display scan worker stopped."));
+                        cx.notify();
+                        panel.start_pending_work(cx);
+                    });
+                    return;
+                }
+            };
+            let _ = panel.update(cx, |panel, cx| {
+                panel.refresh_in_flight = false;
+                if show_busy && !panel.refresh_published {
+                    panel.busy = false;
+                }
+                let power_complete = result
+                    .0
+                    .as_ref()
+                    .is_ok_and(|snapshot| snapshot.power_complete);
+                let retry_power = result
+                    .0
+                    .as_ref()
+                    .is_ok_and(|snapshot| !snapshot.power_complete)
+                    && (panel.tray_power_needed.load(Ordering::Relaxed)
+                        || panel.main_power_needed.load(Ordering::Relaxed));
+                match result.0 {
+                    Ok(snapshot) if panel.refresh_published => {
+                        panel.update_power_availability(snapshot, cx)
+                    }
+                    Ok(snapshot) => panel.update_displays(Ok(snapshot)),
+                    Err(error) if power_only => {
+                        panel.power_controls_fresh = false;
+                        panel.report_error(error);
+                    }
+                    Err(error) => panel.update_displays(Err(error)),
+                }
+                match result.1 {
                     Ok(profiles) => {
                         panel.profiles = Some(profiles);
                         panel.sync_shortcuts();
@@ -727,10 +963,18 @@ impl Panel {
                         panel.report_error(error);
                     }
                 }
-                panel.update_displays(snapshot);
-            },
-            cx,
-        );
+                if retry_power && !panel.refresh_pending {
+                    panel.refresh_pending = true;
+                    panel.refresh_pending_power_only = power_only || panel.snapshot_loaded;
+                } else if power_complete && panel.refresh_pending_power_only {
+                    panel.refresh_pending = false;
+                    panel.refresh_pending_power_only = false;
+                }
+                cx.notify();
+                panel.start_pending_work(cx);
+            });
+        })
+        .detach();
     }
 
     fn update_displays(&mut self, snapshot: Result<Snapshot>) {
@@ -739,17 +983,59 @@ impl Panel {
             Ok(Snapshot {
                 mut displays,
                 active,
+                power_complete,
             }) => {
                 displays.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
                 self.displays = displays;
                 self.active = active;
+                self.power_controls_fresh = power_complete;
+                self.power_refresh_needed = self.displays.iter().any(|display| {
+                    display.active && display.power_control.is_some() && !display.power_on
+                });
+                self.snapshot_loaded = true;
             }
             Err(error) => {
                 self.displays.clear();
                 self.active = None;
+                self.power_controls_fresh = false;
+                self.power_refresh_needed = false;
+                self.snapshot_loaded = false;
                 self.report_error(error);
             }
         }
+    }
+
+    fn update_power_availability(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+        let current: BTreeSet<_> = self
+            .displays
+            .iter()
+            .map(|display| (display.id.as_str(), display.active))
+            .collect();
+        let scanned: BTreeSet<_> = snapshot
+            .displays
+            .iter()
+            .map(|display| (display.id.as_str(), display.active))
+            .collect();
+        if current != scanned {
+            self.request_refresh(cx);
+            return;
+        }
+        for display in &mut self.displays {
+            if let Some(fresh) = snapshot
+                .displays
+                .iter()
+                .find(|fresh| fresh.id == display.id && fresh.active == display.active)
+            {
+                display.power_control = fresh.power_control.clone();
+                display.power_on = fresh.power_on;
+            }
+        }
+        self.power_controls_fresh = snapshot.power_complete;
+        self.power_refresh_needed = self
+            .displays
+            .iter()
+            .any(|display| display.active && display.power_control.is_some() && !display.power_on);
+        self.snapshot_loaded = true;
     }
 
     fn apply(&mut self, layout: Layout, cx: &mut Context<Self>) {
@@ -764,26 +1050,19 @@ impl Panel {
         {
             return;
         }
-        if self.busy || self.brightness_in_flight() {
+        if self.busy || self.refresh_in_flight || self.brightness_in_flight() {
+            // Stop between DDC calls. The switch still waits for the worker
+            // to return, and a visible tray retries with the new topology.
+            if self.refresh_in_flight {
+                self.power_probe_paused.store(true, Ordering::Relaxed);
+            }
             self.queued_profile = Some((layout, mode));
             return;
         }
         self.switching = true;
         self.work(
             "Applying profile…",
-            move || {
-                let result = (|| {
-                    let preview = displays::preview(&layout)?;
-                    match (mode, preview) {
-                        (ApplyMode::Immediate { .. }, Some(preview)) => {
-                            preview.commit()?;
-                            Ok((None, Some(displays::scan())))
-                        }
-                        (_, preview) => Ok((preview, None)),
-                    }
-                })();
-                Ok(result)
-            },
+            move || Ok(mode.run(&layout)),
             move |panel, result, cx| match result {
                 Ok((Some(preview), _)) => panel.start_confirmation(preview, popup, cx),
                 Ok((None, Some(snapshot))) => {
@@ -981,7 +1260,7 @@ impl Panel {
         let message = std::mem::take(&mut self.status);
         self.work(
             "Reading displays…",
-            || Ok(displays::scan()),
+            || Ok(switch_io::scan()),
             move |panel, snapshot, _| {
                 panel.switching = false;
                 panel.update_displays(snapshot);

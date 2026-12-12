@@ -36,18 +36,20 @@ impl Panel {
         if self.busy || self.switching || self.refresh_pending {
             self.queued_brightness.push(delta);
         } else {
-            self.step_all_brightness(delta, cx);
+            self.step_all_brightness(&[delta], cx);
         }
     }
 
-    pub(super) fn step_all_brightness(&mut self, delta: i32, cx: &mut Context<Self>) {
+    pub(super) fn step_all_brightness(&mut self, steps: &[i32], cx: &mut Context<Self>) {
         let ids: Vec<_> = self
             .active_displays()
             .filter(|display| display.brightness_control.is_some() && display.brightness.is_some())
             .map(|display| display.id.clone())
             .collect();
         for id in ids {
-            self.step_brightness(&id, delta, cx);
+            if let Some(level) = self.brightness_level(&id) {
+                self.brightness(&id, stepped_level(level, steps), cx);
+            }
         }
     }
 
@@ -71,11 +73,7 @@ impl Panel {
 
     pub(super) fn step_brightness(&mut self, id: &str, delta: i32, cx: &mut Context<Self>) {
         if let Some(level) = self.brightness_level(id) {
-            self.brightness(
-                id,
-                (level as i32).saturating_add(delta).clamp(0, 100) as u32,
-                cx,
-            );
+            self.brightness(id, stepped_level(level, &[delta]), cx);
         }
     }
 
@@ -85,6 +83,10 @@ impl Panel {
             || self.brightness_level(id).is_none_or(|shown| shown == level)
         {
             return;
+        }
+        if self.refresh_in_flight {
+            self.power_probe_paused
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
         let update = self
             .brightness_updates
@@ -148,6 +150,10 @@ impl Panel {
         cx: &mut Context<Self>,
     ) {
         let Some(update) = self.brightness_updates.get_mut(&id) else {
+            self.power_probe_paused.store(
+                self.brightness_in_flight(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
             return;
         };
         update.in_flight = false;
@@ -173,6 +179,10 @@ impl Panel {
                 }
             }
         }
+        self.power_probe_paused.store(
+            self.brightness_in_flight(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         cx.notify();
         self.start_pending_work(cx);
     }
@@ -201,4 +211,20 @@ impl Panel {
             update.readback = Some(readback);
         }
     }
+}
+
+// Clamp after each keypress, but dispatch only the final value after a scan.
+fn stepped_level(level: u32, steps: &[i32]) -> u32 {
+    steps.iter().fold(level as i32, |value, &step| {
+        value.saturating_add(step).clamp(0, 100)
+    }) as u32
+}
+
+#[cfg(test)]
+#[test]
+fn queued_steps_preserve_direction_changes_at_limits() {
+    assert_eq!(stepped_level(98, &[5, -5]), 95);
+    assert_eq!(stepped_level(1, &[-5, 5]), 5);
+    assert_eq!(stepped_level(70, &[5, 5, 5]), 85);
+    assert_eq!(stepped_level(45, &[5, -5]), 45);
 }

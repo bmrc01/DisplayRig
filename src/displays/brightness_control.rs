@@ -9,6 +9,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME;
 use windows::core::{BOOL, PCWSTR};
 
+use super::PowerIdentity;
 use crate::profiles::DesktopMode;
 
 #[derive(Debug)]
@@ -16,6 +17,8 @@ pub(crate) struct BrightnessControl(Backend);
 
 #[derive(Debug)]
 enum Backend {
+    #[cfg(test)]
+    Fixture(std::sync::Mutex<Vec<u32>>),
     External {
         monitor: PhysicalMonitor,
         min: u32,
@@ -54,6 +57,19 @@ impl PhysicalMonitor {
 }
 
 impl BrightnessControl {
+    #[cfg(test)]
+    pub(crate) fn fixture() -> Self {
+        Self(Backend::Fixture(Default::default()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn writes(&self) -> Vec<u32> {
+        let Backend::Fixture(levels) = &self.0 else {
+            panic!("expected fixture")
+        };
+        levels.lock().unwrap().clone()
+    }
+
     pub(super) fn compatible(device: BrightnessDevice) -> Result<(Self, u32)> {
         let control = Self(Backend::Compatible(device));
         let level = control.read()?;
@@ -76,6 +92,14 @@ impl BrightnessControl {
     pub(crate) fn write(&self, level: u32) -> Result<u32> {
         debug_assert!(level <= 100);
         match &self.0 {
+            #[cfg(test)]
+            Backend::Fixture(levels) => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                let mut levels = levels.lock().unwrap();
+                levels.push(level);
+                ensure!(level != 13, "simulated write failure");
+                Ok(level)
+            }
             Backend::External { monitor, min, max } => {
                 // The range is cached from enumeration, so this sends only the write.
                 let raw = min + ((u64::from(max - min) * u64::from(level) + 50) / 100) as u32;
@@ -94,6 +118,11 @@ impl BrightnessControl {
 
     pub(crate) fn read(&self) -> Result<u32> {
         let level = match &self.0 {
+            #[cfg(test)]
+            Backend::Fixture(levels) => {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                *levels.lock().unwrap().last().unwrap()
+            }
             Backend::External { monitor, .. } => {
                 let (min, current, max) = monitor.read()?;
                 percentage(min, current, max)
@@ -180,49 +209,179 @@ fn physical_monitor(
     Some(monitor)
 }
 
-#[derive(Debug)]
-pub(crate) struct PowerControl(PhysicalMonitor);
+#[derive(Clone, Debug)]
+pub(crate) struct PowerControl(PowerIdentity);
 
 impl PowerControl {
-    pub(super) fn discover(
+    pub(super) fn new(identity: PowerIdentity) -> Self {
+        Self(identity)
+    }
+
+    pub(super) fn probe(
         path: &DISPLAYCONFIG_PATH_INFO,
         mode: DesktopMode,
         id: &str,
-    ) -> Option<Self> {
-        let monitor = physical_monitor(path, mode, id)?;
-        let mut length = 0;
-        // SAFETY: handle is live and length points to writable storage.
-        if !BOOL(unsafe { GetCapabilitiesStringLength(monitor.0, &mut length) }).as_bool()
-            || !(1..=65536).contains(&length)
-        {
+        may_continue: impl Fn() -> bool,
+    ) -> Option<(bool, bool)> {
+        if !may_continue() {
             return None;
         }
-        let mut bytes = vec![0u8; length as usize];
-        // SAFETY: buffer has the size reported by Windows.
-        if !BOOL(unsafe { CapabilitiesRequestAndCapabilitiesReply(monitor.0, &mut bytes) })
-            .as_bool()
-            || !supports_power_off(&bytes)
-        {
-            return None;
-        }
-        let (mut current, mut maximum) = (0, 0);
-        // SAFETY: handle is live and output pointers are writable.
-        if !BOOL(unsafe {
-            GetVCPFeatureAndVCPFeatureReply(monitor.0, 0xd6, None, &mut current, Some(&mut maximum))
-        })
-        .as_bool()
-            || current != 1
-        {
-            return None;
-        }
-        Some(Self(monitor))
+        let started = std::time::Instant::now();
+        let Some(monitor) = physical_monitor(path, mode, id) else {
+            ddc_timing(id, "open_verified_target", started.elapsed());
+            return Some((false, false));
+        };
+        ddc_timing(id, "open_verified_target", started.elapsed());
+        power_supported(&monitor, id, may_continue)
     }
+
+    pub(super) fn read_on(
+        path: &DISPLAYCONFIG_PATH_INFO,
+        mode: DesktopMode,
+        id: &str,
+        may_continue: impl Fn() -> bool,
+    ) -> Option<bool> {
+        if !may_continue() {
+            return None;
+        }
+        let started = std::time::Instant::now();
+        let Some(monitor) = physical_monitor(path, mode, id) else {
+            ddc_timing(id, "open_cached_target", started.elapsed());
+            return Some(false);
+        };
+        ddc_timing(id, "open_cached_target", started.elapsed());
+        read_power_on(&monitor, id, may_continue)
+    }
+
+    fn open_active(id: &str) -> Result<PhysicalMonitor> {
+        // Re-resolve the exact Windows monitor device ID immediately before
+        // writing, without relying on an advertised capability or cached state.
+        let topology = super::enumerate(QDC_ALL_PATHS)
+            .context("Could not revalidate the monitor before power off")?;
+        let (display, paths) = topology
+            .displays
+            .get(&id.to_ascii_lowercase())
+            .context("The monitor is no longer connected")?;
+        ensure!(display.active, "The monitor is no longer active");
+        let mut paths = paths
+            .iter()
+            .filter(|path| path.flags & super::PATH_ACTIVE != 0);
+        let path = paths
+            .next()
+            .context("The monitor no longer has an active display path")?;
+        ensure!(
+            paths.next().is_none(),
+            "The monitor has ambiguous active display paths"
+        );
+        ensure!(
+            topology
+                .active_paths
+                .iter()
+                .filter(|(source, target)| {
+                    *source == super::source(path) && *target == super::target(path)
+                })
+                .count()
+                == 1
+                && topology
+                    .active_paths
+                    .iter()
+                    .filter(|(source, _)| *source == super::source(path))
+                    .count()
+                    == 1,
+            "The monitor no longer has a unique active display path"
+        );
+        let mode = display
+            .settings
+            .mode
+            .context("The monitor no longer has an active desktop mode")?;
+        physical_monitor(path, mode, &display.id).context("Could not reopen the verified monitor")
+    }
+
     pub(crate) fn off(&self) -> Result<()> {
+        let id = &self.0.id;
+        let started = std::time::Instant::now();
+        let monitor = Self::open_active(id)?;
+        ensure!(
+            power_supported(&monitor, id, || true).is_some_and(|(supported, on)| supported && on),
+            "The monitor no longer advertises power off while on"
+        );
+        ddc_timing(id, "action_reopen_verified_target", started.elapsed());
         // D6=05 is MCCS power-button equivalent, not DPMS off (04).
-        // SAFETY: handle was verified for this target and 05 was advertised.
-        BOOL(unsafe { SetVCPFeature(self.0.0, 0xd6, 5) })
+        // SAFETY: The fresh physical handle was mapped to this exact active target.
+        BOOL(unsafe { SetVCPFeature(monitor.0, 0xd6, 5) })
             .ok()
             .context("Monitor rejected power off")
+    }
+}
+
+fn power_supported(
+    monitor: &PhysicalMonitor,
+    id: &str,
+    may_continue: impl Fn() -> bool,
+) -> Option<(bool, bool)> {
+    if !may_continue() {
+        return None;
+    }
+    let started = std::time::Instant::now();
+    let mut length = 0;
+    // SAFETY: handle is live and length points to writable storage.
+    let length_ok = BOOL(unsafe { GetCapabilitiesStringLength(monitor.0, &mut length) }).as_bool();
+    ddc_timing(id, "capabilities_length", started.elapsed());
+    if !may_continue() {
+        return None;
+    }
+    if !length_ok || !(1..=65536).contains(&length) {
+        return Some((false, false));
+    }
+    let started = std::time::Instant::now();
+    let mut bytes = vec![0u8; length as usize];
+    // SAFETY: buffer has the size reported by Windows.
+    let capabilities_ok =
+        BOOL(unsafe { CapabilitiesRequestAndCapabilitiesReply(monitor.0, &mut bytes) }).as_bool();
+    ddc_timing(id, "capabilities_reply", started.elapsed());
+    if !may_continue() {
+        return None;
+    }
+    let advertised = capabilities_ok && supports_power_off(&bytes);
+    if std::env::var_os("DISPLAYRIG_DDC_TIMING").is_some() {
+        eprintln!("DDC {id} advertises_power_off: {advertised}");
+    }
+    if !advertised {
+        return Some((false, false));
+    }
+    read_power_on(monitor, id, may_continue).map(|on| (true, on))
+}
+
+fn read_power_on(
+    monitor: &PhysicalMonitor,
+    id: &str,
+    may_continue: impl Fn() -> bool,
+) -> Option<bool> {
+    if !may_continue() {
+        return None;
+    }
+    let started = std::time::Instant::now();
+    let (mut current, mut maximum) = (0, 0);
+    // SAFETY: handle is live and output pointers are writable.
+    let power_status_ok = BOOL(unsafe {
+        GetVCPFeatureAndVCPFeatureReply(monitor.0, 0xd6, None, &mut current, Some(&mut maximum))
+    })
+    .as_bool();
+    ddc_timing(id, "vcp_d6_read", started.elapsed());
+    if !may_continue() {
+        return None;
+    }
+    if std::env::var_os("DISPLAYRIG_DDC_TIMING").is_some() {
+        eprintln!(
+            "DDC {id} vcp_d6_state: query_ok={power_status_ok}, current={current}, max={maximum}"
+        );
+    }
+    Some(power_status_ok && current == 1)
+}
+
+fn ddc_timing(id: &str, operation: &str, elapsed: std::time::Duration) {
+    if std::env::var_os("DISPLAYRIG_DDC_TIMING").is_some() {
+        eprintln!("DDC {id} {operation}: {elapsed:?}");
     }
 }
 
