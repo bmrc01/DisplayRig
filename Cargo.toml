@@ -1,6 +1,6 @@
 [package]
 name = "displayrig"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 description = "Adjust monitor brightness and switch display profiles from the Windows system tray"
 authors = ["bmrc01"]
