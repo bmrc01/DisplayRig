@@ -1,0 +1,29 @@
+[package]
+name = "fluent-gpui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+unicode-segmentation = "1.13.3"
+gpui = { package = "gpui-pre", version = "=0.3.10", default-features = false }
+
+[dev-dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", default-features = false, features = ["test-support"] }
+
+[features]
+visual-fixture = ["gpui/test-support"]
+
+[[example]]
+name = "toggle_slider_capture"
+path = "examples/toggle_slider_capture.rs"
+required-features = ["visual-fixture"]
+
+[[example]]
+name = "radio_button_capture"
+path = "examples/radio_button_capture.rs"
+required-features = ["visual-fixture"]
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6.2"
+windows = { version = "=0.62.2", default-features = false, features = ["UI_ViewManagement", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_Controls"] }
