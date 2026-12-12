@@ -64,6 +64,7 @@ pub struct ContentDialog {
     initial_focus: Option<FocusHandle>,
     command_focus: [Option<FocusHandle>; 3],
     manage_tab: bool,
+    standalone: bool,
     theme: Option<crate::ButtonTheme>,
     light: bool,
     on_action: OnDialog,
@@ -86,6 +87,7 @@ impl ContentDialog {
             initial_focus: None,
             command_focus: [None, None, None],
             manage_tab: true,
+            standalone: false,
             theme: None,
             light: false,
             on_action: Rc::new(on_action),
@@ -128,6 +130,11 @@ impl ContentDialog {
     }
     pub fn manage_tab(mut self, enabled: bool) -> Self {
         self.manage_tab = enabled;
+        self
+    }
+    /// Fill a dedicated popup window. Windows supplies the outer shadow.
+    pub fn standalone(mut self) -> Self {
+        self.standalone = true;
         self
     }
     pub fn button_theme(mut self, theme: crate::ButtonTheme) -> Self {
@@ -198,8 +205,11 @@ impl RenderOnce for ContentDialog {
         let closing = data.closing;
         let callback_queued = data.callback_queued;
         let since = closing.map_or(data.opened, |(_, time)| time);
-        let (opacity, scale, moving) =
-            dialog_motion(since, Instant::now(), closing.is_some(), cx.reduce_motion());
+        let (opacity, scale, moving) = if self.standalone {
+            (1., 1., false)
+        } else {
+            dialog_motion(since, Instant::now(), closing.is_some(), cx.reduce_motion())
+        };
         drop(data);
         if moving {
             window.request_animation_frame();
@@ -293,10 +303,14 @@ impl RenderOnce for ContentDialog {
         let dx = (scale - 1.) * DIALOG_MIN_W / 2.;
         let dy = (scale - 1.) * DIALOG_MIN_H / 2.;
         let panel = div()
-            .min_w(px((DIALOG_MIN_W * scale).min(width)))
-            .max_w(px(width))
-            .min_h(px((DIALOG_MIN_H * scale).min(height)))
-            .max_h(px(height))
+            .when(self.standalone, |el| el.size_full())
+            .when(!self.standalone, |el| {
+                el.min_w(px((DIALOG_MIN_W * scale).min(width)))
+                    .max_w(px(width))
+                    .min_h(px((DIALOG_MIN_H * scale).min(height)))
+                    .max_h(px(height))
+                    .shadow_lg()
+            })
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -305,7 +319,6 @@ impl RenderOnce for ContentDialog {
             .border_color(border)
             .bg(body)
             .text_color(primary(self.light))
-            .shadow_lg()
             .text_size(px(14.))
             .line_height(px(20.))
             .whitespace_normal()
@@ -357,7 +370,7 @@ impl RenderOnce for ContentDialog {
             .items_center()
             .justify_center()
             .occlude()
-            .bg(colors.smoke)
+            .when(!self.standalone, |el| el.bg(colors.smoke))
             .opacity(opacity)
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .capture_key_down(move |event, w, cx| {
@@ -399,6 +412,9 @@ impl RenderOnce for ContentDialog {
             .when(closing.is_some(), |el| {
                 el.child(div().absolute().inset_0().occlude())
             });
+        if self.standalone {
+            return overlay.into_any_element();
+        }
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Window)
@@ -407,6 +423,7 @@ impl RenderOnce for ContentDialog {
                 .child(overlay),
         )
         .with_priority(3)
+        .into_any_element()
     }
 }
 
