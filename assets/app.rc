@@ -20,7 +20,7 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", APP_PUBLISHER
-            VALUE "FileDescription", APP_DESCRIPTION
+            VALUE "FileDescription", "DisplayRig"
             VALUE "FileVersion", APP_VERSION_STRING
             VALUE "InternalName", "DisplayRig"
             VALUE "OriginalFilename", "displayrig.exe"
