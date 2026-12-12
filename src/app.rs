@@ -59,6 +59,7 @@ actions!(displayrig, [NextControl, PreviousControl]);
 const CONFIRMATION: Duration = Duration::from_secs(15);
 const PAGE_PADDING: f32 = 24.;
 const BRIGHTNESS_SESSION: Duration = Duration::from_secs(2);
+const RENDERER_IDLE_GRACE: Duration = Duration::from_secs(10);
 
 static APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
     Arc::new(Image::from_bytes(
@@ -138,10 +139,11 @@ pub(crate) fn run() {
                             });
                         }
                     }
-                    if ui
+                    let closed_popover = ui
                         .popover
-                        .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed)
-                    {
+                        .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed);
+                    let expired_popover = closed_popover && !ui.popover_visible.get();
+                    if closed_popover {
                         ui.popover = None;
                         ui.popover_key = None;
                         ui.popover_visible.set(false);
@@ -169,8 +171,14 @@ pub(crate) fn run() {
                             if let Some(panel) = &ui.controls {
                                 panel.update(cx, Panel::quit_when_idle);
                             }
+                        } else if expired_popover {
+                            // The hidden popover already kept D3D warm for one grace period.
+                            if cx.graphical_environment().is_some() {
+                                cx.request_windowing(WindowingRequest::Headless).detach();
+                            }
                         } else {
-                            cx.request_windowing(WindowingRequest::Headless).detach();
+                            ui._renderer_idle =
+                                Some(release_idle_renderer(RENDERER_IDLE_GRACE, cx));
                         }
                     }
                 });
@@ -236,6 +244,17 @@ pub(crate) fn run() {
         });
 }
 
+fn release_idle_renderer(delay: Duration, cx: &mut App) -> gpui::Task<()> {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(delay).await;
+        cx.update(|cx| {
+            if cx.windows().is_empty() && cx.graphical_environment().is_some() {
+                cx.request_windowing(WindowingRequest::Headless).detach();
+            }
+        });
+    })
+}
+
 #[derive(Default)]
 struct TrayUi {
     updates: Option<Entity<Updates>>,
@@ -246,6 +265,8 @@ struct TrayUi {
     popover_visible: Rc<Cell<bool>>,
     picker: Option<WindowHandle<profile_picker::Picker>>,
     confirmation: Option<WindowHandle<Confirmation>>,
+    // Reopening shortly after close reuses D3D; release it when the tray is idle.
+    _renderer_idle: Option<gpui::Task<()>>,
     quitting: bool,
 }
 
@@ -435,12 +456,13 @@ impl TrayUi {
     }
 
     fn close_popover(&mut self, cx: &mut App) {
-        self.popover_visible.set(false);
-        if let Some(controls) = &self.controls {
-            controls.update(cx, |panel, _| panel.tray_popover_hidden());
-        }
         if let Some(window) = self.popover {
             let _ = popover::hide(window, cx);
+        } else {
+            self.popover_visible.set(false);
+            if let Some(controls) = &self.controls {
+                controls.update(cx, |panel, _| panel.tray_popover_hidden());
+            }
         }
     }
 

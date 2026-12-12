@@ -25,10 +25,6 @@ static ICON_FONT: LazyLock<Font> = LazyLock::new(|| Font {
     ..font("Segoe Fluent Icons")
 });
 
-thread_local! {
-    static UI_SETTINGS: Option<UISettings> = UISettings::new().ok();
-}
-
 #[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ThemeChoice {
@@ -110,17 +106,17 @@ impl Theme {
             fluent_gpui::SystemMaterial::Mica
                 .fallback(fluent_gpui::MaterialTokens::for_theme(!dark))
         };
-        let accent = UI_SETTINGS.with(|settings| {
-            let which = if dark {
-                UIColorType::AccentLight2
-            } else {
-                UIColorType::AccentDark1
-            };
-            settings
-                .as_ref()
-                .and_then(|settings| settings.GetColorValue(which).ok())
-                .map(|color| rgb(u32::from_be_bytes([0, color.R, color.G, color.B])))
-        });
+        // Drop the WinRT object while the Windows UI thread still owns its
+        // COM apartment; a TLS destructor can run after GPUI shuts it down.
+        let which = if dark {
+            UIColorType::AccentLight2
+        } else {
+            UIColorType::AccentDark1
+        };
+        let accent = UISettings::new()
+            .and_then(|settings| settings.GetColorValue(which))
+            .ok()
+            .map(|color| rgb(u32::from_be_bytes([0, color.R, color.G, color.B])));
         if dark {
             let accent = accent.unwrap_or_else(|| rgb(0x60cdff));
             Self {

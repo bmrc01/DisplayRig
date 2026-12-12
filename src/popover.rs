@@ -27,6 +27,7 @@ const HEADER_HEIGHT: f32 = 46.;
 const FOOTER_HEIGHT: f32 = 48.;
 const MARGIN: f32 = 8.;
 const TRAY_GAP: f32 = 4.;
+const HIDDEN_POPOVER_GRACE: Duration = Duration::from_secs(10);
 
 pub(crate) struct Popover {
     controls: Entity<Panel>,
@@ -38,6 +39,7 @@ pub(crate) struct Popover {
     visible: Rc<Cell<bool>>,
     live_placement: Option<(Rect, Bounds<Pixels>, PlacementKey, usize)>,
     entrance: (u64, (i32, i32)),
+    eviction: Option<gpui::Task<()>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,7 +124,7 @@ pub(crate) fn open(
             if !created {
                 show_native(window)?;
             }
-            popover.visible.set(true);
+            popover.kept_visible();
             popover.focus.focus(window, cx);
             window.activate_window();
             Ok(popover.entrance)
@@ -183,14 +185,9 @@ fn open_at(
                 .detach();
                 cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                     .detach();
-                let visible_on_blur = visible.clone();
-                let controls_on_blur = controls.clone();
-                cx.observe_window_activation(window, move |popover: &mut Popover, window, cx| {
-                    if !mock && !window.is_window_active() {
-                        visible_on_blur.set(false);
-                        controls_on_blur.update(cx, |panel, _| panel.tray_popover_hidden());
-                        let _ = hide_native(window);
-                        popover.stop_entrance(window);
+                cx.observe_window_activation(window, |popover: &mut Popover, window, cx| {
+                    if !popover.mock && !window.is_window_active() {
+                        let _ = popover.hide_and_retire(window, cx);
                     }
                 })
                 .detach();
@@ -204,6 +201,7 @@ fn open_at(
                     visible,
                     live_placement: None,
                     entrance: (0, (0, 0)),
+                    eviction: None,
                 }
             })
         },
@@ -489,6 +487,49 @@ fn open_placed(
 }
 
 impl Popover {
+    fn kept_visible(&mut self) {
+        self.eviction.take();
+        self.visible.set(true);
+    }
+
+    fn hide_and_retire(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        self.hide_with_grace(HIDDEN_POPOVER_GRACE, window, cx)
+    }
+
+    fn hide_with_grace(
+        &mut self,
+        delay: Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        // False is set first because ShowWindow can cause another blur callback.
+        if !self.visible.replace(false) {
+            return Ok(());
+        }
+        self.controls
+            .update(cx, |panel, _| panel.tray_popover_hidden());
+        let result = hide_native(window);
+        self.stop_entrance(window);
+
+        if !self.mock {
+            let visible = self.visible.clone();
+            let grace = cx.background_executor().timer(delay);
+            self.eviction = Some(cx.spawn_in(window, async move |_, cx| {
+                grace.await;
+                let _ = cx.update(|window, _| {
+                    if !visible.get() {
+                        window.remove_window();
+                    }
+                });
+            }));
+        }
+        result
+    }
+
     fn stop_entrance(&mut self, window: &Window) {
         self.entrance.0 = self.entrance.0.wrapping_add(1);
         let (x, y) = self.entrance.1;
@@ -649,11 +690,8 @@ fn show_native(window: &Window) -> anyhow::Result<()> {
 }
 
 pub(crate) fn hide(handle: WindowHandle<Popover>, cx: &mut App) -> anyhow::Result<()> {
-    handle.update(cx, |popover, window, _| {
-        popover.visible.set(false);
-        let result = hide_native(window);
-        popover.stop_entrance(window);
-        result
+    handle.update(cx, |popover, window, cx| {
+        popover.hide_and_retire(window, cx)
     })??;
     Ok(())
 }
@@ -760,11 +798,7 @@ impl Render for Popover {
             .text_color(theme.text)
             .on_key_down(cx.listener(|popover, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    popover.visible.set(false);
-                    popover
-                        .controls
-                        .update(cx, |panel, _| panel.tray_popover_hidden());
-                    let _ = hide_native(window);
+                    let _ = popover.hide_and_retire(window, cx);
                 }
             }))
             .on_action(|_: &crate::app::NextControl, window, cx| window.focus_next(cx))
@@ -1169,6 +1203,78 @@ mod placement_key_tests {
         assert_eq!(expected, positioned);
         assert!((viewport - expected).abs() <= px(1.));
         assert_eq!(overflow, px(0.));
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop; creates one hidden fixture window"]
+    fn hidden_popover_warm_reuse_cancels_retirement_and_idle_releases_window() {
+        let completed = Rc::new(Cell::new(false));
+        let result = completed.clone();
+        gpui_platform::application()
+            .with_quit_mode(gpui::QuitMode::Explicit)
+            .run(move |cx| {
+                let controls = cx.new(|_| Panel::preview_panel());
+                let (send, _) = async_channel::unbounded();
+                let bounds = Bounds::centered(None, size(px(WIDTH), height(2)), cx);
+                let key = placement_key(Rect::default(), None, 1.0, bounds);
+                let visible = Rc::new(Cell::new(false));
+                let (initial, _, _) = open_placed(
+                    bounds,
+                    None,
+                    controls.clone(),
+                    send.clone(),
+                    false,
+                    key.clone(),
+                    None,
+                    visible.clone(),
+                    false,
+                    None,
+                    cx,
+                )
+                .unwrap();
+                let grace = Duration::from_millis(500);
+                initial
+                    .update(cx, |p, w, cx| {
+                        // Logical visibility only: the fixture never shows or focuses its HWND.
+                        p.kept_visible();
+                        p.hide_with_grace(grace, w, cx)
+                    })
+                    .unwrap()
+                    .unwrap();
+
+                let (reopened, _, created) = open_placed(
+                    bounds,
+                    None,
+                    controls,
+                    send,
+                    false,
+                    key.clone(),
+                    Some((initial, key)),
+                    visible,
+                    false,
+                    None,
+                    cx,
+                )
+                .unwrap();
+                assert!(!created);
+                reopened.update(cx, |p, _, _| p.kept_visible()).unwrap();
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(grace * 2).await;
+                    reopened
+                        .update(cx, |p, w, cx| {
+                            assert!(p.visible.get());
+                            p.hide_with_grace(grace, w, cx)
+                        })
+                        .unwrap()
+                        .unwrap();
+                    cx.background_executor().timer(grace * 2).await;
+                    assert!(reopened.update(cx, |_, _, _| ()).is_err());
+                    result.set(true);
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            });
+        assert!(completed.get());
     }
 
     fn key() -> PlacementKey {
