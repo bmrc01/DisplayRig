@@ -135,6 +135,10 @@ pub(crate) fn open(
     Ok((handle, key))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "native window creation keeps placement and activation options explicit"
+)]
 fn open_at(
     bounds: Bounds<Pixels>,
     display_id: Option<DisplayId>,
@@ -207,17 +211,17 @@ fn open_at(
         },
     )?;
     handle.update(cx, |_, window, _| -> anyhow::Result<()> {
-        if mock && reveal {
-            if let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window) {
-                if let raw_window_handle::RawWindowHandle::Win32(handle) = handle.as_raw() {
-                    // Show only the isolated preview window.
-                    unsafe {
-                        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-                            windows::Win32::Foundation::HWND(handle.hwnd.get() as _),
-                            windows::Win32::UI::WindowsAndMessaging::SW_SHOW,
-                        );
-                    }
-                }
+        if mock
+            && reveal
+            && let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(window)
+            && let raw_window_handle::RawWindowHandle::Win32(handle) = handle.as_raw()
+        {
+            // Show only the isolated preview window.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                    windows::Win32::Foundation::HWND(handle.hwnd.get() as _),
+                    windows::Win32::UI::WindowsAndMessaging::SW_SHOW,
+                );
             }
         }
         if reveal && !mock {
@@ -435,6 +439,10 @@ fn anchored_bounds(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the native window cache and the fixture share the same placement inputs"
+)]
 fn open_placed(
     bounds: Bounds<Pixels>,
     display: Option<DisplayId>,
@@ -918,6 +926,7 @@ pub(crate) fn draw_hidden_fixture(cx: &mut App) {
                     visible: Rc::new(Cell::new(false)),
                     live_placement: None,
                     entrance: (0, (0, 0)),
+                    eviction: None,
                 })
             },
         )

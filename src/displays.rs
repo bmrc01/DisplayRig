@@ -46,6 +46,7 @@ impl Display {
         }
     }
 
+    #[cfg(test)]
     pub fn power_eligible(&self) -> bool {
         self.power_control.is_some() && self.power_on
     }
