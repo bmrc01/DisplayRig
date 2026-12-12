@@ -143,6 +143,8 @@ pub(crate) fn run() {
                         .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed)
                     {
                         ui.popover = None;
+                        ui.popover_key = None;
+                        ui.popover_visible.set(false);
                         if let Some(controls) = &ui.controls {
                             controls.update(cx, |panel, _| panel.tray_popover_hidden());
                         }
@@ -199,6 +201,9 @@ pub(crate) fn run() {
                         command => command,
                     };
                     let result = async {
+                        if matches!(command, Command::Popover(_)) {
+                            cx.update(|cx| ui.borrow_mut().prepare_popover(cx));
+                        }
                         if matches!(
                             command,
                             Command::Home
@@ -237,12 +242,22 @@ struct TrayUi {
     controls: Option<Entity<Panel>>,
     main_window: Option<WindowHandle<Panel>>,
     popover: Option<WindowHandle<Popover>>,
+    popover_key: Option<popover::PlacementKey>,
+    popover_visible: Rc<Cell<bool>>,
     picker: Option<WindowHandle<profile_picker::Picker>>,
     confirmation: Option<WindowHandle<Confirmation>>,
     quitting: bool,
 }
 
 impl TrayUi {
+    fn prepare_popover(&mut self, cx: &mut App) {
+        if self.quitting || self.popover.is_some() {
+            return;
+        }
+        let controls = self.controls(cx);
+        controls.update(cx, Panel::prepare_tray_scan);
+    }
+
     fn handle(
         &mut self,
         command: Command,
@@ -255,7 +270,7 @@ impl TrayUi {
         match command {
             Command::Quit => {
                 self.quitting = true;
-                self.close_popover(cx);
+                self.destroy_popover(cx);
                 self.close_picker(cx);
                 self.close_confirmation(cx);
                 self.controls(cx).update(cx, |panel, _| {
@@ -274,12 +289,22 @@ impl TrayUi {
                 }
             }
             Command::Popover(anchor) => {
-                if self.popover.is_some() {
+                if self.popover_visible.get() {
                     self.close_popover(cx);
                 } else {
                     let controls = self.controls(cx);
                     controls.update(cx, Panel::prepare_tray_scan);
-                    self.popover = Some(popover::open(anchor, controls, send.clone(), cx)?);
+                    let cached = self.popover.zip(self.popover_key.clone());
+                    let (window, key) = popover::open(
+                        anchor,
+                        controls.clone(),
+                        send.clone(),
+                        cached,
+                        self.popover_visible.clone(),
+                        cx,
+                    )?;
+                    self.popover = Some(window);
+                    self.popover_key = Some(key);
                 }
             }
             Command::Home => {
@@ -348,7 +373,7 @@ impl TrayUi {
                 }
             }
             Command::AdjustBrightness(direction) => {
-                let headless = self.main_window.is_none() && self.popover.is_none();
+                let headless = self.main_window.is_none() && !self.popover_visible.get();
                 self.controls(cx).update(cx, |panel, cx| {
                     panel.shortcut_brightness(direction, headless, cx)
                 });
@@ -390,6 +415,7 @@ impl TrayUi {
     }
 
     fn open_main(&mut self, page: Page, cx: &mut App) -> Result<()> {
+        self.close_popover(cx);
         if let Some(window) = self.main_window {
             return window.update(cx, |panel, window, cx| {
                 panel.navigate(page, cx);
@@ -409,9 +435,21 @@ impl TrayUi {
     }
 
     fn close_popover(&mut self, cx: &mut App) {
+        self.popover_visible.set(false);
+        if let Some(controls) = &self.controls {
+            controls.update(cx, |panel, _| panel.tray_popover_hidden());
+        }
+        if let Some(window) = self.popover {
+            let _ = popover::hide(window, cx);
+        }
+    }
+
+    fn destroy_popover(&mut self, cx: &mut App) {
+        self.close_popover(cx);
         if let Some(window) = self.popover.take() {
             let _ = window.update(cx, |_, window, _| window.remove_window());
         }
+        self.popover_key = None;
     }
 
     fn close_picker(&mut self, cx: &mut App) {
@@ -631,6 +669,15 @@ impl PendingPreview {
 }
 
 impl Panel {
+    #[cfg(test)]
+    pub(crate) fn set_preview_monitor_count(&mut self, count: usize) {
+        assert!(self.preview_mock);
+        self.displays = displays::preview_displays()
+            .into_iter()
+            .take(count)
+            .collect();
+    }
+
     pub(crate) fn preview_panel() -> Self {
         Self {
             preview_mock: true,
@@ -1940,6 +1987,7 @@ mod fluent_integration {
                         window
                             .update(cx, |_, w, cx| w.draw(cx).clear(cx))
                             .expect("draw name dialog");
+                        crate::popover::draw_hidden_fixture(cx);
                         check_settings_expander(cx);
                     });
                     // Keep both hidden windows alive until GPUI shuts down.

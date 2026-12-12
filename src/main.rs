@@ -36,6 +36,11 @@ fn main() {
         app::fluent_smoke();
         return;
     }
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|arg| arg == "--popover-frame-bench") {
+        popover::frame_benchmark();
+        return;
+    }
     if std::env::args().any(|arg| arg == "--settings-preview") {
         app::preview_settings();
         return;
