@@ -36,6 +36,7 @@ pub(super) fn enumerate(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Result<DisplayPath
                     settings: DisplaySettings::default(),
                     scaling: None,
                     brightness: None,
+                    brightness_error: None,
                     brightness_control: None,
                     power_control: None,
                     power_on: false,

@@ -24,12 +24,40 @@ impl DisplayPanel {
         );
         let mut control = div().flex().items_center().justify_end().gap_2();
         if let Some(level) = display.brightness {
+            if let Some((width, height)) = display.settings.resolution() {
+                let mut detail = format!("{width} × {height}");
+                if let Some(rate) = display
+                    .settings
+                    .refresh_rate
+                    .filter(|rate| rate.denominator > 0)
+                {
+                    detail.push_str(&format!(" · {:.0} Hz", rate.hz()));
+                }
+                if display.settings.mode.is_some_and(|m| m.is_primary()) {
+                    detail.push_str(" · Main display");
+                }
+                row = row.description(detail);
+            }
             control = control.child(self.brightness_control(display, level, theme, cx));
         } else {
-            row = row.description("Brightness unavailable");
+            row = row.description(self.brightness_hint(display, false));
+            if self.brightness_retry.is_some() {
+                row = row.footer(
+                    div().mx_4().mb_2().child(
+                        fluent_gpui::ProgressBar::indeterminate(
+                            SharedString::from(format!("recover-{}", display.id)),
+                            format!("Reconnecting {}", display.name),
+                        )
+                        .light_theme(theme.light)
+                        .with_accent(theme.accent),
+                    ),
+                );
+            }
         }
         control = control.child(power);
-        if wide {
+        if display.brightness.is_none() {
+            row = row.content(control);
+        } else if wide {
             row = row.content(control.w(px(300.)));
         } else {
             row = row

@@ -162,6 +162,8 @@ struct DisplayPanel {
     close_requested: bool,
     brightness_drag: Option<(WindowId, String)>,
     brightness_updates: BTreeMap<String, BrightnessUpdate>,
+    brightness_retry: Option<gpui::Task<()>>,
+    brightness_attempt: usize,
     refresh_pending: bool,
     refresh_pending_power_only: bool,
     refresh_in_flight: bool,
@@ -323,6 +325,7 @@ impl DisplayPanel {
             let steps = std::mem::take(&mut self.queued_brightness);
             self.step_all_brightness(&steps, cx);
         }
+        self.schedule_brightness_recovery(cx);
     }
 
     fn report_error(&mut self, error: anyhow::Error) {

@@ -143,6 +143,31 @@ fn queues() {
                         start.elapsed().as_micros()
                     );
                 }
+                // Exercise the same timer and queue as a failed DDC command, using
+                // only fixture handles. The first read must replace the stale handle.
+                let recovery = cx.update(|cx| {
+                    cx.new(|_| DisplayPanel {
+                        displays: snapshot(true).displays,
+                        ..Default::default()
+                    })
+                });
+                recovery.update(cx, |p, cx| p.brightness("preview-1", 13, cx));
+                wait(&recovery, cx, |p| p.brightness_retry.is_some()).await;
+                recovery.update(cx, |p, _| {
+                    assert!(p.displays[0].brightness_control.is_none());
+                    assert!(p.displays[0].brightness_error.is_some());
+                    p.displays[1].brightness = Some(91);
+                });
+                wait(&recovery, cx, |p| {
+                    p.brightness_retry.is_none() && !p.refresh_in_flight
+                })
+                .await;
+                recovery.update(cx, |p, _| {
+                    assert_eq!(p.brightness_attempt, 1);
+                    assert!(p.displays[0].brightness_control.is_some());
+                    assert!(p.displays[0].brightness_error.is_none());
+                    assert_eq!(p.displays[1].brightness, Some(91));
+                });
                 // An actual display notification must still queue a full scan.
                 let panel = cx.update(|cx| cx.new(|_| DisplayPanel::preview_panel()));
                 panel.update(cx, |p, cx| {

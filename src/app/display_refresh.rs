@@ -230,6 +230,8 @@ impl DisplayPanel {
 
     pub(super) fn update_displays(&mut self, snapshot: Result<Snapshot>) {
         self.brightness_updates.clear();
+        self.brightness_retry = None;
+        self.brightness_attempt = 0;
         match snapshot {
             Ok(Snapshot {
                 mut displays,

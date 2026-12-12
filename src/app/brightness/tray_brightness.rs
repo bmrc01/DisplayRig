@@ -578,7 +578,7 @@ impl Render for TrayBrightness {
                                 .child(panel.brightness_control(display, level, theme, cx)),
                         )
                     } else {
-                        row.child(theme.muted().child("Brightness unavailable"))
+                        row.child(theme.muted().child(panel.brightness_hint(display, true)))
                     }
                 }))
                 .when_some(mock_message, |el, message| {

@@ -36,6 +36,7 @@ pub(crate) struct Display {
     pub settings: DisplaySettings,
     scaling: Option<Scaling>,
     pub brightness: Option<u32>,
+    pub brightness_error: Option<String>,
     pub brightness_control: Option<Arc<BrightnessControl>>,
     pub power_control: Option<Arc<PowerControl>>,
     pub power_on: bool,
@@ -71,6 +72,7 @@ pub(crate) fn preview_displays() -> Vec<Display> {
         settings: DisplaySettings::default(),
         scaling: None,
         brightness: Some(level),
+        brightness_error: None,
         brightness_control: None,
         power_control: None,
         power_on: true,
@@ -178,6 +180,61 @@ pub(crate) fn scan_power_with_preview(
     scan_internal(need_power, Some(preview), false)
 }
 
+pub(crate) fn recover_brightness(ids: &BTreeSet<String>) -> Result<Vec<Display>> {
+    let mut topology = enumerate(QDC_ALL_PATHS)?;
+    populate_brightness(&mut topology.displays, &topology.active_paths, |id| {
+        ids.contains(id)
+    });
+    Ok(topology
+        .displays
+        .into_values()
+        .map(|(display, _)| display)
+        .collect())
+}
+
+fn populate_brightness(
+    displays: &mut BTreeMap<String, (Display, Vec<DISPLAYCONFIG_PATH_INFO>)>,
+    active_paths: &[(Endpoint, Endpoint)],
+    wanted: impl Fn(&str) -> bool,
+) {
+    for device in brightness_devices().flatten() {
+        let Ok(id) = device.device_path() else {
+            continue;
+        };
+        if let Some((display, paths)) = displays.get_mut(&id.to_ascii_lowercase())
+            && display.active
+            && wanted(&display.id)
+        {
+            let direct = paths
+                .iter()
+                .find(|path| path.flags & PATH_ACTIVE != 0)
+                .and_then(|path| {
+                    // In a cloned desktop the source name does not identify a unique target.
+                    (active_paths
+                        .iter()
+                        .filter(|(endpoint, _)| *endpoint == source(path))
+                        .count()
+                        == 1)
+                        .then(|| BrightnessControl::external(path, display.settings.mode?, &id))
+                        .flatten()
+                });
+            let (control, level) = match direct {
+                Some(result) => result,
+                None => match BrightnessControl::compatible(device) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        display.brightness_error = Some(format!("{error:#}"));
+                        continue;
+                    }
+                },
+            };
+            display.brightness_error = None;
+            display.brightness = Some(level);
+            display.brightness_control = Some(Arc::new(control));
+        }
+    }
+}
+
 fn scan_internal(
     need_power: impl Fn() -> bool,
     preview: Option<impl Fn(Snapshot)>,
@@ -189,37 +246,7 @@ fn scan_internal(
     let active_paths = topology.active_paths;
     let mut displays = topology.displays;
     if read_brightness {
-        for device in brightness_devices().flatten() {
-            let Ok(id) = device.device_path() else {
-                continue;
-            };
-            if let Some((display, paths)) = displays.get_mut(&id.to_ascii_lowercase())
-                && display.active
-            {
-                let direct = paths
-                    .iter()
-                    .find(|path| path.flags & PATH_ACTIVE != 0)
-                    .and_then(|path| {
-                        // In a cloned desktop the source name does not identify a unique target.
-                        (active_paths
-                            .iter()
-                            .filter(|(endpoint, _)| *endpoint == source(path))
-                            .count()
-                            == 1)
-                            .then(|| BrightnessControl::external(path, display.settings.mode?, &id))
-                            .flatten()
-                    });
-                let (control, level) = match direct {
-                    Some(result) => result,
-                    None => match BrightnessControl::compatible(device) {
-                        Ok(result) => result,
-                        Err(_) => continue,
-                    },
-                };
-                display.brightness = Some(level);
-                display.brightness_control = Some(Arc::new(control));
-            }
-        }
+        populate_brightness(&mut displays, &active_paths, |_| true);
     }
     {
         let mut cache = POWER_CACHE

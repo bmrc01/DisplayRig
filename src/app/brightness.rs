@@ -1,6 +1,7 @@
 //! Brightness requests from the tray, main window and keyboard.
 pub(super) mod tray_brightness;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -8,6 +9,52 @@ use anyhow::Result;
 use gpui::{Context, Task};
 
 use super::DisplayPanel;
+use crate::displays::Display;
+
+const RECOVERY_DELAYS_MS: [u64; 3] = [500, 1500, 4000];
+
+fn merge_brightness(current: &mut [Display], scanned: Vec<Display>) -> bool {
+    if current.len() != scanned.len()
+        || current.iter().any(|old| {
+            !scanned.iter().any(|new| {
+                old.id == new.id && old.active == new.active && old.settings == new.settings
+            })
+        })
+    {
+        return false;
+    }
+    for fresh in scanned {
+        if let Some(old) = current
+            .iter_mut()
+            .find(|old| old.id == fresh.id && old.active && old.brightness.is_none())
+        {
+            if fresh.brightness.is_some() || fresh.brightness_error.is_some() {
+                old.brightness_error = fresh.brightness_error;
+            }
+            old.brightness = fresh.brightness;
+            old.brightness_control = fresh.brightness_control;
+        }
+    }
+    true
+}
+
+#[test]
+fn recovery_only_fills_missing_levels_and_rejects_stale_topology() {
+    let mut current = crate::displays::preview_displays();
+    let mut fresh = current.clone();
+    current[0].brightness = None;
+    current[0].brightness_error = Some("Offline".into());
+    current[1].brightness = Some(99);
+    fresh[0].brightness = Some(42);
+    let mut stale = fresh.clone();
+    stale[1].active = false;
+    assert!(!merge_brightness(&mut current, stale));
+    assert!(current[0].brightness.is_none());
+    assert!(merge_brightness(&mut current, fresh));
+    assert_eq!(current[0].brightness, Some(42));
+    assert!(current[0].brightness_error.is_none());
+    assert_eq!(current[1].brightness, Some(99));
+}
 
 const BRIGHTNESS_SESSION: Duration = Duration::from_secs(2);
 const READBACK_DELAY: Duration = Duration::from_millis(250);
@@ -25,6 +72,92 @@ enum BrightnessRequest {
 }
 
 impl DisplayPanel {
+    pub(super) fn brightness_hint(&self, display: &Display, compact: bool) -> String {
+        if self.brightness_attempt < RECOVERY_DELAYS_MS.len() || self.brightness_retry.is_some() {
+            "Reconnecting brightness control…".into()
+        } else if compact {
+            "Brightness unavailable · Check DDC/CI".into()
+        } else {
+            let reason = display
+                .brightness_error
+                .as_deref()
+                .unwrap_or("Windows reported no brightness control");
+            format!(
+                "{reason}. For external displays, check DDC/CI in the monitor menu, then select Refresh."
+            )
+        }
+    }
+
+    pub(super) fn schedule_brightness_recovery(&mut self, cx: &mut Context<Self>) {
+        if self.preview_mock
+            || self.busy
+            || self.switching
+            || self.refresh_pending
+            || self.refresh_in_flight
+            || self.brightness_retry.is_some()
+            || self.brightness_in_flight()
+            || self.quit_requested
+            || !self.active_displays().any(|d| d.brightness.is_none())
+        {
+            return;
+        }
+        let Some(&delay) = RECOVERY_DELAYS_MS.get(self.brightness_attempt) else {
+            return;
+        };
+        let timer = cx.background_executor().timer(Duration::from_millis(delay));
+        self.brightness_retry = Some(cx.spawn(async move |panel, cx| {
+            timer.await;
+            let Ok(Some(ids)) = panel.update(cx, |panel, _| {
+                if panel.busy
+                    || panel.switching
+                    || panel.refresh_pending
+                    || panel.refresh_in_flight
+                    || panel.brightness_in_flight()
+                {
+                    panel.brightness_retry = None;
+                    return None;
+                }
+                let ids: BTreeSet<_> = panel
+                    .active_displays()
+                    .filter(|d| d.brightness.is_none())
+                    .map(|d| d.id.clone())
+                    .collect();
+                panel.refresh_in_flight = true;
+                panel.brightness_attempt += 1;
+                Some(ids)
+            }) else {
+                return;
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    #[cfg(test)]
+                    {
+                        let _: fn(&BTreeSet<String>) -> Result<Vec<Display>> =
+                            crate::displays::recover_brightness;
+                        assert!(ids.iter().all(|id| id.starts_with("preview-")));
+                        super::performance::switch_io::scan().map(|s| s.displays)
+                    }
+                    #[cfg(not(test))]
+                    crate::displays::recover_brightness(&ids)
+                })
+                .await;
+            let _ = panel.update(cx, |panel, cx| {
+                panel.brightness_retry = None;
+                panel.refresh_in_flight = false;
+                if !panel.refresh_pending
+                    && let Ok(scanned) = result
+                    && !merge_brightness(&mut panel.displays, scanned)
+                {
+                    panel.refresh_pending = true;
+                    panel.refresh_pending_power_only = false;
+                }
+                panel.start_pending_work(cx);
+                cx.notify();
+            });
+        }));
+    }
+
     pub(super) fn shortcut_brightness(
         &mut self,
         direction: i32,
@@ -174,11 +307,16 @@ impl DisplayPanel {
         } else {
             match (request, result) {
                 (BrightnessRequest::Write, Ok(_)) => self.schedule_brightness_readback(&id, cx),
-                (BrightnessRequest::Write, Err(error)) => {
+                (_, Err(error)) => {
                     self.brightness_updates.remove(&id);
-                    self.report_error(error);
+                    if let Some(display) = self.displays.iter_mut().find(|d| d.id == id) {
+                        display.brightness = None;
+                        display.brightness_control = None;
+                        display.brightness_error = Some(format!("{error:#}"));
+                        self.brightness_attempt = 0;
+                    }
                 }
-                (BrightnessRequest::Read, _) => {
+                (BrightnessRequest::Read, Ok(_)) => {
                     self.brightness_updates.remove(&id);
                 }
             }
@@ -266,7 +404,6 @@ pub(super) fn scan_after_rollback(
 mod rollback_tests {
     use super::*;
     use crate::{displays, profiles::Layout};
-    use std::collections::BTreeSet;
 
     fn reading(control_available: bool) -> displays::Snapshot {
         let mut displays = displays::preview_displays();
