@@ -105,6 +105,16 @@ fn queues() {
                         p.request_power_refresh(cx);
                         p.apply_profile(layout, ApplyMode::Immediate { show_errors: false }, cx);
                     });
+                    wait(&panel, cx, |p| p.status == "Profile applied." && !p.error).await;
+                    let switch_notified = start.elapsed();
+                    eprintln!("profile_ack_us {}", switch_notified.as_micros());
+                    panel.update(cx, |p, cx| {
+                        // Success must be visible while the fixture's 125 ms
+                        // topology/brightness read is still in flight.
+                        assert!(p.switching && p.busy);
+                        p.brightness("preview-1", 1, cx);
+                        assert_eq!(p.brightness_level("preview-1"), Some(44));
+                    });
                     wait(&panel, cx, |p| {
                         !p.switching && p.queued_profile.is_none() && !p.error
                     })
@@ -154,7 +164,7 @@ fn profile_noop_and_error_outcomes_use_mocked_switch_worker() -> Result<()> {
     let direct = ApplyMode::Immediate { show_errors: true };
     let mut panel = Panel::preview_panel();
     panel.switching = true;
-    assert!(matches!(direct.run(&active)?, (None, None)));
+    assert!(matches!(direct.run(&active)?, (None, false)));
     panel.finish_profile_noop(direct.popup());
     assert!(!panel.switching && !panel.error && panel.status.is_empty());
     assert!(panel.popover_message().is_none());
@@ -172,7 +182,7 @@ fn profile_noop_and_error_outcomes_use_mocked_switch_worker() -> Result<()> {
 #[test]
 fn different_profile_returns_a_reversible_fixture_preview() -> Result<()> {
     let layout = Layout::from([("preview-1".into(), Default::default())]);
-    let (Some(preview), None) = ApplyMode::Confirm(None).run(&layout)? else {
+    let (Some(preview), false) = ApplyMode::Confirm(None).run(&layout)? else {
         panic!("a different profile needs confirmation");
     };
     assert_eq!(preview.layout, layout);

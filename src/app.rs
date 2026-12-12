@@ -640,14 +640,14 @@ enum ApplyMode {
 }
 
 impl ApplyMode {
-    fn run(self, layout: &Layout) -> Result<(Option<displays::Preview>, Option<Result<Snapshot>>)> {
+    fn run(self, layout: &Layout) -> Result<(Option<displays::Preview>, bool)> {
         let preview = switch_io::preview(layout)?;
         match (self, preview) {
             (Self::Immediate { .. }, Some(preview)) => {
                 preview.commit()?;
-                Ok((None, Some(switch_io::scan())))
+                Ok((None, true))
             }
-            (_, preview) => Ok((preview, None)),
+            (_, preview) => Ok((preview, false)),
         }
     }
 
@@ -1114,14 +1114,8 @@ impl Panel {
             move || Ok(mode.run(&layout)),
             move |panel, result, cx| match result {
                 Ok((Some(preview), _)) => panel.start_confirmation(preview, popup, cx),
-                Ok((None, Some(snapshot))) => {
-                    panel.switching = false;
-                    panel.update_displays(snapshot);
-                    if !panel.error {
-                        panel.status = "Profile applied.".into();
-                    }
-                }
-                Ok((None, None)) => {
+                Ok((None, true)) => panel.refresh_completed_profile("Profile applied.", cx),
+                Ok((None, false)) => {
                     panel.finish_profile_noop(popup);
                 }
                 Err(error) => {
@@ -1237,24 +1231,41 @@ impl Panel {
                         error.context("Could not restore the previous display settings")
                     })
                 };
-                Ok((result, displays::scan()))
+                // Keep the old refresh and error ordering on failure.
+                Ok(result.map_err(|error| (error, switch_io::scan())))
             },
-            move |panel, (result, snapshot), _| {
-                panel.switching = false;
-                panel.update_displays(snapshot);
-                if let Err(error) = result {
+            move |panel, result, cx| match result {
+                Err((error, snapshot)) => {
+                    panel.switching = false;
+                    panel.update_displays(snapshot);
                     panel.report_error(error);
                     panel.finish_popup(popup, Some(panel.status.clone()));
-                } else {
+                }
+                Ok(()) => {
                     panel.finish_popup(popup, None);
-                    if !panel.error {
-                        panel.status = if keep {
-                            "Changes kept."
-                        } else {
-                            "Previous layout restored."
-                        }
-                        .into();
-                    }
+                    let message = if keep {
+                        "Changes kept."
+                    } else {
+                        "Previous layout restored."
+                    };
+                    panel.refresh_completed_profile(message, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn refresh_completed_profile(&mut self, message: &'static str, cx: &mut Context<Self>) {
+        // The topology change is already committed or restored. Publish that
+        // success now, but keep display writes serialized until fresh controls arrive.
+        self.work(
+            message,
+            || Ok(switch_io::scan()),
+            move |panel, snapshot, _| {
+                panel.switching = false;
+                panel.update_displays(snapshot);
+                if !panel.error {
+                    panel.status = message.into();
                 }
             },
             cx,
