@@ -144,9 +144,18 @@ fn physical_monitor(
     mode: DesktopMode,
     id: &str,
 ) -> Option<PhysicalMonitor> {
-    if path.targetInfo.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL {
-        return None;
-    }
+    open_physical_monitor(path, mode, id).ok()
+}
+
+fn open_physical_monitor(
+    path: &DISPLAYCONFIG_PATH_INFO,
+    mode: DesktopMode,
+    id: &str,
+) -> Result<PhysicalMonitor> {
+    ensure!(
+        path.targetInfo.outputTechnology != DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL,
+        "The display is an internal panel"
+    );
     let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
         header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
             r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
@@ -158,7 +167,7 @@ fn physical_monitor(
     };
     // SAFETY: The header is first in the writable device-name packet.
     super::check(unsafe { DisplayConfigGetDeviceInfo(std::ptr::from_mut(&mut name).cast()) })
-        .ok()?;
+        .context("Windows could not resolve the active display source name")?;
     // SAFETY: The origin comes from the source's current desktop mode.
     let monitor = unsafe {
         MonitorFromPoint(
@@ -172,41 +181,69 @@ fn physical_monitor(
     let mut info = MONITORINFOEXW::default();
     info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
     // SAFETY: cbSize tells Windows that the writable buffer is a MONITORINFOEXW.
-    if !unsafe { GetMonitorInfoW(monitor, std::ptr::from_mut(&mut info).cast()) }.as_bool()
-        || info.szDevice != name.viewGdiDeviceName
-    {
-        return None;
+    ensure!(
+        unsafe { GetMonitorInfoW(monitor, std::ptr::from_mut(&mut info).cast()) }.as_bool(),
+        "Windows could not find the screen at the active desktop coordinates"
+    );
+    ensure!(
+        info.szDevice == name.viewGdiDeviceName,
+        "The screen at the active desktop coordinates belongs to a different display source"
+    );
+    // A display source may retain inactive monitor interfaces ahead of the
+    // active interface. Search the source by exact device ID, not by list slot.
+    let mut matching_active = 0;
+    let mut other_active = 0;
+    for index in 0.. {
+        let mut device = DISPLAY_DEVICEW {
+            cb: size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: Windows supplied the NUL-terminated source name and device
+        // is writable. The enumeration ends when there are no more entries.
+        if !unsafe {
+            EnumDisplayDevicesW(
+                PCWSTR(info.szDevice.as_ptr()),
+                index,
+                &mut device,
+                EDD_GET_DEVICE_INTERFACE_NAME,
+            )
+        }
+        .as_bool()
+        {
+            break;
+        }
+        let matches = super::utf16(&device.DeviceID).eq_ignore_ascii_case(id);
+        // DISPLAY_DEVICE_ACTIVE / ATTACHED_TO_DESKTOP is bit zero.
+        let active = device.StateFlags.0 & 1 != 0;
+        if active && matches {
+            matching_active += 1;
+        } else if active {
+            other_active += 1;
+        }
+        #[cfg(test)]
+        if std::env::var_os("DISPLAYRIG_TRACE_PHYSICAL_TARGET").is_some() {
+            eprintln!("interface {index}: active={active}, exact match={matches}");
+        }
     }
-    let mut device = DISPLAY_DEVICEW {
-        cb: size_of::<DISPLAY_DEVICEW>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: Windows supplied the NUL-terminated source name and the output buffer is writable.
-    if !unsafe {
-        EnumDisplayDevicesW(
-            PCWSTR(info.szDevice.as_ptr()),
-            0,
-            &mut device,
-            EDD_GET_DEVICE_INTERFACE_NAME,
-        )
-    }
-    .as_bool()
-        || !super::utf16(&device.DeviceID).eq_ignore_ascii_case(id)
-    {
-        return None;
-    }
+    ensure!(
+        matching_active == 1 && other_active == 0,
+        "The display source does not identify exactly one active interface matching the selected monitor"
+    );
     let mut count = 0;
     let mut physical = [PHYSICAL_MONITOR::default()];
     // SAFETY: There must be exactly one physical monitor for this verified source.
     unsafe {
-        GetNumberOfPhysicalMonitorsFromHMONITOR(monitor, &mut count).ok()?;
-        if count != 1 {
-            return None;
-        }
-        GetPhysicalMonitorsFromHMONITOR(monitor, &mut physical).ok()?;
+        GetNumberOfPhysicalMonitorsFromHMONITOR(monitor, &mut count)
+            .context("Windows could not count DDC/CI monitors on the selected screen")?;
+        ensure!(
+            count == 1,
+            "Windows returned {count} DDC/CI monitors for the selected screen; expected exactly one"
+        );
+        GetPhysicalMonitorsFromHMONITOR(monitor, &mut physical)
+            .context("Windows could not open a DDC/CI handle for the selected monitor")?;
     }
     let monitor = PhysicalMonitor(physical[0].hPhysicalMonitor);
-    Some(monitor)
+    Ok(monitor)
 }
 
 #[derive(Clone, Debug)]
@@ -294,17 +331,13 @@ impl PowerControl {
             .settings
             .mode
             .context("The monitor no longer has an active desktop mode")?;
-        physical_monitor(path, mode, &display.id).context("Could not reopen the verified monitor")
+        open_physical_monitor(path, mode, &display.id)
+            .context("Could not reopen the verified monitor")
     }
 
-    pub(crate) fn off(&self) -> Result<()> {
-        let id = &self.0.id;
+    pub(crate) fn off_active(id: &str) -> Result<()> {
         let started = std::time::Instant::now();
         let monitor = Self::open_active(id)?;
-        ensure!(
-            power_supported(&monitor, id, || true).is_some_and(|(supported, on)| supported && on),
-            "The monitor no longer advertises power off while on"
-        );
         ddc_timing(id, "action_reopen_verified_target", started.elapsed());
         // D6=05 is MCCS power-button equivalent, not DPMS off (04).
         // SAFETY: The fresh physical handle was mapped to this exact active target.
@@ -441,6 +474,19 @@ mod power_tests {
             "vcp(D6(05",
         ] {
             assert!(!supports_power_off(value.as_bytes()), "{value}");
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "desktop diagnostic: opens monitor handles without reading or writing VCP"]
+fn diagnose_power_target_read_only() {
+    let topology = super::enumerate(QDC_ALL_PATHS).expect("enumerate current Windows displays");
+    for (display, _) in topology.displays.values().filter(|(d, _)| d.active) {
+        match PowerControl::open_active(&display.id) {
+            Ok(_) => println!("{}: verified physical DDC/CI handle opened", display.name),
+            Err(error) => println!("{}: {error:#}", display.name),
         }
     }
 }

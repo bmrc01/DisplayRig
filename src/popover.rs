@@ -668,22 +668,11 @@ impl Render for Popover {
         let panel_view = self.controls.downgrade();
         let ready = self.controls.read(cx).power_ready();
         let total = self.controls.read(cx).active_displays().count();
-        let supported = if mock {
-            1
-        } else {
-            self.controls
-                .read(cx)
-                .active_displays()
-                .filter(|display| display.power_eligible())
-                .count()
-        };
-        let global_enabled = ready && supported > 0;
+        let global_enabled = ready && total > 0;
         let global_label = if !ready {
             "Turn off monitors is temporarily unavailable".into()
         } else if total == 0 {
             "No active monitors".into()
-        } else if supported == 0 {
-            "No active monitors support power off".into()
         } else {
             format!("Turn off all monitors. {POWER_WARNING}")
         };
@@ -701,20 +690,8 @@ impl Render for Popover {
                     let view = mock_view.clone();
                     let panel_view = panel_view.clone();
                     let id = display.id.clone();
-                    let supported = if mock {
-                        display.id == "preview-1"
-                    } else {
-                        display.power_eligible()
-                    };
-                    let enabled = ready && supported;
-                    let label = if supported {
-                        monitor_off_label(display, ready)
-                    } else {
-                        format!(
-                            "{} does not support power off or is already off",
-                            display.name
-                        )
-                    };
+                    let enabled = ready;
+                    let label = monitor_off_label(display, ready);
                     let row = div()
                         .flex()
                         .flex_col()

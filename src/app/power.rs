@@ -2,25 +2,13 @@ use anyhow::Result;
 use gpui::Context;
 
 use super::Panel;
+use crate::displays::PowerControl;
 
-fn execute_power<T>(
-    items: Vec<(String, Option<T>)>,
-    mut off: impl FnMut(T) -> Result<()>,
-) -> String {
+fn power_failures<T>(items: Vec<(String, T)>, mut off: impl FnMut(T) -> Result<()>) -> Vec<String> {
     items
         .into_iter()
-        .map(|(name, control)| {
-            let result = match control {
-                Some(control) => match off(control) {
-                    Ok(()) => "command sent".to_owned(),
-                    Err(e) => format!("failed: {e:#}"),
-                },
-                None => "unsupported or unavailable; left on".to_owned(),
-            };
-            format!("{name}: {result}")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .filter_map(|(name, target)| off(target).err().map(|error| format!("{name}: {error:#}")))
+        .collect()
 }
 
 impl Panel {
@@ -32,53 +20,65 @@ impl Panel {
         if self.preview_mock || !self.power_ready() {
             return;
         }
-
         let selected: Vec<_> = self
             .active_displays()
             .filter(|d| target.as_ref().is_none_or(|id| *id == d.id))
-            .map(|d| (d.name.clone(), d.power_control.clone()))
+            .map(|d| (d.name.clone(), d.id.clone()))
             .collect();
-
-        if !selected.iter().any(|(_, control)| control.is_some()) {
+        if selected.is_empty() {
             return;
         }
-
-        self.work("Turning off supported monitors…", move || {
-
-            Ok(execute_power(selected, |control| control.off()))
-        }, |_, report, _| {
-
-            crate::tray::show_error(&format!("Monitor power results (a physical power button may be needed to turn a monitor back on):\n\n{report}"));
-
-        }, cx);
+        if self.refresh_in_flight {
+            self.power_probe_paused
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.work(
+            "Turning off monitors.",
+            move || Ok(power_failures(selected, |id| PowerControl::off_active(&id))),
+            |panel, failures, _| {
+                panel.power_probe_paused.store(
+                    panel.brightness_in_flight(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                if !failures.is_empty() {
+                    crate::tray::show_error(&format!(
+                        "Could not send power off to the following monitors:\n\n{}",
+                        failures.join("\n")
+                    ));
+                }
+            },
+            cx,
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
 
     #[test]
-    fn partial_results_do_not_call_unsupported_and_report_failure() {
+    fn accepted_commands_produce_no_alert() {
+        assert!(power_failures(vec![("AOC".into(), 1)], |_| Ok(())).is_empty());
+    }
+
+    #[test]
+    fn attempts_all_targets_and_reports_only_rejections() {
         let mut called = Vec::new();
-        let report = execute_power(
+        let failures = power_failures(
             vec![
-                ("supported".into(), Some(1)),
-                ("unsupported".into(), None),
-                ("failed".into(), Some(2)),
+                ("unknown support".into(), 1),
+                ("rejected".into(), 2),
+                ("next display".into(), 3),
             ],
             |id| {
                 called.push(id);
                 if id == 2 {
-                    anyhow::bail!("rejected")
+                    anyhow::bail!("monitor rejected power off")
                 }
                 Ok(())
             },
         );
-        assert_eq!(called, vec![1, 2]);
-        assert!(report.contains("supported: command sent"));
-        assert!(report.contains("unsupported: unsupported or unavailable; left on"));
-        assert!(report.contains("failed: failed: rejected"));
+        assert_eq!(called, vec![1, 2, 3]);
+        assert_eq!(failures, ["rejected: monitor rejected power off"]);
     }
 }

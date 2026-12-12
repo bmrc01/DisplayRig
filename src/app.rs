@@ -749,7 +749,7 @@ impl Panel {
         }
         if !self.snapshot_loaded {
             self.request_refresh(cx);
-        } else if (!self.power_controls_fresh || self.power_refresh_needed) {
+        } else if cfg!(test) && (!self.power_controls_fresh || self.power_refresh_needed) {
             self.request_power_refresh(cx);
         }
     }
@@ -903,8 +903,9 @@ impl Panel {
             .name("displayrig-display-scan".into())
             .spawn(move || {
                 let can_probe = || {
-                    (tray_power_needed.load(Ordering::Relaxed)
-                        || main_power_needed.load(Ordering::Relaxed))
+                    cfg!(test)
+                        && (tray_power_needed.load(Ordering::Relaxed)
+                            || main_power_needed.load(Ordering::Relaxed))
                         && !power_probe_paused.load(Ordering::Relaxed)
                 };
                 let publish = |snapshot| {
@@ -983,10 +984,11 @@ impl Panel {
                     .0
                     .as_ref()
                     .is_ok_and(|snapshot| snapshot.power_complete);
-                let retry_power = result
-                    .0
-                    .as_ref()
-                    .is_ok_and(|snapshot| !snapshot.power_complete)
+                let retry_power = cfg!(test)
+                    && result
+                        .0
+                        .as_ref()
+                        .is_ok_and(|snapshot| !snapshot.power_complete)
                     && (panel.tray_power_needed.load(Ordering::Relaxed)
                         || panel.main_power_needed.load(Ordering::Relaxed));
                 match result.0 {
@@ -1404,12 +1406,22 @@ impl Panel {
         )
         .header_icon(icon("\u{e7f4}", 20.))
         .light_theme(theme.light);
+        let ready = self.power_ready();
+        let id = display.id.clone();
+        let power = popover::monitor_off_button(
+            SharedString::from(format!("home-monitor-off-{id}")),
+            theme,
+            ready,
+            popover::monitor_off_label(display, ready),
+            cx.listener(move |panel, _, _, cx| panel.power_off(Some(id.clone()), cx)),
+        );
         let mut control = div().flex().items_center().justify_end().gap_2();
         if let Some(level) = display.brightness {
             control = control.child(self.brightness_control(display, level, theme, cx));
         } else {
             row = row.description("Brightness unavailable");
         }
+        control = control.child(power);
         if wide {
             row = row.content(control.w(px(300.)));
         } else {
