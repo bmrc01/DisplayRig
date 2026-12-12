@@ -106,7 +106,7 @@ pub(crate) fn create(send: Sender<Command>) -> Result<TrayIcon> {
     let quit_id = quit.id().clone();
     let tray_id = tray.id().clone();
     let menu_send = send.clone();
-    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
         let command = if event.id == home_id {
             Command::Home
         } else if event.id == quit_id {
@@ -117,7 +117,7 @@ pub(crate) fn create(send: Sender<Command>) -> Result<TrayIcon> {
             return;
         };
         let _ = menu_send.try_send(command);
-    }));
+    })));
     TrayIconEvent::set_event_handler(Some(move |event| {
         if let TrayIconEvent::Click {
             id,
