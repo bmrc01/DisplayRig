@@ -99,12 +99,45 @@ impl DisplayPanel {
         })
     }
 
+    pub(in crate::app) fn request_startup(
+        &mut self,
+        desired: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.startup_pending {
+            return;
+        }
+        self.startup_pending = true;
+        self.startup_error = None;
+        cx.notify();
+        cx.spawn(async move |panel, cx| {
+            let result = startup::update(desired).await;
+            let _ = panel.update(cx, |panel, cx| {
+                panel.startup_pending = false;
+                match result {
+                    Ok(enabled) => panel.startup_enabled = Some(enabled),
+                    Err(error) if desired.is_some() => {
+                        panel.startup_error =
+                            Some(format!("Could not change the startup setting. {error:#}"));
+                    }
+                    Err(error) => {
+                        panel.startup_enabled = None;
+                        panel.startup_error =
+                            Some(format!("Could not read the startup setting. {error:#}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn startup_switch(&self, theme: Theme, cx: &Context<Self>) -> fluent_gpui::ToggleSwitch {
         let owner = cx.entity().downgrade();
         fluent_gpui::ToggleSwitch::new("start-with-windows", "Start with Windows")
             .state_labels("Off", "On")
             .on(self.startup_enabled.unwrap_or(false))
-            .enabled(self.startup_enabled.is_some())
+            .enabled(self.startup_enabled.is_some() && !self.startup_pending)
             .light_theme(theme.light)
             .with_accent(theme.accent)
             .on_changed(move |enabled, _, cx| {
@@ -114,16 +147,7 @@ impl DisplayPanel {
                         cx.notify();
                         return;
                     }
-                    panel.startup_error = match startup::set_enabled(enabled) {
-                        Ok(()) => {
-                            panel.startup_enabled = Some(enabled);
-                            None
-                        }
-                        Err(error) => {
-                            Some(format!("Could not change the startup setting. {error:#}"))
-                        }
-                    };
-                    cx.notify();
+                    panel.request_startup(Some(enabled), cx);
                 });
             })
     }

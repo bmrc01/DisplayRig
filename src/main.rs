@@ -13,6 +13,8 @@ mod app;
 #[cfg(windows)]
 mod displays;
 #[cfg(windows)]
+mod package;
+#[cfg(windows)]
 mod profiles;
 #[cfg(windows)]
 mod shortcuts;
@@ -40,14 +42,14 @@ fn acquire_instance() -> anyhow::Result<Option<std::os::windows::io::OwnedHandle
 }
 
 #[cfg(windows)]
-fn run(first_run: bool) {
+fn run(first_run: bool, packaged: bool) {
     use windows::Win32::UI::HiDpi::{
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
     };
 
     // SAFETY: This requests physical coordinates before creating any UI windows.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    app::run(first_run);
+    app::run(first_run, packaged);
 }
 
 #[cfg(windows)]
@@ -103,17 +105,25 @@ fn main() {
         return;
     }
     let instance = acquire_instance();
+    if package::is_packaged() {
+        match instance {
+            Ok(Some(_instance)) => run(false, true),
+            Ok(None) => {}
+            Err(error) => tray::show_error(&format!("Could not run DisplayRig.\n\n{error:#}")),
+        }
+        return;
+    }
     let mut first_run = false;
     velopack::VelopackApp::build()
         .set_auto_apply_on_startup(matches!(&instance, Ok(Some(_))))
         .on_first_run(|_| first_run = true)
         .on_before_uninstall_fast_callback(|_| {
-            let _ = startup::set_enabled(false);
+            let _ = startup::set_unpacked_enabled(false);
         })
         .run();
 
     match instance {
-        Ok(Some(_instance)) => run(first_run),
+        Ok(Some(_instance)) => run(first_run, false),
         Ok(None) => {}
         Err(error) => tray::show_error(&format!("Could not run DisplayRig.\n\n{error:#}")),
     }

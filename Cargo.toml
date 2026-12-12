@@ -27,7 +27,11 @@ tray-icon = { version = "0.28", default-features = false }
 velopack = "=1.2.161"
 winreg = "0.56"
 windows = { version = "0.62", features = [
+    "ApplicationModel",
+    "Foundation_Collections",
+    "Storage",
     "UI_ViewManagement",
+    "Win32_Storage_Packaging_Appx",
     "Win32_Devices_Display",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

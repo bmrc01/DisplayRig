@@ -15,11 +15,26 @@ static TRAY_IMAGE: LazyLock<Arc<Image>> = LazyLock::new(|| {
     ))
 });
 
-pub(super) fn open(cx: &mut App) -> Result<()> {
-    open_with_theme(ThemeChoice::load(), cx)
+pub(super) fn should_show_packaged() -> bool {
+    match crate::package::welcome_seen() {
+        Ok(seen) => !seen,
+        Err(error) => {
+            eprintln!("Could not read DisplayRig welcome state: {error}");
+            false
+        }
+    }
 }
 
+pub(super) fn open(packaged: bool, cx: &mut App) -> Result<()> {
+    open_window(ThemeChoice::load(), packaged, cx)
+}
+
+#[cfg(debug_assertions)]
 pub(super) fn open_with_theme(choice: ThemeChoice, cx: &mut App) -> Result<()> {
+    open_window(choice, false, cx)
+}
+
+fn open_window(choice: ThemeChoice, packaged: bool, cx: &mut App) -> Result<()> {
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -41,7 +56,11 @@ pub(super) fn open_with_theme(choice: ThemeChoice, cx: &mut App) -> Result<()> {
                 focus.focus(window, cx);
                 cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                     .detach();
-                Welcome { focus, choice }
+                Welcome {
+                    focus,
+                    choice,
+                    packaged,
+                }
             })
         },
     )?;
@@ -51,23 +70,42 @@ pub(super) fn open_with_theme(choice: ThemeChoice, cx: &mut App) -> Result<()> {
 struct Welcome {
     focus: FocusHandle,
     choice: ThemeChoice,
+    packaged: bool,
+}
+
+fn acknowledge(packaged: bool, window: &mut Window) {
+    if packaged && let Err(error) = crate::package::mark_welcome_seen() {
+        eprintln!("Could not save DisplayRig welcome state: {error}");
+    }
+    window.remove_window();
 }
 
 impl Render for Welcome {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_window(window, self.choice);
+        let packaged = self.packaged;
         let ok = theme
-            .styled_button("welcome-ok", ButtonStyle::Accent, true, |_, window, _| {
-                window.remove_window();
-            })
+            .styled_button(
+                "welcome-ok",
+                ButtonStyle::Accent,
+                true,
+                move |_, window, _| {
+                    acknowledge(packaged, window);
+                },
+            )
             .label("OK")
             .customize(|button| button.min_w(px(84.)));
         div().id("welcome").track_focus(&self.focus)
-            .on_key_down(|event: &KeyDownEvent, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "escape") {
+            .on_key_down(move |event: &KeyDownEvent, window, cx| match event.keystroke.key.as_str() {
+                "enter" => {
+                    cx.stop_propagation();
+                    acknowledge(packaged, window);
+                }
+                "escape" => {
                     cx.stop_propagation();
                     window.remove_window();
                 }
+                _ => {}
             })
             .size_full().flex().flex_col().bg(theme.backdrop).text_color(theme.text).font_family(BODY_FONT)
             .child(div().h(px(32.)).flex_shrink_0().child(

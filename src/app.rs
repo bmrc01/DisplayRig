@@ -158,6 +158,7 @@ struct DisplayPanel {
     shortcut_edit_error: Option<(ShortcutTarget, String)>,
     shortcut_registration_errors: BTreeMap<ShortcutAction, String>,
     startup_enabled: Option<bool>,
+    startup_pending: bool,
     startup_error: Option<String>,
     displays: Vec<Display>,
     profiles: Option<Profiles>,

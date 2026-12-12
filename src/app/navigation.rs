@@ -1,6 +1,5 @@
 use super::DisplayPanel;
 use super::theme::{Theme, icon};
-use crate::startup;
 use gpui::{Context, Window, div, prelude::*, px};
 
 pub(super) const PAGE_PADDING: f32 = 24.;
@@ -25,17 +24,7 @@ impl DisplayPanel {
             self.settings_icon.invoke(cx);
         }
         if page == Page::Settings && !self.preview_mock {
-            match startup::is_enabled() {
-                Ok(enabled) => {
-                    self.startup_enabled = Some(enabled);
-                    self.startup_error = None;
-                }
-                Err(error) => {
-                    self.startup_enabled = None;
-                    self.startup_error =
-                        Some(format!("Could not read the startup setting. {error:#}"));
-                }
-            }
+            self.request_startup(None, cx);
         }
         cx.notify();
     }

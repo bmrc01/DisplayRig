@@ -21,7 +21,7 @@ use std::time::Duration;
 
 const RENDERER_IDLE_GRACE: Duration = Duration::from_secs(10);
 
-pub(crate) fn run(first_run: bool) {
+pub(crate) fn run(first_run: bool, packaged: bool) {
     gpui_platform::application()
         .with_windowing(WindowingRequest::Headless)
         .with_quit_mode(QuitMode::Explicit)
@@ -41,7 +41,7 @@ pub(crate) fn run(first_run: bool) {
                 }
             };
             let ui = Rc::new(RefCell::new(WindowManager {
-                updates: Updates::start(cx),
+                updates: if packaged { None } else { Updates::start(cx) },
                 ..WindowManager::default()
             }));
             ui.borrow_mut().panel(cx).update(cx, |panel, _| {
@@ -142,7 +142,7 @@ pub(crate) fn run(first_run: bool) {
             .detach();
             cx.spawn(async move |cx| {
                 let _icon = icon;
-                if first_run {
+                if first_run || (packaged && welcome::should_show_packaged()) {
                     let awakened = cx
                         .update(|cx| {
                             cx.request_windowing(WindowingRequest::Windowed(
@@ -150,7 +150,7 @@ pub(crate) fn run(first_run: bool) {
                             ))
                         })
                         .await;
-                    let result = awakened.and_then(|_| cx.update(welcome::open));
+                    let result = awakened.and_then(|_| cx.update(|cx| welcome::open(packaged, cx)));
                     if let Err(error) = result {
                         eprintln!("Could not open DisplayRig welcome window: {error:#}");
                         cx.update(|cx| {
