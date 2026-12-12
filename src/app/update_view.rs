@@ -1,4 +1,4 @@
-use gpui::{Context, Div, Role, SharedString, div, img, prelude::*, px, relative};
+use gpui::{Context, Div, SharedString, div, img, prelude::*, px};
 
 use crate::updates::State;
 
@@ -80,84 +80,64 @@ impl Panel {
                 None,
             ),
         };
-        let version = theme
-            .control_row(
-                img(APP_ICON.clone()).size(px(20.)).flex_shrink_0(),
-                "DisplayRig",
-                None,
-            )
-            .child(
-                div()
-                    .text_color(theme.secondary)
-                    .child(concat!("Version ", env!("CARGO_PKG_VERSION"))),
+        let mut updates = theme.control_row(icon("\u{e895}", 20.), title, detail);
+        if let Some((action, label)) = button {
+            let (style, enabled) = match action {
+                Action::Check => (ButtonStyle::Standard, true),
+                Action::Download => (ButtonStyle::Accent, true),
+                Action::Restart => (ButtonStyle::Accent, can_restart),
+            };
+            updates = updates.content(
+                theme
+                    .styled_button(
+                        "app-update-action",
+                        style,
+                        enabled,
+                        cx.listener(move |panel, _, _, cx| {
+                            if matches!(action, Action::Restart) && !panel.can_restart_for_update()
+                            {
+                                return;
+                            }
+                            if let Some(updates) = &panel.updates {
+                                updates.update(cx, |updates, cx| match action {
+                                    Action::Check => updates.check(cx),
+                                    Action::Download => updates.download(cx),
+                                    Action::Restart => updates.restart(cx),
+                                });
+                            }
+                        }),
+                    )
+                    .label(label),
             );
-        let updates = theme
-            .control_row(icon("\u{e895}", 20.), title, detail)
-            .when_some(button, |row, (action, label)| {
-                let (style, enabled) = match action {
-                    Action::Check => (ButtonStyle::Standard, true),
-                    Action::Download => (ButtonStyle::Accent, true),
-                    Action::Restart => (ButtonStyle::Accent, can_restart),
-                };
-                row.child(
-                    theme
-                        .styled_button(
-                            "app-update-action",
-                            style,
-                            enabled,
-                            cx.listener(move |panel, _, _, cx| {
-                                if matches!(action, Action::Restart)
-                                    && !panel.can_restart_for_update()
-                                {
-                                    return;
-                                }
-                                if let Some(updates) = &panel.updates {
-                                    updates.update(cx, |updates, cx| match action {
-                                        Action::Check => updates.check(cx),
-                                        Action::Download => updates.download(cx),
-                                        Action::Restart => updates.restart(cx),
-                                    });
-                                }
-                            }),
-                        )
-                        .child(label),
-                )
-            });
-        theme.control_card(version).gap_0().child(
-            div()
-                .border_t_1()
-                .border_color(theme.stroke)
-                .child(updates)
-                .when_some(
-                    match state {
-                        Some(State::Downloading { percent, .. }) => *percent,
-                        _ => None,
-                    },
-                    |el, percent| {
-                        el.child(
-                            div()
-                                .id("update-progress")
-                                .role(Role::ProgressIndicator)
-                                .aria_label("Update download")
-                                .aria_min_numeric_value(0.)
-                                .aria_max_numeric_value(100.)
-                                .aria_numeric_value(f64::from(percent))
-                                .ml(px(56.))
-                                .mr_4()
-                                .mb_3()
-                                .h(px(4.))
-                                .rounded_full()
-                                .bg(theme.track)
-                                .child(
-                                    div()
-                                        .w(relative(f32::from(percent) / 100.))
-                                        .h_full()
-                                        .rounded_full()
-                                        .bg(theme.accent),
-                                ),
-                        )
-                    },
+        }
+        if let Some(State::Downloading {
+            percent: Some(percent),
+            ..
+        }) = state
+        {
+            updates = updates.footer(
+                div().ml(px(58.)).mr(px(44.)).mb_3().child(
+                    fluent_gpui::ProgressBar::new(
+                        "update-progress",
+                        "Update download",
+                        f32::from(*percent),
+                    )
+                    .light_theme(theme.light)
+                    .with_accent(theme.accent),
                 ),
+            );
+        }
+        div().w_full().child(
+            fluent_gpui::SettingsExpander::new("about-settings", "DisplayRig")
+                .bitmap_header_icon(img(APP_ICON.clone()).size(px(20.)).flex_shrink_0())
+                .content(
+                    div()
+                        .text_color(theme.secondary)
+                        .child(concat!("Version ", env!("CARGO_PKG_VERSION"))),
+                )
+                .item(updates)
+                .light_theme(theme.light)
+                .default_expanded(true),
         )
     }
 

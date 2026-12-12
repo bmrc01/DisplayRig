@@ -4,9 +4,8 @@ use std::sync::LazyLock;
 
 use anyhow::{Context, Result};
 use gpui::{
-    App, ClickEvent, Div, ElementId, Font, FontFallbacks, FontWeight, Rgba, Role, SharedString,
-    Stateful, Toggled, Window, WindowAppearance, WindowBackgroundAppearance, div, font, prelude::*,
-    px, relative, rgb, rgba,
+    App, ClickEvent, Div, ElementId, Font, FontFallbacks, FontWeight, Rgba, SharedString, Window,
+    WindowAppearance, WindowBackgroundAppearance, div, font, prelude::*, px, rgb, rgba,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::{Deserialize, Serialize};
@@ -74,10 +73,9 @@ impl ThemeChoice {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Theme {
+    pub light: bool,
     pub backdrop: Rgba,
     pub(super) content_layer: Rgba,
-    pub(super) flyout: Rgba,
-    pub(super) dialog_footer: Rgba,
     pub(super) nav_selected: Rgba,
     pub text: Rgba,
     pub secondary: Rgba,
@@ -88,21 +86,11 @@ pub(crate) struct Theme {
     pub on_accent: Rgba,
     pub selection: Rgba,
     pub track: Rgba,
-    pub thumb: Rgba,
-    pub info: Rgba,
     pub error: Rgba,
-    control: Rgba,
     pub(super) hover: Rgba,
-    pub(super) pressed: Rgba,
-    disabled: Rgba,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum ButtonStyle {
-    Standard,
-    Accent,
-    Subtle,
-}
+pub(crate) use fluent_gpui::ButtonVariant as ButtonStyle;
 
 impl Theme {
     pub(crate) fn for_window(window: &Window, choice: ThemeChoice) -> Self {
@@ -118,10 +106,9 @@ impl Theme {
         // DWM uses the Windows app theme for Mica.
         let backdrop = if dark == system_dark && has_mica_backdrop(window) {
             rgba(0)
-        } else if dark {
-            rgb(0x202020)
         } else {
-            rgb(0xf3f3f3)
+            fluent_gpui::SystemMaterial::Mica
+                .fallback(fluent_gpui::MaterialTokens::for_theme(!dark))
         };
         let accent = UI_SETTINGS.with(|settings| {
             let which = if dark {
@@ -137,10 +124,9 @@ impl Theme {
         if dark {
             let accent = accent.unwrap_or_else(|| rgb(0x60cdff));
             Self {
+                light: !dark,
                 backdrop,
                 content_layer: rgba(0xffffff08),
-                flyout: rgb(0x2c2c2c),
-                dialog_footer: rgb(0x202020),
                 nav_selected: rgba(0xffffff12),
                 text: rgb(0xffffff),
                 secondary: rgb(0xc8c8c8),
@@ -151,21 +137,15 @@ impl Theme {
                 on_accent: rgb(0x111111),
                 selection: accent.alpha(0.18),
                 track: rgb(0x999999),
-                thumb: rgb(0x454545),
-                info: rgb(0x263740),
                 error: rgb(0xffb4aa),
-                control: rgba(0xffffff12),
                 hover: rgba(0xffffff20),
-                pressed: rgba(0xffffff09),
-                disabled: rgba(0xffffff60),
             }
         } else {
             let accent = accent.unwrap_or_else(|| rgb(0x005fb8));
             Self {
+                light: !dark,
                 backdrop,
                 content_layer: rgba(0xffffff52),
-                flyout: rgb(0xf9f9f9),
-                dialog_footer: rgb(0xf3f3f3),
                 nav_selected: rgba(0x0000000b),
                 text: rgb(0x1b1b1b),
                 secondary: rgb(0x505050),
@@ -176,13 +156,8 @@ impl Theme {
                 on_accent: rgb(0xffffff),
                 selection: accent.alpha(0.13),
                 track: rgb(0x858585),
-                thumb: rgb(0xffffff),
-                info: rgb(0xeaf4fa),
                 error: rgb(0xa4262c),
-                control: rgba(0xffffffbd),
                 hover: rgba(0xffffff70),
-                pressed: rgba(0x0000000b),
-                disabled: rgba(0x00000061),
             }
         }
     }
@@ -205,29 +180,20 @@ impl Theme {
         leading: impl IntoElement,
         title: impl Into<SharedString>,
         description: Option<SharedString>,
-    ) -> Div {
-        div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap_5()
-            .min_h(px(64.))
-            .px_4()
-            .py_2()
-            .child(leading)
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .child(div().truncate().child(title.into()))
-                    .when_some(description, |el, description| {
-                        el.child(self.muted().child(description))
-                    }),
-            )
+    ) -> fluent_gpui::SettingsCard {
+        let title = title.into();
+        let card = fluent_gpui::SettingsCard::new(title.clone(), title)
+            .header_icon(leading)
+            .light_theme(self.light);
+        if let Some(description) = description {
+            card.description(description)
+        } else {
+            card
+        }
     }
 
-    pub(super) fn control_card(self, row: Div) -> Div {
-        self.card().p_0().child(row)
+    pub(super) fn control_card(self, row: fluent_gpui::SettingsCard) -> Div {
+        div().flex_shrink_0().w_full().child(row)
     }
 
     pub(crate) fn muted(self) -> Div {
@@ -243,9 +209,9 @@ impl Theme {
         label: &str,
         enabled: bool,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Stateful<Div> {
+    ) -> fluent_gpui::Button {
         self.styled_button(id, ButtonStyle::Standard, enabled, on_click)
-            .child(label.to_owned())
+            .label(label.to_owned())
     }
 
     pub(crate) fn styled_button(
@@ -254,203 +220,36 @@ impl Theme {
         style: ButtonStyle,
         enabled: bool,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Stateful<Div> {
-        let (fill, border, text, hover, pressed) = match style {
-            ButtonStyle::Standard => (
-                self.control,
-                self.stroke,
-                self.text,
-                self.hover,
-                self.pressed,
-            ),
-            ButtonStyle::Accent => (
-                self.accent,
-                self.accent,
-                self.on_accent,
-                self.accent.alpha(0.88),
-                self.accent.alpha(0.73),
-            ),
-            ButtonStyle::Subtle => (rgba(0), rgba(0), self.text, self.hover, self.pressed),
-        };
-        div()
-            .id(id)
-            .role(Role::Button)
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .h(px(32.))
-            .px_3()
-            .rounded(px(4.))
-            .border_1()
-            .border_color(border)
-            .bg(fill)
-            .text_size(px(14.))
-            .text_color(text)
-            .when(enabled, |el| {
-                el.tab_index(0)
-                    .hover(move |el| el.bg(hover))
-                    .active(move |el| el.bg(pressed))
-                    .focus_visible(move |el| el.border_color(self.text))
-                    .on_click(on_click)
-            })
-            .when(!enabled, |el| {
-                el.bg(self.control.alpha(0.35))
-                    .border_color(self.stroke)
-                    .text_color(self.disabled)
-            })
+    ) -> fluent_gpui::Button {
+        fluent_gpui::Button::new(id, "")
+            .variant(style)
+            .theme(self.button_theme())
+            .enabled(enabled)
+            .on_click(on_click)
     }
 
-    pub(super) fn toggle_switch(
-        self,
-        id: &'static str,
-        label: &'static str,
-        on: Option<bool>,
-        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Stateful<Div> {
-        let checked = on == Some(true);
-        self.styled_button(id, ButtonStyle::Subtle, on.is_some(), on_click)
-            .px_1()
-            .gap_3()
-            .group("toggle-switch")
-            .role(Role::Switch)
-            .aria_label(label)
-            .aria_toggled(if checked {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
-            .child(
-                div()
-                    .w(px(40.))
-                    .h(px(20.))
-                    .flex()
-                    .items_center()
-                    .px(px(3.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(if checked { self.accent } else { self.track })
-                    .when(checked, |el| el.justify_end().bg(self.accent))
-                    .child(
-                        div()
-                            .id("switch-thumb")
-                            .size(px(12.))
-                            .rounded_full()
-                            .bg(if checked {
-                                self.on_accent
-                            } else {
-                                self.secondary
-                            })
-                            .group_hover("toggle-switch", |el| el.size(px(14.))),
-                    ),
-            )
-            .child(div().w(px(21.)).child(if checked { "On" } else { "Off" }))
+    pub(super) fn button_theme(self) -> fluent_gpui::ButtonTheme {
+        (if self.light {
+            fluent_gpui::ButtonTheme::light()
+        } else {
+            fluent_gpui::ButtonTheme::dark()
+        })
+        .with_accent(self.accent)
     }
 
-    pub(super) fn combo_button(
-        self,
-        id: impl Into<ElementId>,
-        label: &'static str,
-        value: impl Into<SharedString>,
-        open: bool,
-        enabled: bool,
-        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Stateful<Div> {
-        let value = value.into();
-        self.styled_button(id, ButtonStyle::Standard, enabled, on_click)
-            .justify_between()
-            .role(Role::ComboBox)
-            .aria_label(label)
-            .aria_value(value.clone())
-            .aria_expanded(open)
-            .child(div().min_w_0().truncate().child(value))
-            .child(icon(if open { "\u{e70e}" } else { "\u{e70d}" }, 10.))
-    }
-
-    pub(super) fn combo_list(self, id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
-        div()
-            .id(id)
-            .role(Role::ListBox)
-            .aria_label(label)
-            .flex()
-            .flex_col()
-            .p(px(4.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(self.stroke)
-            .bg(self.flyout)
-    }
-
-    pub(super) fn combo_option(
-        self,
-        id: impl Into<ElementId>,
-        selected: bool,
-        enabled: bool,
-        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Stateful<Div> {
-        self.styled_button(id, ButtonStyle::Subtle, enabled, on_click)
-            .relative()
-            .justify_start()
-            .role(Role::ListBoxOption)
-            .aria_selected(selected)
-            .when(selected, |el| {
-                el.bg(self.nav_selected).child(self.selection_marker())
-            })
-    }
-
-    pub(super) fn selection_marker(self) -> Div {
-        div()
-            .absolute()
-            .left_0()
-            .top_1_2()
-            .mt(px(-8.))
-            .w(px(3.))
-            .h(px(16.))
-            .rounded_full()
-            .bg(self.accent)
-    }
-
-    pub(super) fn slider_track(self, level: u32, dragging: bool) -> Div {
-        let position = relative(level as f32 / 100.);
-        div()
-            .relative()
-            .flex()
-            .items_center()
-            .size_full()
-            .child(
-                div()
-                    .w_full()
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(self.track)
-                    .child(div().w(position).h_full().rounded_full().bg(self.accent)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(2.))
-                    .left(position)
-                    .ml(px(-10.))
-                    .size(px(20.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(self.stroke)
-                    .bg(self.thumb)
-                    .child(
-                        div()
-                            .id("slider-thumb")
-                            .size(px(if dragging { 8. } else { 10. }))
-                            .rounded_full()
-                            .bg(self.accent)
-                            .when(!dragging, |el| {
-                                el.group_hover("slider", |el| el.size(px(14.)))
-                            }),
-                    ),
-            )
+    pub(super) fn navigation_theme(self) -> fluent_gpui::NavigationTheme {
+        fluent_gpui::NavigationTheme {
+            // Preserve the theme RGB for Fluent's light/dark detection and overlay pane.
+            pane: fluent_gpui::MaterialTokens::for_theme(self.light)
+                .base
+                .alpha(self.backdrop.a),
+            content: self.content_layer,
+            content_border: self.stroke,
+            text: self.text,
+            hover: self.hover,
+            selected: self.nav_selected,
+            accent: self.accent,
+        }
     }
 }
 

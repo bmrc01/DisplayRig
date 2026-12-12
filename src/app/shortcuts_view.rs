@@ -1,6 +1,6 @@
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
-    Context, Div, FocusHandle, FontWeight, KeyDownEvent, Role, Window, div, prelude::*, px, rgba,
+    Context, Div, FocusHandle, FontWeight, KeyDownEvent, Role, Window, div, prelude::*, px,
 };
 
 use crate::profiles::Profiles;
@@ -73,7 +73,6 @@ impl Panel {
             && self.hotkeys.is_some()
         {
             self.shortcut_edit_error = None;
-            self.dismiss_dropdown(window, cx);
             self.shortcut_capture_token = self.shortcut_capture_token.wrapping_add(1);
             let token = self.shortcut_capture_token;
             let result = native_window(window).and_then(|hwnd| Recorder::new(hwnd, token));
@@ -300,7 +299,11 @@ impl Panel {
         Ok(())
     }
 
-    pub(super) fn shortcut_dialog(&self, theme: Theme, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn shortcut_dialog(
+        &self,
+        theme: Theme,
+        cx: &Context<Self>,
+    ) -> Option<fluent_gpui::ContentDialog> {
         let capture = self.shortcut_capture.as_ref()?;
         let draft = capture.modifier_preview.or(capture.draft);
         let default = capture.target.default_chord();
@@ -324,138 +327,157 @@ impl Panel {
                         panel.accept_shortcut(chord, window, cx)
                     }),
                 )
-                .track_focus(focus)
-                .gap_1()
-                .text_size(px(12.))
-                .child(icon(glyph, 12.))
-                .child(label)
+                .focus(focus)
+                .customize(|el| el.gap_1().text_size(px(12.)))
+                .icon(icon(glyph, 12.))
+                .label(label)
         };
-        Some(
+        let content =
             div()
-                .absolute()
-                .inset_0()
+                .on_key_down(cx.listener(move |panel, event: &KeyDownEvent, window, cx| {
+                    if event.is_held
+                        || !panel
+                            .shortcut_capture
+                            .as_ref()
+                            .is_some_and(|capture| capture.input.is_focused(window))
+                    {
+                        return;
+                    }
+                    match event.keystroke.key.as_str() {
+                        "enter" => panel.save_captured_shortcut(window, cx),
+                        "space" => {
+                            if let Some(capture) = &mut panel.shortcut_capture {
+                                capture.draft = Some(Chord::space());
+                                capture.modifier_preview = None;
+                                capture.error = None;
+                                cx.notify();
+                            }
+                        }
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }))
                 .flex()
-                .items_center()
-                .justify_center()
-                .p_4()
-                .bg(rgba(0x00000052))
-                .occlude()
+                .flex_col()
+                .w(px(415.))
                 .child(
                     div()
-                        .id("shortcut-dialog")
-                        .role(Role::Dialog)
-                        .aria_label("Activation shortcut")
-                        .w_full()
-                        .max_w(px(548.))
-                        .max_h_full()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
+                        .mt_3()
+                        .child("A shortcut must start with Windows, Ctrl, Alt, or Shift."),
+                )
+                .child(
+                    div()
+                        .id("shortcut-recording-area")
+                        .track_focus(&capture.input)
+                        .role(Role::Group)
+                        .aria_label("Press a key combination to change this shortcut")
+                        .mt_6()
+                        .min_h(px(88.))
+                        .px_2()
+                        .py_2()
                         .rounded(px(8.))
+                        .bg(theme.inset)
                         .border_1()
-                        .border_color(theme.stroke)
-                        .bg(theme.flyout)
-                        .shadow_lg()
-                        .on_key_down(cx.listener(move |panel, event: &KeyDownEvent, window, cx| {
-                            if event.is_held || !panel.shortcut_capture.as_ref()
-                                .is_some_and(|capture| capture.input.is_focused(window))
-                            {
-                                return;
-                            }
-                            match event.keystroke.key.as_str() {
-                                "enter" => panel.save_captured_shortcut(window, cx),
-                                "space" => {
-                                    if let Some(capture) = &mut panel.shortcut_capture {
-                                        capture.draft = Some(Chord::space());
-                                        capture.modifier_preview = None;
-                                        capture.error = None;
-                                        cx.notify();
-                                    }
-                                }
-                                _ => return,
-                            }
-                            cx.stop_propagation();
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .p_6()
-                                .child(div().text_size(px(20.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child("Activation shortcut"))
-                                .child(div().mt_3().child("A shortcut must start with Windows, Ctrl, Alt, or Shift."))
-                                .child(
-                                    div()
-                                        .id("shortcut-recording-area")
-                                        .track_focus(&capture.input)
-                                        .role(Role::Group)
-                                        .aria_label("Press a key combination to change this shortcut")
-                                        .mt_6()
-                                        .min_h(px(88.))
-                                        .px_2()
-                                        .py_2()
-                                        .rounded(px(8.))
-                                        .bg(theme.inset)
-                                        .border_1()
-                                        .border_color(theme.inset)
-                                        .focus_visible(move |el| el.border_color(theme.accent))
-                                        .flex()
-                                        .flex_wrap()
-                                        .justify_center()
-                                        .items_center()
-                                        .gap_2()
-                                        .when_some(draft, |el, chord| el.children(
-                                            chord.key_labels().map(|label| {
-                                                shortcut_keycap(label, theme, invalid.is_some(), true)
-                                            }),
-                                        ))
-                                        .when(draft.is_none(), |el| el.child(
-                                            theme.muted().text_center().child("Press a key combination to change this shortcut"),
-                                        )),
-                                )
-                                .child(
-                                    div().mt_1().flex().justify_center().gap_2()
-                                        .child(action("reset-shortcut", "\u{e777}", "Reset", &capture.reset, default))
-                                        .when(draft.is_some(), |el| el.child(
-                                            action("clear-shortcut", "\u{e894}", "Clear", &capture.clear, None),
-                                        )),
-                                )
-                                .child(
-                                    div().min_h(px(52.)).pt_3().when_some(
-                                        error.map(|message| (message.as_str(), true)).or_else(|| {
-                                            warning.then_some(("Ctrl+Alt can interfere with AltGr on some keyboard layouts.", false))
-                                        }),
-                                        |el, (message, failed)| el.child(
-                                            div().id("shortcut-feedback")
-                                                .role(Role::Status)
-                                                .flex().items_center().gap_2()
-                                                .rounded(px(4.)).px_2().py_1()
-                                                .bg(if failed { theme.error.alpha(0.14) } else { theme.info })
-                                                .child(icon(if failed { "\u{ea39}" } else { "\u{e7ba}" }, 16.))
-                                                .child(message.to_owned()),
-                                        ),
-                                    ),
-                                ),
+                        .border_color(theme.inset)
+                        .focus_visible(move |el| el.border_color(theme.accent))
+                        .flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .items_center()
+                        .gap_2()
+                        .when_some(draft, |el, chord| {
+                            el.children(chord.key_labels().map(|label| {
+                                shortcut_keycap(label, theme, invalid.is_some(), true)
+                            }))
+                        })
+                        .when(draft.is_none(), |el| {
+                            el.child(
+                                theme
+                                    .muted()
+                                    .text_center()
+                                    .child("Press a key combination to change this shortcut"),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .mt_1()
+                        .flex()
+                        .justify_center()
+                        .gap_2()
+                        .child(action(
+                            "reset-shortcut",
+                            "\u{e777}",
+                            "Reset",
+                            &capture.reset,
+                            default,
+                        ))
+                        .when(draft.is_some(), |el| {
+                            el.child(action(
+                                "clear-shortcut",
+                                "\u{e894}",
+                                "Clear",
+                                &capture.clear,
+                                None,
+                            ))
+                        }),
+                )
+                .child(div().min_h(px(52.)).pt_3().when_some(
+                    error.map(|message| (message.as_str(), true)).or_else(|| {
+                        warning.then_some((
+                            "Ctrl+Alt can interfere with AltGr on some keyboard layouts.",
+                            false,
+                        ))
+                    }),
+                    |el, (message, failed)| {
+                        el.child(
+                            fluent_gpui::InfoBar::new("shortcut-feedback", "", message.to_owned())
+                                .severity(if failed {
+                                    fluent_gpui::InfoSeverity::Error
+                                } else {
+                                    fluent_gpui::InfoSeverity::Warning
+                                })
+                                .light_theme(theme.light),
                         )
-                        .child(
-                            div().flex().gap_2().p_6().border_t_1()
-                                .border_color(theme.stroke)
-                                .bg(theme.dialog_footer)
-                                .child(theme.styled_button(
-                                    "save-shortcut", ButtonStyle::Accent, can_save,
-                                    cx.listener(|panel, _, window, cx| panel.save_captured_shortcut(window, cx)),
-                                ).track_focus(&capture.save).flex_1().child("Save"))
-                                .child(theme.button(
-                                    "cancel-shortcut", "Cancel", true,
-                                    cx.listener(|panel, _, window, cx| {
-                                        panel.cancel_shortcut_capture(window, cx);
-                                    }),
-                                ).track_focus(&capture.cancel).flex_1()),
-                        ),
-                ),
+                    },
+                ));
+        let owner = cx.entity().downgrade();
+        let token = capture.token;
+        Some(
+            fluent_gpui::ContentDialog::new(
+                ("shortcut-dialog", token as usize),
+                "Activation shortcut",
+                content,
+                move |action, window, cx| {
+                    let _ = owner.update(cx, |panel, cx| {
+                        if !panel
+                            .shortcut_capture
+                            .as_ref()
+                            .is_some_and(|capture| capture.token == token)
+                        {
+                            return;
+                        }
+                        if action == fluent_gpui::DialogAction::Primary {
+                            panel.save_captured_shortcut(window, cx);
+                        } else {
+                            panel.cancel_shortcut_capture(window, cx);
+                        }
+                    });
+                },
+            )
+            .labels("Save", "Cancel")
+            .primary_enabled(can_save)
+            .auto_close_primary(false)
+            .initial_focus(&capture.input)
+            .command_focus(fluent_gpui::DialogAction::Primary, &capture.save)
+            .command_focus(fluent_gpui::DialogAction::Close, &capture.cancel)
+            .manage_tab(false)
+            .button_theme(theme.button_theme())
+            .light_theme(theme.light),
         )
     }
 
-    pub(super) fn shortcuts_page(&self, theme: Theme, window: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn shortcuts_page(&self, theme: Theme, _window: &Window, cx: &Context<Self>) -> Div {
         let defaults = ShortcutSettings::default();
         let settings = self
             .profiles
@@ -493,23 +515,15 @@ impl Panel {
                                     && !self.switching
                                     && self.shortcut_capture.is_none(),
                             }
-                            .render(
-                                self,
-                                theme,
-                                window,
-                                cx,
-                                |panel, step, cx| {
-                                    if !panel.busy
-                                        && !panel.switching
-                                        && step != panel.shortcut_step()
-                                    {
-                                        if let Err(error) = panel.save_brightness_step(step) {
-                                            panel.report_error(error);
-                                        }
-                                        cx.notify();
+                            .render(theme, cx, |panel, step, cx| {
+                                if !panel.busy && !panel.switching && step != panel.shortcut_step()
+                                {
+                                    if let Err(error) = panel.save_brightness_step(step) {
+                                        panel.report_error(error);
                                     }
-                                },
-                            ),
+                                    cx.notify();
+                                }
+                            }),
                         ),
                 ),
             )
@@ -579,7 +593,7 @@ impl Panel {
                                                 }
                                             }),
                                         )
-                                        .aria_label(label),
+                                        .customize(move |el| el.aria_label(label)),
                                 ),
                         )
                         .when_some(
@@ -608,7 +622,7 @@ impl Panel {
     ) -> Div {
         let (title, glyph, registration_error) = match &target {
             ShortcutTarget::Global(action) => (
-                action.label(),
+                action.label().to_owned(),
                 if *action == Action::Picker {
                     "\u{e8fd}"
                 } else {
@@ -616,7 +630,7 @@ impl Panel {
                 },
                 self.shortcut_registration_errors.get(action),
             ),
-            ShortcutTarget::Profile => ("Shortcut to apply", "\u{e7f4}", None),
+            ShortcutTarget::Profile => ("Shortcut to apply".to_owned(), "\u{e7f4}", None),
         };
         let enabled = self.hotkeys.is_some() && !self.busy && !self.switching;
         let error = self
@@ -628,10 +642,11 @@ impl Panel {
         let description = (target == ShortcutTarget::Profile)
             .then(|| "Optional. Applies this profile immediately.".into());
         let record = target.clone();
+        let invalid_registration = registration_error.is_some();
         theme
             .control_card(
                 theme
-                    .control_row(icon(glyph, 20.), title, description)
+                    .control_row(icon(glyph, 20.), title.clone(), description)
                     .child(
                         theme
                             .styled_button(
@@ -646,25 +661,27 @@ impl Panel {
                                     panel.start_shortcut_capture(&record, chord, window, cx);
                                 }),
                             )
-                            .aria_label(chord.map_or_else(
-                                || format!("Assign shortcut for {title}"),
-                                |chord| format!("Change shortcut for {title}, {chord}"),
-                            ))
-                            .when_some(chord, |el, chord| {
-                                el.px_1()
-                                    .gap_1()
-                                    .children(chord.key_labels().map(|label| {
-                                        shortcut_keycap(
-                                            label,
-                                            theme,
-                                            registration_error.is_some(),
-                                            false,
-                                        )
-                                    }))
-                                    .child(div().px_1().child(icon("\u{e70f}", 12.)))
-                            })
-                            .when(chord.is_none(), |el| {
-                                el.child(icon("\u{e710}", 12.)).child("Assign shortcut")
+                            .customize(move |el| {
+                                el.aria_label(chord.map_or_else(
+                                    || format!("Assign shortcut for {title}"),
+                                    |chord| format!("Change shortcut for {title}, {chord}"),
+                                ))
+                                .when_some(chord, |el, chord| {
+                                    el.px_1()
+                                        .gap_1()
+                                        .children(chord.key_labels().map(|label| {
+                                            shortcut_keycap(
+                                                label,
+                                                theme,
+                                                invalid_registration,
+                                                false,
+                                            )
+                                        }))
+                                        .child(div().px_1().child(icon("\u{e70f}", 12.)))
+                                })
+                                .when(chord.is_none(), |el| {
+                                    el.child(icon("\u{e710}", 12.)).child("Assign shortcut")
+                                })
                             }),
                     ),
             )

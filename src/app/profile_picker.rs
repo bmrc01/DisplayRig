@@ -56,7 +56,7 @@ pub(super) fn open(
                 .detach();
                 let scroll = Scrollbar::default();
                 if !names.is_empty() {
-                    scroll.handle().scroll_to_item(selected);
+                    scroll.scroll.scroll_to_item(selected);
                     cx.spawn(async move |picker, cx| {
                         loop {
                             let waiting = picker.update(cx, |picker, _| {
@@ -98,7 +98,7 @@ impl Picker {
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         self.selected = index;
-        self.scroll.handle().scroll_to_item(index);
+        self.scroll.scroll.scroll_to_item(index);
         cx.notify();
     }
 
@@ -127,13 +127,18 @@ impl Render for Picker {
                 el.child(theme.muted().px_2().py_2().child("No saved profiles"))
             })
             .children(self.names.iter().enumerate().map(|(index, name)| {
-                theme
-                    .combo_option(
-                        ("choose-profile", index),
-                        index == self.selected,
-                        true,
-                        cx.listener(move |picker, _, _, _| picker.apply(index)),
-                    )
+                div()
+                    .id(("choose-profile", index))
+                    .role(gpui::Role::ListBoxOption)
+                    .aria_selected(index == self.selected)
+                    .flex()
+                    .items_center()
+                    .px_2()
+                    .rounded(px(4.))
+                    .when(index == self.selected, |el| {
+                        el.bg(theme.navigation_theme().selected)
+                    })
+                    .on_click(cx.listener(move |picker, _, _, _| picker.apply(index)))
                     .h(px(ROW_HEIGHT))
                     .aria_label(name.clone())
                     .tab_stop(false)

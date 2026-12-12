@@ -3,7 +3,7 @@ use gpui::{
     WindowId, div, prelude::*, px, size,
 };
 
-use super::theme::{BODY_FONT, ButtonStyle, Theme};
+use super::theme::{BODY_FONT, Theme};
 use super::{NextControl, Panel, PreviousControl, activate_profile_popup, profile_popup_options};
 
 pub(super) enum PopupStatus {
@@ -24,7 +24,7 @@ pub(super) fn open(
     cx: &mut App,
 ) -> anyhow::Result<WindowHandle<Confirmation>> {
     let handle = cx.open_window(
-        profile_popup_options(size(px(380.), px(186.)), cx),
+        profile_popup_options(size(px(400.), px(240.)), cx),
         |window, cx| {
             let id = window.window_handle().window_id();
             window.set_window_title("DisplayRig profile confirmation");
@@ -110,6 +110,56 @@ impl Render for Confirmation {
             PopupStatus::Failed(error) => (error.clone(), true),
         };
         let ready = seconds.is_some();
+        let weak = cx.entity().downgrade();
+        let detail = div()
+            .w(px(296.))
+            .child(div().truncate().child(self.name.clone()))
+            .child(
+                fluent_gpui::InfoBar::new("confirmation-status", "", description.clone())
+                    .severity(if failed {
+                        fluent_gpui::InfoSeverity::Error
+                    } else {
+                        fluent_gpui::InfoSeverity::Informational
+                    })
+                    .light_theme(theme.light),
+            );
+        let confirm = fluent_gpui::ContentDialog::new(
+            "profile-confirmation-dialog",
+            if ready {
+                "Keep changes?"
+            } else {
+                "Could not switch profile"
+            },
+            detail,
+            move |action, window, cx| {
+                let _ = weak.update(cx, |popup, cx| {
+                    if ready {
+                        popup.resolve(action == fluent_gpui::DialogAction::Primary, cx);
+                    } else {
+                        popup.dismiss(window, cx);
+                    }
+                });
+            },
+        )
+        .labels(
+            if ready { "Keep changes" } else { "" },
+            if ready { "Revert" } else { "Close" },
+        )
+        .button_theme(theme.button_theme())
+        .light_theme(theme.light);
+        if ready || failed {
+            let dialog = if ready {
+                confirm.default_button(fluent_gpui::DialogAction::Primary)
+            } else {
+                confirm
+            };
+            return div()
+                .size_full()
+                .font_family(BODY_FONT)
+                .bg(theme.backdrop)
+                .child(dialog)
+                .into_any_element();
+        }
         div()
             .id("tray-profile-confirmation")
             .track_focus(&self.focus)
@@ -128,16 +178,11 @@ impl Render for Confirmation {
             .text_color(theme.text)
             .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
             .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
-            .on_key_down(cx.listener(move |popup, event: &KeyDownEvent, window, cx| {
-                match event.keystroke.key.as_str() {
-                    "escape" if ready => popup.resolve(false, cx),
-                    "escape" => popup.dismiss(window, cx),
-                    "enter" if ready && !event.is_held && popup.focus.is_focused(window) => {
-                        popup.resolve(true, cx);
-                    }
-                    _ => return,
+            .on_key_down(cx.listener(|popup, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    popup.dismiss(window, cx);
+                    cx.stop_propagation();
                 }
-                cx.stop_propagation();
             }))
             .child(
                 div()
@@ -162,38 +207,6 @@ impl Render for Confirmation {
                     .flex_1()
                     .when(failed, |el| el.text_color(theme.error))
                     .child(description),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .when(ready, |el| {
-                        el.child(theme.button(
-                            "revert",
-                            "Revert",
-                            true,
-                            cx.listener(|popup, _, _, cx| popup.resolve(false, cx)),
-                        ))
-                        .child(
-                            theme
-                                .styled_button(
-                                    "keep",
-                                    ButtonStyle::Accent,
-                                    true,
-                                    cx.listener(|popup, _, _, cx| popup.resolve(true, cx)),
-                                )
-                                .child("Keep changes"),
-                        )
-                    })
-                    .when(failed, |el| {
-                        el.child(theme.button(
-                            "close",
-                            "Close",
-                            true,
-                            cx.listener(|popup, _, window, cx| popup.dismiss(window, cx)),
-                        ))
-                    }),
             )
             .into_any_element()
     }

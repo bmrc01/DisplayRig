@@ -9,8 +9,6 @@ mod editor;
 #[cfg(windows)]
 mod popover;
 #[cfg(windows)]
-mod profile_dialog;
-#[cfg(windows)]
 mod profiles;
 #[cfg(windows)]
 mod shortcuts;
@@ -33,6 +31,11 @@ fn data_dir() -> anyhow::Result<std::path::PathBuf> {
 
 #[cfg(windows)]
 fn main() {
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|arg| arg == "--fluent-smoke") {
+        app::fluent_smoke();
+        return;
+    }
     if std::env::args().any(|arg| arg == "--settings-preview") {
         app::preview_settings();
         return;

@@ -315,14 +315,17 @@ impl Render for Popover {
                                                 }
                                             },
                                         )
-                                        .w(px(32.))
-                                        .px_0()
-                                        .aria_label(label)
-                                        .tooltip(move |_, cx| {
-                                            cx.new(|_| PopoverTooltip(theme, tooltip.clone()))
-                                                .into()
+                                        .customize(move |el| {
+                                            el.w(px(32.)).px_0().aria_label(label).tooltip(
+                                                move |_, cx| {
+                                                    cx.new(|_| {
+                                                        PopoverTooltip(theme, tooltip.clone())
+                                                    })
+                                                    .into()
+                                                },
+                                            )
                                         })
-                                        .child(monitor_off_icon()),
+                                        .icon(monitor_off_icon()),
                                 ),
                         );
                     if let Some(level) = display.brightness {
@@ -416,28 +419,30 @@ impl Render for Popover {
                                     }
                                 },
                             )
-                            .w(px(32.))
-                            .px_0()
-                            .aria_label(global_label)
-                            .tooltip(move |_, cx| {
-                                cx.new(|_| PopoverTooltip(theme, global_tooltip.clone()))
-                                    .into()
+                            .customize(move |el| {
+                                el.w(px(32.)).px_0().aria_label(global_label).tooltip(
+                                    move |_, cx| {
+                                        cx.new(|_| PopoverTooltip(theme, global_tooltip.clone()))
+                                            .into()
+                                    },
+                                )
                             })
-                            .child(monitor_off_icon()),
+                            .icon(monitor_off_icon()),
                     )
                     .child(
                         theme
                             .styled_button("settings", ButtonStyle::Subtle, true, move |_, _, _| {
                                 let _ = send.try_send(Command::Home);
                             })
-                            .w(px(32.))
-                            .px_0()
-                            .aria_label("Display settings")
-                            .tooltip(move |_, cx| {
-                                cx.new(|_| PopoverTooltip(theme, "Display settings".into()))
-                                    .into()
+                            .customize(move |el| {
+                                el.w(px(32.)).px_0().aria_label("Display settings").tooltip(
+                                    move |_, cx| {
+                                        cx.new(|_| PopoverTooltip(theme, "Display settings".into()))
+                                            .into()
+                                    },
+                                )
                             })
-                            .child(icon("\u{e713}", 16.)),
+                            .icon(icon("\u{e713}", 16.)),
                     ),
             )
     }

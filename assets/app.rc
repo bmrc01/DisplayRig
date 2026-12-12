@@ -1,6 +1,5 @@
 #include <windows.h>
 #include "app-version.h"
-#include "profile-name.rc"
 
 // GPUI loads icon resource 1 for the Windows window class.
 1 ICON "assets/displayrig.ico"

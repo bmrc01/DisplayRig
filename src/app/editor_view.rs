@@ -1,14 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::ensure;
-use gpui::{ClickEvent, DragMoveEvent, Point, anchored, deferred, point};
+use gpui::{DragMoveEvent, Point, point};
 
 use super::dropdown::Dropdown;
 use super::theme::page_title;
 use super::*;
 use crate::displays::{SCALE_PERCENTAGES, VideoMode};
 use crate::editor::{Draft, Rect, snap};
-use crate::profile_dialog;
 use crate::profiles::{DesktopMode, DisplaySettings, Orientation, RefreshRate};
 use crate::shortcuts::Chord;
 
@@ -333,27 +332,77 @@ impl Panel {
     }
 
     fn ask_name(&mut self, save: bool, cx: &mut Context<Self>) {
-        let Some(editor) = &self.editor else { return };
-        let initial = editor.draft.name.clone();
-        cx.spawn(async move |panel, cx| {
-            let result = profile_dialog::ask(&initial);
-            let _ = panel.update(cx, |panel, cx| {
-                match result {
-                    Ok(Some(name)) => {
-                        if let Some(editor) = &mut panel.editor {
-                            editor.draft.name = name;
-                            if save {
-                                panel.save_editor(cx);
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        if self.profile_name.is_none() {
+            let value = editor.draft.name.clone();
+            let field = cx.new(|cx| {
+                fluent_gpui::TextBox::new(value, cx)
+                    .header("Profile name")
+                    .placeholder("Enter a name")
+            });
+            cx.observe(&field, |_, _, cx| cx.notify()).detach();
+            self.profile_name = Some((field, save));
+            cx.notify();
+        }
+    }
+
+    pub(super) fn profile_name_dialog(
+        &self,
+        theme: Theme,
+        cx: &Context<Self>,
+    ) -> Option<fluent_gpui::ContentDialog> {
+        use gpui::Focusable;
+        let (field, save) = self.profile_name.as_ref()?;
+        let save = *save;
+        let text = field.read(cx).text().trim();
+        let valid = !text.is_empty() && text.encode_utf16().count() <= 80;
+        let too_long = text.encode_utf16().count() > 80;
+        let focus = field.read(cx).focus_handle(cx);
+        let owner = cx.entity().downgrade();
+        let content = div().w(px(320.)).child(field.clone()).when(too_long, |el| {
+            el.child(
+                theme
+                    .muted()
+                    .mt_2()
+                    .text_color(theme.error)
+                    .child("Use 80 characters or fewer."),
+            )
+        });
+        Some(
+            fluent_gpui::ContentDialog::new(
+                ("profile-name", field.entity_id()),
+                "Name profile",
+                content,
+                move |action, _, cx| {
+                    let _ = owner.update(cx, |panel, cx| {
+                        let Some((field, _)) = panel.profile_name.take() else {
+                            return;
+                        };
+                        if action == fluent_gpui::DialogAction::Primary {
+                            let name = field.read(cx).text().trim().to_owned();
+                            if !name.is_empty()
+                                && name.encode_utf16().count() <= 80
+                                && let Some(editor) = &mut panel.editor
+                            {
+                                editor.draft.name = name;
+                                if save {
+                                    panel.save_editor(cx);
+                                }
                             }
                         }
-                    }
-                    Ok(None) => {}
-                    Err(error) => panel.report_error(error),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+                        cx.notify();
+                    });
+                },
+            )
+            .labels("OK", "Cancel")
+            .primary_enabled(valid)
+            .default_button(fluent_gpui::DialogAction::Primary)
+            .initial_focus(&focus)
+            .button_theme(theme.button_theme())
+            .light_theme(theme.light),
+        )
     }
 
     fn save_editor(&mut self, cx: &mut Context<Self>) {
@@ -484,7 +533,7 @@ impl Panel {
                                         can_edit && !editor.draft.layout.is_empty(),
                                         cx.listener(|panel, _, _, cx| panel.save_editor(cx)),
                                     )
-                                    .child("Save"),
+                                    .label("Save"),
                             ),
                     ),
             )
@@ -591,11 +640,8 @@ impl Panel {
                 let area = frame.project(rect);
                 let w = area.size.width;
                 let h = area.size.height;
-                div()
+                let tile = div()
                     .id((ElementId::from(id.to_owned()), "tile"))
-                    .absolute()
-                    .left(area.origin.x)
-                    .top(area.origin.y)
                     .w(w)
                     .h(h)
                     .border_1()
@@ -629,28 +675,19 @@ impl Panel {
                         el.child(theme.muted().child("Disconnected"))
                     })
                     .when(!self.busy, |el| {
-                        let menu_target = target.clone();
-                        el.tab_index(0)
-                            .on_mouse_up(
-                                gpui::MouseButton::Right,
-                                cx.listener(
-                                    move |panel, event: &gpui::MouseUpEvent, window, cx| {
-                                        panel.open_display_menu(
-                                            &menu_target,
-                                            event.position,
-                                            window,
-                                            cx,
-                                        );
-                                    },
-                                ),
-                            )
-                            .cursor_move()
-                            .focus_visible(move |el| el.border_color(theme.text))
-                            .on_click(cx.listener(move |panel, event: &ClickEvent, window, cx| {
-                                panel.select_display(&target, event, window, cx);
+                        el.cursor_move()
+                            .on_click(cx.listener(move |panel, _, _, cx| {
+                                panel.select_display(&target, cx);
                             }))
                             .on_drag(DisplayDrag::new(id), drag_ghost(name, theme))
-                    })
+                    });
+                div()
+                    .absolute()
+                    .left(area.origin.x)
+                    .top(area.origin.y)
+                    .w(w)
+                    .h(h)
+                    .child(self.display_menu(editor, id, tile, theme, cx))
             }))
             .when_some(
                 editor.drop_target.filter(|_| cx.has_active_drag()),
@@ -678,7 +715,6 @@ impl Panel {
                 "Right-click a display for options. Drag to arrange displays. Edges snap together.",
             ))
             .child(surface)
-            .children(self.display_menu(editor, theme, cx))
             .children(
                 editor
                     .draft
@@ -691,165 +727,100 @@ impl Panel {
                     })
                     .map(|id| {
                         let target = id.clone();
-                        let menu_target = target.clone();
-                        theme
-                            .button(
-                                (ElementId::from(id.clone()), "unplaced"),
-                                &self.display_name(id),
-                                !self.busy,
-                                cx.listener(move |panel, event: &ClickEvent, window, cx| {
-                                    panel.select_display(&target, event, window, cx);
-                                }),
-                            )
-                            .when(!self.busy, |el| {
-                                el.on_mouse_up(
-                                    gpui::MouseButton::Right,
-                                    cx.listener(
-                                        move |panel, event: &gpui::MouseUpEvent, window, cx| {
-                                            panel.open_display_menu(
-                                                &menu_target,
-                                                event.position,
-                                                window,
-                                                cx,
-                                            );
-                                        },
-                                    ),
-                                )
-                            })
+                        let tile = theme.button(
+                            (ElementId::from(id.clone()), "unplaced"),
+                            &self.display_name(id),
+                            !self.busy,
+                            cx.listener(move |panel, _, _, cx| panel.select_display(&target, cx)),
+                        );
+                        self.display_menu(editor, id, tile, theme, cx)
                     }),
             )
     }
 
-    fn select_display(
-        &mut self,
-        id: &str,
-        event: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if matches!(event, ClickEvent::Mouse(_)) {
-            if let Some(editor) = self.editor.as_mut() {
-                editor.select(id);
-                cx.notify();
-            }
-        } else {
-            self.open_display_menu(id, event.position(), window, cx);
-        }
-    }
-
-    fn open_display_menu(
-        &mut self,
-        id: &str,
-        position: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.dismiss_dropdown(window, cx);
-        let Some(editor) = self.editor.as_mut() else {
-            return;
-        };
-        editor.select(id);
-        let first = usize::from(
-            editor.draft.primary() == Some(id) || editor.draft.layout[id].mode.is_none(),
-        );
-        self.toggle_dropdown("Display actions", 2, first, window, cx);
-        if let Some(menu) = self.dropdown.as_mut() {
-            menu.display_position = Some(position);
+    fn select_display(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor.as_mut() {
+            editor.select(id);
+            cx.notify();
         }
     }
 
     fn display_menu(
         &self,
         editor: &Editor,
+        id: &str,
+        tile: impl IntoElement,
         theme: Theme,
         cx: &Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let menu = self.dropdown.as_ref()?;
-        let position = menu.display_position?;
-        let id = editor.draft.selected.as_deref()?;
-        let settings = editor.draft.layout.get(id)?;
+    ) -> gpui::AnyElement {
+        use fluent_gpui::{MenuFlyout, MenuFlyoutItem};
+        let Some(settings) = editor.draft.layout.get(id) else {
+            return tile.into_any_element();
+        };
+        if self.busy || self.switching {
+            return tile.into_any_element();
+        }
         let primary = settings.mode.is_some_and(DesktopMode::is_primary);
-        let main_id = id.to_owned();
-        let disable_id = id.to_owned();
-
-        let can_set_main = !primary && !self.busy && settings.mode.is_some();
-        let can_disable = editor.draft.layout.len() > 1 && !self.busy;
-        let list = theme
-            .combo_list("display-actions", "Display actions")
-            .w(px(200.))
-            .on_key_down(
-                cx.listener(move |panel, event: &gpui::KeyDownEvent, window, cx| {
-                    let Some(menu) = panel.dropdown.as_ref() else {
+        let set_main = MenuFlyoutItem::new(0, "Set as main display");
+        let disable = MenuFlyoutItem::new(1, "Disable");
+        let items = [
+            if primary || settings.mode.is_none() {
+                set_main.disabled()
+            } else {
+                set_main
+            },
+            if editor.draft.layout.len() <= 1 {
+                disable.disabled()
+            } else {
+                disable
+            },
+        ];
+        let id = id.to_owned();
+        let on_open = id.clone();
+        let owner = cx.entity().downgrade();
+        let opener = owner.clone();
+        MenuFlyout::new(
+            (ElementId::from(id.clone()), "actions"),
+            "Display actions",
+            items,
+            move |action, _, cx| {
+                let _ = owner.update(cx, |panel, cx| {
+                    if panel.busy || panel.switching {
                         return;
-                    };
-                    let index = match event.keystroke.key.as_str() {
-                        "up" | "home" if can_set_main => 0,
-                        "down" | "end" if can_disable => 1,
-                        _ => return,
-                    };
-                    window.focus(&menu.options[index], cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .shadow_md()
-            .occlude()
-            .on_mouse_down_out(cx.listener(|panel, _, window, cx| {
-                panel.dismiss_dropdown(window, cx);
-            }))
-            .child(
-                theme
-                    .combo_option(
-                        "primary",
-                        false,
-                        can_set_main,
-                        cx.listener(move |panel, _, window, cx| {
-                            panel.dismiss_dropdown(window, cx);
-                            if let Some(editor) = panel.editor.as_mut() {
-                                editor.draft.make_primary(&main_id);
-                                editor.replace_main = false;
-                                panel.status.clear();
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .track_focus(&menu.options[0])
-                    .child("Set as main display"),
-            )
-            .child(
-                theme
-                    .combo_option(
-                        "disable",
-                        false,
-                        can_disable,
-                        cx.listener(move |panel, _, window, cx| {
-                            panel.dismiss_dropdown(window, cx);
-                            if let Some(editor) = panel.editor.as_mut() {
-                                if editor.draft.primary() == Some(disable_id.as_str())
-                                    && !editor.draft.layout.iter().any(|(other, mode)| {
-                                        other != &disable_id
-                                            && mode.mode.is_some_and(DesktopMode::is_primary)
-                                    })
-                                {
-                                    editor.replace_main = true;
-                                } else {
-                                    match editor.disable(&disable_id) {
-                                        Ok(()) => panel.status.clear(),
-                                        Err(error) => panel.report_error(error),
-                                    }
+                    }
+                    if let Some(editor) = &mut panel.editor {
+                        if !editor.draft.layout.contains_key(&id) {
+                            return;
+                        }
+                        if action == 0 {
+                            editor.draft.make_primary(&id);
+                            editor.replace_main = false;
+                            panel.status.clear();
+                        } else if editor.draft.layout.len() > 1 {
+                            if editor.draft.primary() == Some(id.as_str())
+                                && !editor.draft.layout.iter().any(|(other, mode)| {
+                                    other != &id && mode.mode.is_some_and(DesktopMode::is_primary)
+                                })
+                            {
+                                editor.replace_main = true;
+                            } else {
+                                match editor.disable(&id) {
+                                    Ok(()) => panel.status.clear(),
+                                    Err(error) => panel.report_error(error),
                                 }
-                                cx.notify();
                             }
-                        }),
-                    )
-                    .track_focus(&menu.options[1])
-                    .child("Disable"),
-            );
-        Some(deferred(
-            anchored()
-                .position(position)
-                .snap_to_window_with_margin(px(8.))
-                .child(list),
-        ))
+                        }
+                        cx.notify();
+                    }
+                });
+            },
+        )
+        .context_trigger(tile)
+        .light_theme(theme.light)
+        .on_context_requested(move |_, cx| {
+            let _ = opener.update(cx, |panel, cx| panel.select_display(&on_open, cx));
+        })
+        .into_any_element()
     }
 
     fn disabled_displays(&self, editor: &Editor, theme: Theme, cx: &Context<Self>) -> Div {
@@ -916,7 +887,7 @@ impl Panel {
         editor: &Editor,
         id: &str,
         theme: Theme,
-        window: &Window,
+        _window: &Window,
         cx: &Context<Self>,
     ) -> Div {
         let Some(settings) = editor.draft.layout.get(id) else {
@@ -1048,7 +1019,7 @@ impl Panel {
                     width: 180.,
                     enabled: !self.busy,
                 }
-                .render(self, theme, window, cx, move |panel, change, _| {
+                .render(theme, cx, move |panel, change, _| {
                     if let Some(editor) = panel.editor.as_mut() {
                         editor.change(&target, change);
                     }

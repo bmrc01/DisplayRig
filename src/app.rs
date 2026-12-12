@@ -12,12 +12,10 @@ use crate::tray::{self, Command, show_error};
 use crate::updates::Updates;
 use anyhow::{Context as _, Result};
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, DispatchPhase, DisplayId, Div, ElementId, Entity,
-    FocusHandle, FontWeight, GraphicalEnvironment, Image, ImageFormat, KeyBinding, MouseButton,
-    MouseMoveEvent, MouseUpEvent, Pixels, QuitMode, Role, ScrollDelta, SharedString, Size,
-    Stateful, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowHandle, WindowId,
-    WindowKind, WindowOptions, WindowingRequest, actions, canvas, div, img, prelude::*, px, rgb,
-    size,
+    AnyWindowHandle, App, Bounds, Context, DisplayId, Div, ElementId, Entity, FocusHandle,
+    FontWeight, GraphicalEnvironment, Image, ImageFormat, KeyBinding, Pixels, QuitMode, Role,
+    ScrollDelta, SharedString, Size, Window, WindowBounds, WindowHandle, WindowId, WindowKind,
+    WindowOptions, WindowingRequest, actions, canvas, div, img, prelude::*, px, size,
 };
 use raw_window_handle::RawWindowHandle;
 use windows::Win32::Foundation::HWND;
@@ -39,9 +37,8 @@ mod shortcuts_view;
 pub(crate) mod theme;
 mod update_view;
 use brightness::BrightnessUpdate;
-use dropdown::OpenDropdown;
 use editor_view::Editor;
-use navigation::{COMPACT_PANE_WIDTH, Navigation, Page};
+use navigation::{COMPACT_PANE_WIDTH, Page};
 use profile_confirmation::{Confirmation, PopupStatus};
 use scrollbar::Scrollbar;
 use shortcuts_view::{ShortcutCapture, ShortcutTarget};
@@ -66,6 +63,7 @@ pub(crate) fn run() {
         .with_windowing(WindowingRequest::Headless)
         .with_quit_mode(QuitMode::Explicit)
         .run(|cx| {
+            fluent_gpui::bind_text_box_keys(cx);
             cx.bind_keys([
                 KeyBinding::new("tab", NextControl, None),
                 KeyBinding::new("shift-tab", PreviousControl, None),
@@ -117,12 +115,14 @@ pub(crate) fn run() {
                         if let Some(controls) = &ui.controls {
                             controls.update(cx, |panel, _| {
                                 panel.editor = None;
+                                panel.profile_name = None;
                                 panel.close_requested = false;
-                                panel.navigation = Navigation::default();
+                                panel.navigation = Default::default();
+                                panel.settings_icon = Default::default();
                                 panel.home_scroll = Scrollbar::default();
                                 panel.settings_scroll = Scrollbar::default();
                                 panel.shortcuts_scroll = Scrollbar::default();
-                                panel.dropdown = None;
+
                                 panel.shortcut_capture = None;
                             });
                         }
@@ -424,9 +424,11 @@ impl TrayUi {
 
 pub(crate) fn preview_settings() {
     gpui_platform::application().run(|cx| {
+        fluent_gpui::bind_text_box_keys(cx);
         let panel = cx.new(|_| Panel {
             page: Page::Settings,
             preview_mock: true,
+            startup_enabled: Some(false),
             displays: displays::preview_displays(),
             ..Panel::default()
         });
@@ -439,11 +441,7 @@ fn open_panel(panel: Entity<Panel>, cx: &mut App) -> Result<WindowHandle<Panel>>
     let window = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("DisplayRig".into()),
-                appears_transparent: true,
-                ..Default::default()
-            }),
+            titlebar: Some(fluent_gpui::TitleBar::window_options("DisplayRig")),
             window_background: WINDOW_BACKDROP,
             window_min_size: Some(size(px(480. + COMPACT_PANE_WIDTH), px(460.))),
             ..Default::default()
@@ -453,13 +451,12 @@ fn open_panel(panel: Entity<Panel>, cx: &mut App) -> Result<WindowHandle<Panel>>
             window.on_window_should_close(cx, move |_, cx| {
                 on_close.update(cx, Panel::request_close).unwrap_or(true)
             });
-            panel.update(cx, |panel, cx| {
-                panel.navigation.initialize_focus(cx);
+            panel.update(cx, |_panel, cx| {
                 cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                     .detach();
                 cx.observe_window_activation(window, |panel, window, cx| {
                     if !window.is_window_active() {
-                        panel.dismiss_dropdown(window, cx);
+                        panel.brightness_drag = None;
                         panel.pause_shortcut_capture(cx);
                     }
                 })
@@ -539,7 +536,8 @@ pub(crate) struct Panel {
     pub(crate) theme_choice: ThemeChoice,
     preview_mock: bool,
     page: Page,
-    navigation: Navigation,
+    navigation: fluent_gpui::NavigationPaneState,
+    settings_icon: fluent_gpui::SettingsIcon,
     home_scroll: Scrollbar,
     settings_scroll: Scrollbar,
     shortcuts_scroll: Scrollbar,
@@ -549,13 +547,13 @@ pub(crate) struct Panel {
     shortcut_service_error: Option<String>,
     shortcut_edit_error: Option<(ShortcutTarget, String)>,
     shortcut_registration_errors: BTreeMap<ShortcutAction, String>,
-    dropdown: Option<OpenDropdown>,
     startup_enabled: Option<bool>,
     startup_error: Option<String>,
     displays: Vec<Display>,
     profiles: Option<Profiles>,
     active: Option<Layout>,
     editor: Option<Editor>,
+    profile_name: Option<(Entity<fluent_gpui::TextBox>, bool)>,
     pending: Option<PendingPreview>,
     profile_popup: Option<(WindowId, PopupStatus)>,
     switching: bool,
@@ -602,11 +600,6 @@ impl PendingPreview {
             .as_secs_f32()
             .ceil() as u32
     }
-}
-
-fn slider_level(area: Bounds<Pixels>, x: Pixels) -> u32 {
-    let ratio = (x - area.origin.x) / area.size.width.max(px(1.));
-    (ratio.clamp(0., 1.) * 100.).round() as u32
 }
 
 impl Panel {
@@ -680,9 +673,6 @@ impl Panel {
             return;
         }
         self.busy = true;
-        if self.page == Page::Home {
-            self.dropdown = None;
-        }
         self.error = false;
         self.status = message.into();
         cx.notify();
@@ -1039,159 +1029,73 @@ impl Panel {
         level: u32,
         theme: Theme,
         cx: &Context<Self>,
-    ) -> (Stateful<Div>, u32) {
-        let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-        let track_bounds = Rc::clone(&bounds);
-        let id = SharedString::from(display.id.clone());
-        let down_slider = display.id.clone();
-        let wheel_slider = display.id.clone();
-        let move_slider = display.id.clone();
-        let up_slider = display.id.clone();
-        let key_slider = display.id.clone();
+    ) -> (Div, u32) {
         let shown = self.brightness_level(&display.id).unwrap_or(level);
         let enabled = !self.busy && !self.switching;
-        let move_slider = cx.listener(
-            move |panel, (event, area): &(MouseMoveEvent, Bounds<Pixels>), window, cx| {
-                if panel.is_dragging_brightness(window, &move_slider) {
-                    if event.pressed_button == Some(MouseButton::Left) {
-                        panel.brightness(&move_slider, slider_level(*area, event.position.x), cx);
-                    } else {
-                        panel.brightness_drag = None;
-                    }
-                }
-            },
-        );
-        let up_slider = cx.listener(
-            move |panel, (event, area): &(MouseUpEvent, Bounds<Pixels>), window, cx| {
-                if event.button == MouseButton::Left
-                    && panel.is_dragging_brightness(window, &up_slider)
-                {
-                    panel.brightness_drag = None;
-                    panel.brightness(&up_slider, slider_level(*area, event.position.x), cx);
-                }
-            },
-        );
-        let track = div()
-            .id((ElementId::from(id), "slider"))
-            .role(Role::Slider)
-            .aria_label(format!("{} brightness", display.name))
-            .aria_min_numeric_value(0.)
-            .aria_max_numeric_value(100.)
-            .aria_numeric_value(f64::from(shown))
-            .aria_numeric_value_step(5.)
-            .group("slider")
-            .relative()
-            .flex_1()
-            .h(px(26.))
-            .flex()
-            .items_center()
-            .rounded(px(4.))
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .when(!enabled, |el| el.opacity(0.45))
-            .child(
-                canvas(
-                    move |area, _, _| track_bounds.set(area),
-                    move |area, (), window, _| {
-                        // Win32 captures the pointer on mouse-down. Listen on the whole window
-                        // so release and motion still work beyond the track's bounds.
-                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Capture {
-                                move_slider(&(event.clone(), area), window, cx);
-                            }
-                        });
-                        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Capture {
-                                up_slider(&(event.clone(), area), window, cx);
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size_full(),
-            )
-            .child(
-                theme.slider_track(
-                    shown,
-                    self.brightness_drag
-                        .as_ref()
-                        .is_some_and(|(_, id)| id == &display.id),
-                ),
-            )
-            .when(enabled, |el| {
-                el.tab_index(0)
-                    .focus_visible(move |el| el.border_color(theme.text))
-                    .on_key_down(
-                        cx.listener(move |panel, event: &gpui::KeyDownEvent, _, cx| {
-                            match event.keystroke.key.as_str() {
-                                "left" | "down" => panel.step_brightness(&key_slider, -5, cx),
-                                "right" | "up" => panel.step_brightness(&key_slider, 5, cx),
-                                "home" => panel.brightness(&key_slider, 0, cx),
-                                "end" => panel.brightness(&key_slider, 100, cx),
-                                _ => return,
-                            }
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |panel, event: &gpui::MouseDownEvent, window, cx| {
-                            panel.brightness_drag =
-                                Some((window.window_handle().window_id(), down_slider.clone()));
-                            panel.brightness(
-                                &down_slider,
-                                slider_level(bounds.get(), event.position.x),
-                                cx,
-                            );
-                        }),
-                    )
-                    .on_scroll(cx.listener(move |panel, event: &gpui::ScrollEvent, _, cx| {
-                        let steps = match event.delta {
-                            ScrollDelta::Lines(delta) if delta.y != 0. => {
-                                delta.y.signum() as i32 * 5
-                            }
-                            ScrollDelta::Pixels(delta) if delta.y != px(0.) => {
-                                let pixels = delta.y.as_f32();
-                                pixels.signum() as i32 * (pixels.abs() / 8.).round().max(1.) as i32
-                            }
-                            _ => return,
-                        };
-                        cx.stop_propagation();
-                        panel.step_brightness(&wheel_slider, steps, cx);
-                    }))
+        let weak = cx.entity().downgrade();
+        let drag_owner = weak.clone();
+        let id = display.id.clone();
+        let drag_id = id.clone();
+        let wheel_id = id.clone();
+        let slider = fluent_gpui::Slider::new(
+            (ElementId::from(id.clone()), "slider"),
+            format!("{} brightness", display.name),
+        )
+        .value(shown as f32)
+        .keyboard_step(5.)
+        .fill_width()
+        .enabled(enabled)
+        .light_theme(theme.light)
+        .with_accent(theme.accent)
+        .on_changed(move |value, _, cx| {
+            let _ = weak.update(cx, |panel, cx| {
+                panel.brightness(&id, value.round() as u32, cx)
             });
+        })
+        .on_drag_changed(move |dragging, window, cx| {
+            let _ = drag_owner.update(cx, |panel, _| {
+                panel.brightness_drag =
+                    dragging.then(|| (window.window_handle().window_id(), drag_id.clone()));
+            });
+        });
+        let track = div().min_w_0().flex_1().child(slider).when(enabled, |el| {
+            el.on_scroll(cx.listener(move |panel, event: &gpui::ScrollEvent, _, cx| {
+                let steps = match event.delta {
+                    ScrollDelta::Lines(delta) if delta.y != 0. => delta.y.signum() as i32 * 5,
+                    ScrollDelta::Pixels(delta) if delta.y != px(0.) => {
+                        let pixels = delta.y.as_f32();
+                        pixels.signum() as i32 * (pixels.abs() / 8.).round().max(1.) as i32
+                    }
+                    _ => return,
+                };
+                cx.stop_propagation();
+                panel.step_brightness(&wheel_id, steps, cx);
+            }))
+        });
         (track, shown)
     }
 
-    fn is_dragging_brightness(&self, window: &Window, id: &str) -> bool {
-        self.brightness_drag
-            .as_ref()
-            .is_some_and(|(drag_window, display)| {
-                *drag_window == window.window_handle().window_id() && display == id
-            })
-    }
-
     fn display_row(&self, display: &Display, theme: Theme, wide: bool, cx: &Context<Self>) -> Div {
-        let row = theme.control_row(
-            icon("\u{e7f4}", 20.),
+        let mut row = fluent_gpui::SettingsCard::new(
+            SharedString::from(format!("brightness-card-{}", display.id)),
             display.name.clone(),
-            display
-                .brightness
-                .is_none()
-                .then(|| "Brightness unavailable".into()),
-        );
-        let Some(level) = display.brightness else {
-            return theme.control_card(row);
-        };
-        let control = self.brightness_control(display, level, theme, cx);
-        if wide {
-            theme.control_card(row.child(div().flex().w(px(300.)).flex_shrink_0().child(control)))
+        )
+        .header_icon(icon("\u{e7f4}", 20.))
+        .light_theme(theme.light);
+        let mut control = div().flex().items_center().justify_end().gap_2();
+        if let Some(level) = display.brightness {
+            control = control.child(self.brightness_control(display, level, theme, cx));
         } else {
-            theme
-                .control_card(row.min_h(px(38.)))
-                .gap_0()
-                .child(div().flex().pl(px(56.)).pr_4().pb_2().child(control))
+            row = row.description("Brightness unavailable");
         }
+        if wide {
+            row = row.content(control.w(px(300.)));
+        } else {
+            row = row
+                .content_alignment(fluent_gpui::SettingsContentAlignment::Vertical)
+                .content(control.w_full());
+        }
+        theme.control_card(row)
     }
 
     fn home(&self, theme: Theme, content_width: f32, cx: &Context<Self>) -> Div {
@@ -1222,8 +1126,8 @@ impl Panel {
                                 enabled,
                                 cx.listener(|panel, _, _, cx| panel.request_refresh(cx)),
                             )
-                            .child(icon("\u{e72c}", 14.))
-                            .child("Refresh"),
+                            .icon(icon("\u{e72c}", 14.))
+                            .label("Refresh"),
                     ),
             )
             .when(
@@ -1260,8 +1164,8 @@ impl Panel {
                                 enabled && self.active.is_some() && self.profiles.is_some(),
                                 cx.listener(|panel, _, _, cx| panel.open_editor(None, cx)),
                             )
-                            .child(icon("\u{e710}", 14.))
-                            .child("New profile"),
+                            .icon(icon("\u{e710}", 14.))
+                            .label("New profile"),
                     ),
             )
             .when(
@@ -1340,7 +1244,15 @@ impl Render for Panel {
             pending.focus.focus(window, cx);
         }
         let theme = Theme::for_window(window, self.theme_choice);
-        let navigation = self.navigation.layout(window);
+        if let Some((field, _)) = &self.profile_name {
+            field.update(cx, |field, cx| {
+                field.set_theme(theme.light, theme.accent, theme.selection, cx)
+            });
+        }
+        let viewport = window.viewport_size();
+        self.navigation
+            .update_size(f32::from(viewport.width), f32::from(viewport.height));
+        let owner = cx.entity().downgrade();
         div()
             .id("panel")
             .size_full()
@@ -1355,26 +1267,19 @@ impl Render for Panel {
                 if panel.move_shortcut_focus(false, window, cx) {
                     return;
                 }
-                panel.dismiss_dropdown(window, cx);
-                if !panel.navigation.move_overlay_focus(false, window, cx) {
-                    window.focus_next(cx);
-                }
+                window.focus_next(cx);
             }))
             .on_action(cx.listener(|panel, _: &PreviousControl, window, cx| {
                 if panel.move_shortcut_focus(true, window, cx) {
                     return;
                 }
-                panel.dismiss_dropdown(window, cx);
-                if !panel.navigation.move_overlay_focus(true, window, cx) {
-                    window.focus_prev(cx);
-                }
+                window.focus_prev(cx);
             }))
             .on_key_down(
                 cx.listener(|panel, event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         if panel.cancel_shortcut_capture(window, cx)
-                            || panel.dismiss_dropdown(window, cx)
-                            || panel.dismiss_navigation(window, cx)
+                            || panel.navigation.dismiss_overlay()
                         {
                             cx.stop_propagation();
                             cx.notify();
@@ -1385,8 +1290,27 @@ impl Render for Panel {
                     }
                 }),
             )
-            .child(titlebar(theme, window, self.navigation_toggle(theme, cx)))
-            .child(self.navigation_view(navigation, theme, window, cx))
+            .child(
+                fluent_gpui::TitleBar::new("DisplayRig")
+                    .force_expanded_height(true)
+                    .theme(theme.navigation_theme())
+                    .icon(img(APP_ICON.clone()).size(px(16.)))
+                    .custom_caption_glyphs(true)
+                    .is_pane_toggle_button_visible(true)
+                    .on_pane_toggle_requested(move |_, cx| {
+                        let _ = owner.update(cx, |panel, cx| {
+                            panel.shortcut_capture = None;
+                            panel.navigation.toggle();
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.navigation_view(theme, window, cx)),
+            )
             .when_some(self.main_preview(), |el, pending| {
                 let seconds = pending.seconds_remaining();
                 el.child(
@@ -1415,13 +1339,18 @@ impl Render for Panel {
                         .gap_3()
                         .px_5()
                         .py_3()
-                        .bg(theme.info)
                         .border_t_1()
                         .border_color(theme.stroke)
                         .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(format!("Keep changes? Reverting in {seconds}s")),
+                            div().flex_1().min_w(px(220.)).child(
+                                fluent_gpui::InfoBar::new(
+                                    "profile-countdown",
+                                    "Keep changes?",
+                                    format!("Reverting in {seconds}s"),
+                                )
+                                .severity(fluent_gpui::InfoSeverity::Warning)
+                                .light_theme(theme.light),
+                            ),
                         )
                         .child(
                             div()
@@ -1443,105 +1372,30 @@ impl Render for Panel {
                                                 panel.finish_preview(true, cx)
                                             }),
                                         )
-                                        .child("Keep changes"),
+                                        .label("Keep changes"),
                                 ),
                         ),
                 )
             })
             .when(!self.status.is_empty(), |el| {
                 el.child(
-                    div()
-                        .px_5()
-                        .py_3()
-                        .border_t_1()
-                        .border_color(theme.stroke)
-                        .text_size(px(12.))
-                        .text_color(if self.error {
-                            theme.error
+                    fluent_gpui::InfoBar::new("displayrig-status", "", self.status.clone())
+                        .light_theme(theme.light)
+                        .with_accent(theme.accent)
+                        .severity(if self.error {
+                            fluent_gpui::InfoSeverity::Error
                         } else {
-                            theme.secondary
-                        })
-                        .child(self.status.clone()),
+                            fluent_gpui::InfoSeverity::Informational
+                        }),
                 )
+            })
+            .when_some(self.profile_name_dialog(theme, cx), |el, dialog| {
+                el.child(dialog)
             })
             .when_some(self.shortcut_dialog(theme, cx), |el, dialog| {
                 el.child(dialog)
             })
     }
-}
-
-fn titlebar(theme: Theme, window: &Window, navigation_toggle: impl IntoElement) -> Div {
-    let maximize = if window.is_maximized() {
-        "\u{e923}"
-    } else {
-        "\u{e922}"
-    };
-    let caption_button = |id, area, glyph| {
-        div()
-            .id(id)
-            .window_control_area(area)
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(48.))
-            .h_full()
-            .hover(move |el| {
-                if area == WindowControlArea::Close {
-                    el.bg(rgb(0xe81123)).text_color(rgb(0xffffff))
-                } else {
-                    el.bg(theme.hover)
-                }
-            })
-            .active(move |el| {
-                if area == WindowControlArea::Close {
-                    el.bg(rgb(0xa1261a)).text_color(rgb(0xffffff))
-                } else {
-                    el.bg(theme.pressed)
-                }
-            })
-            .child(icon(glyph, 10.))
-    };
-    div()
-        .flex()
-        .flex_shrink_0()
-        .w_full()
-        .h(px(48.))
-        .when(!window.is_window_active(), |el| {
-            el.text_color(theme.secondary)
-        })
-        .child(
-            div()
-                .w(px(COMPACT_PANE_WIDTH))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(navigation_toggle),
-        )
-        .child(
-            div()
-                .id("titlebar-drag")
-                .window_control_area(WindowControlArea::Drag)
-                .flex()
-                .flex_1()
-                .items_center()
-                .pl_4()
-                .gap_3()
-                .text_size(px(12.))
-                .child(img(APP_ICON.clone()).size(px(20.)))
-                .child("DisplayRig"),
-        )
-        .child(caption_button(
-            "minimize",
-            WindowControlArea::Min,
-            "\u{e921}",
-        ))
-        .child(caption_button("maximize", WindowControlArea::Max, maximize))
-        .child(caption_button(
-            "close",
-            WindowControlArea::Close,
-            "\u{e8bb}",
-        ))
 }
 
 fn heading(title: &str) -> Div {
@@ -1551,3 +1405,278 @@ fn heading(title: &str) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .child(title.to_owned())
 }
+
+#[cfg(debug_assertions)]
+mod fluent_integration {
+    use super::*;
+
+    fn check_page(name: &str, scroll: &gpui::ScrollHandle, w: &mut Window, cx: &mut App) {
+        w.draw(cx).clear(cx);
+        let theme = Theme::for_window(w, ThemeChoice::System);
+        let nav = theme.navigation_theme();
+        assert_eq!(nav.pane.a, theme.backdrop.a);
+        assert!(nav.content.a < 1.);
+        let opposite = if theme.light {
+            ThemeChoice::Dark
+        } else {
+            ThemeChoice::Light
+        };
+        let fallback = Theme::for_window(w, opposite);
+        assert_eq!(fallback.backdrop.a, 1.);
+        assert_eq!(fallback.navigation_theme().pane, fallback.backdrop);
+
+        let bounds = scroll.bounds();
+        let limit = scroll.max_offset().y;
+        let before = scroll.offset().y;
+        assert!(
+            bounds.size.height > px(0.) && bounds.bottom() <= w.viewport_size().height + px(1.),
+            "{name}: {bounds:?}"
+        );
+        assert!(limit > px(0.), "{name}: fixture should overflow");
+        w.dispatch_event(
+            gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                position: bounds.center(),
+                delta: gpui::ScrollDelta::Lines(gpui::point(0., -3.)),
+                ..Default::default()
+            }),
+            cx,
+        );
+        w.draw(cx).clear(cx);
+        let after = scroll.offset().y;
+        eprintln!(
+            "{name}: {bounds:?}, limit {limit:?}, wheel {before:?} -> {after:?}, backdrop {:?}",
+            theme.backdrop
+        );
+        assert!(
+            after < before && after >= -limit,
+            "{name}: wheel did not scroll within bounds"
+        );
+    }
+
+    struct ToolkitInputFixture {
+        events: Rc<RefCell<Vec<bool>>>,
+        clicks: Rc<Cell<usize>>,
+        button_center: Rc<Cell<gpui::Point<Pixels>>>,
+    }
+
+    impl Render for ToolkitInputFixture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let events = self.events.clone();
+            let clicks = self.clicks.clone();
+            let center = self.button_center.clone();
+            let action = fluent_gpui::Button::new("settings-fixture-action", "Action")
+                .on_click(move |_, _, _| clicks.set(clicks.get() + 1));
+            div().size_full().child(
+                fluent_gpui::SettingsExpander::new("settings-fixture", "Fixture")
+                    .content(
+                        div().relative().child(action).child(
+                            canvas(
+                                move |bounds, _, _| center.set(bounds.center()),
+                                |_, (), _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        ),
+                    )
+                    .item(fluent_gpui::SettingsCard::new(
+                        "fixture-item",
+                        "A child row",
+                    ))
+                    .on_expanded_changed(move |is_open, _, _| events.borrow_mut().push(is_open)),
+            )
+        }
+    }
+
+    fn click(position: gpui::Point<Pixels>, w: &mut Window, cx: &mut App) {
+        w.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                click_count: 1,
+                modifiers: Default::default(),
+                first_mouse: false,
+            }),
+            cx,
+        );
+        w.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                click_count: 1,
+                modifiers: Default::default(),
+            }),
+            cx,
+        );
+        w.draw(cx).clear(cx);
+    }
+
+    fn check_navigation(panel: &Entity<Panel>, w: &mut Window, cx: &mut App) {
+        click(gpui::point(px(22.), px(24.)), w, cx);
+        assert!(panel.read(cx).navigation.is_open());
+        // The click focused the TitleBar button. GPUI activates on key up.
+        for (key, open) in [("space", false), ("enter", true)] {
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            w.dispatch_event(
+                gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+            w.draw(cx).clear(cx);
+            assert_ne!(panel.read(cx).navigation.is_open(), open);
+            w.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                cx,
+            );
+            w.draw(cx).clear(cx);
+            assert_eq!(panel.read(cx).navigation.is_open(), open, "{key}");
+        }
+        let footer = gpui::point(px(24.), w.viewport_size().height - px(24.));
+        click(footer, w, cx);
+        assert!(panel.read(cx).page == Page::Settings);
+        assert!(!panel.read(cx).navigation.is_open());
+        eprintln!("TitleBar click, Space, Enter and Settings overlay dismissal passed");
+    }
+
+    fn check_settings_expander(cx: &mut App) {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let clicks = Rc::new(Cell::new(0));
+        let center = Rc::new(Cell::new(gpui::point(px(0.), px(0.))));
+        let bounds = Bounds::centered(None, size(px(540.), px(250.)), cx);
+        let window = cx
+            .open_window(
+                WindowOptions {
+                    show: false,
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: None,
+                    ..Default::default()
+                },
+                |_, cx| {
+                    cx.new(|_| ToolkitInputFixture {
+                        events: events.clone(),
+                        clicks: clicks.clone(),
+                        button_center: center.clone(),
+                    })
+                },
+            )
+            .expect("create Toolkit fixture");
+        AnyWindowHandle::from(window)
+            .update(cx, |_, w, cx| {
+                w.draw(cx).clear(cx);
+                click(center.get(), w, cx);
+                assert_eq!(clicks.get(), 1, "header action must be independent");
+                assert!(
+                    events.borrow().is_empty(),
+                    "embedded control must not toggle the expander"
+                );
+                click(gpui::point(px(30.), px(35.)), w, cx);
+                click(gpui::point(px(30.), px(35.)), w, cx);
+                assert_eq!(
+                    &*events.borrow(),
+                    &[true, false],
+                    "expander header toggles both directions"
+                );
+            })
+            .expect("exercise Toolkit fixture");
+        eprintln!("SettingsExpander: nested button independent, header toggled open and closed");
+    }
+
+    // Exercises the actual app render root with fixture data; does not show a
+    // window, open the tray, load user profiles, register shortcuts, or touch displays.
+    pub(crate) fn smoke() {
+        gpui_platform::application()
+            .with_quit_mode(QuitMode::Explicit)
+            .run(|cx| {
+                fluent_gpui::bind_text_box_keys(cx);
+                let panel = cx.new(|_| Panel {
+                    startup_enabled: Some(false),
+                    profiles: Some(Profiles {
+                        entries: (1..=8)
+                            .map(|i| (format!("Desk {i}"), Layout::new()))
+                            .collect(),
+                        ..Default::default()
+                    }),
+                    startup_error: Some("Fixture message. ".repeat(24)),
+                    ..Panel::preview_panel()
+                });
+                let root = panel.clone();
+                let bounds = Bounds::centered(None, size(px(528.), px(460.)), cx);
+                let window = cx
+                    .open_window(
+                        WindowOptions {
+                            show: false,
+                            window_background: WINDOW_BACKDROP,
+                            window_bounds: Some(WindowBounds::Windowed(bounds)),
+                            titlebar: Some(fluent_gpui::TitleBar::window_options(
+                                "DisplayRig test",
+                            )),
+                            ..Default::default()
+                        },
+                        |_, _| root,
+                    )
+                    .expect("create hidden fixture window");
+                let window = AnyWindowHandle::from(window);
+                // Windows applies the requested client size asynchronously.
+                window.update(cx, |_, w, _| w.resize(bounds.size)).unwrap();
+                cx.spawn(async move |cx| {
+                    for (name, page) in [
+                        ("Home", Page::Home),
+                        ("Shortcuts", Page::Shortcuts),
+                        ("Settings", Page::Settings),
+                    ] {
+                        cx.update(|cx| {
+                            if page == Page::Settings {
+                                window
+                                    .update(cx, |_, w, cx| check_navigation(&panel, w, cx))
+                                    .expect("exercise navigation");
+                            } else {
+                                panel.update(cx, |panel, cx| panel.navigate(page, cx));
+                            }
+                            window.update(cx, |_, w, cx| w.draw(cx).clear(cx)).unwrap();
+                        });
+                        // Let NavigationFrame finish its entrance before hit testing.
+                        cx.background_executor()
+                            .timer(Duration::from_millis(400))
+                            .await;
+                        cx.update(|cx| {
+                            let panel = panel.read(cx);
+                            let scroll = match page {
+                                Page::Home => &panel.home_scroll,
+                                Page::Shortcuts => &panel.shortcuts_scroll,
+                                Page::Settings => &panel.settings_scroll,
+                            }
+                            .scroll
+                            .clone();
+                            window
+                                .update(cx, |_, w, cx| {
+                                    check_page(name, &scroll, w, cx);
+                                })
+                                .expect("scroll page");
+                        });
+                    }
+                    cx.update(|cx| {
+                        panel.update(cx, |panel, cx| {
+                            let field = cx.new(|cx| fluent_gpui::TextBox::new("Desk", cx));
+                            panel.profile_name = Some((field, false));
+                            cx.notify();
+                        });
+                        window
+                            .update(cx, |_, w, cx| w.draw(cx).clear(cx))
+                            .expect("draw name dialog");
+                        check_settings_expander(cx);
+                    });
+                    // Keep both hidden windows alive until GPUI shuts down.
+                    cx.background_executor()
+                        .timer(Duration::from_millis(150))
+                        .await;
+                    cx.update(|cx| cx.quit());
+                })
+                .detach();
+            });
+    }
+}
+
+#[cfg(debug_assertions)]
+pub(crate) use fluent_integration::smoke as fluent_smoke;
