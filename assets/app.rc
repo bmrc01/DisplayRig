@@ -3,6 +3,7 @@
 
 // GPUI loads icon resource 1 for the Windows window class.
 1 ICON "assets/displayrig.ico"
+2 ICON "assets/displayrig-tray.ico"
 
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 

@@ -35,7 +35,7 @@ pub(crate) enum Command {
 }
 
 const PROFILE_PREFIX: &str = "profile:";
-const APP_ICON_RESOURCE: u16 = 1;
+const TRAY_ICON_RESOURCE: u16 = 2;
 
 thread_local! {
     static PROFILE_MENU: RefCell<Option<ProfileMenu>> = const { RefCell::new(None) };
@@ -85,8 +85,8 @@ pub(crate) fn create(send: Sender<Command>) -> Result<TrayIcon> {
             GetSystemMetricsForDpi(SM_CYSMICON, dpi) as u32,
         )
     };
-    let icon = Icon::from_resource(APP_ICON_RESOURCE, Some((width, height)))
-        .context("Could not load the DisplayRig icon")?;
+    let icon = Icon::from_resource(TRAY_ICON_RESOURCE, Some((width, height)))
+        .context("Could not load the DisplayRig tray icon")?;
     let tray = TrayIconBuilder::new()
         .with_tooltip("DisplayRig")
         .with_icon(icon)
