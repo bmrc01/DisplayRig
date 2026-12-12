@@ -236,6 +236,7 @@ fn open_at(
 }
 
 /// Standalone UI preview: no tray, display enumeration, or power commands.
+#[cfg(debug_assertions)]
 pub(crate) fn preview() {
     gpui_platform::application().run(|cx| {
         let controls = cx.new(|_| Panel::preview_panel());

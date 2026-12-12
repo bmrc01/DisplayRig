@@ -53,6 +53,7 @@ impl Display {
 }
 
 // Fixtures are used only by the isolated popover preview; no monitor I/O.
+#[cfg(any(test, debug_assertions))]
 pub(crate) fn preview_displays() -> Vec<Display> {
     [
         ("preview-1", "Dell UltraSharp", 70),

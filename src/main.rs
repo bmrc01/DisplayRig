@@ -41,6 +41,7 @@ fn main() {
         popover::frame_benchmark();
         return;
     }
+    #[cfg(debug_assertions)]
     if let Some(theme) = std::env::args().find_map(|arg| {
         if arg == "--welcome-preview" {
             return Some(String::new());
@@ -50,10 +51,12 @@ fn main() {
         app::preview_welcome(&theme);
         return;
     }
+    #[cfg(debug_assertions)]
     if std::env::args().any(|arg| arg == "--settings-preview") {
         app::preview_settings();
         return;
     }
+    #[cfg(debug_assertions)]
     if std::env::args().any(|arg| arg == "--popover-preview") {
         popover::preview();
         return;

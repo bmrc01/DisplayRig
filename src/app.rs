@@ -509,6 +509,7 @@ impl TrayUi {
     }
 }
 
+#[cfg(debug_assertions)]
 pub(crate) fn preview_settings() {
     gpui_platform::application().run(|cx| {
         fluent_gpui::bind_text_box_keys(cx);
@@ -729,6 +730,7 @@ impl Panel {
             .collect();
     }
 
+    #[cfg(any(test, debug_assertions))]
     pub(crate) fn preview_panel() -> Self {
         Self {
             preview_mock: true,
@@ -2078,6 +2080,7 @@ mod fluent_integration {
 #[cfg(debug_assertions)]
 pub(crate) use fluent_integration::smoke as fluent_smoke;
 
+#[cfg(debug_assertions)]
 pub(crate) fn preview_welcome(theme: &str) {
     let choice = match theme {
         "light" => ThemeChoice::Light,
