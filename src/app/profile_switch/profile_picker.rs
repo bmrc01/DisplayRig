@@ -6,19 +6,19 @@ use gpui::{
     size,
 };
 
+use crate::app::Command;
 use crate::profiles::{Layout, layout_matches};
 use crate::shortcuts::Chord;
-use crate::tray::Command;
 
-use super::theme::{BODY_FONT, Theme, ThemeChoice};
 use super::{activate_profile_popup, profile_popup_options};
+use crate::app::theme::{BODY_FONT, Theme, ThemeChoice};
 
 const ROW_HEIGHT: f32 = 36.;
 const HEADER_HEIGHT: f32 = 54.;
 const FOOTER_HEIGHT: f32 = 36.;
 const RELEASE_POLL_INTERVAL: Duration = Duration::from_millis(15);
 
-pub(super) struct Picker {
+pub(in crate::app) struct ProfilePicker {
     choices: Choices,
     focus: FocusHandle,
     theme: ThemeChoice,
@@ -79,23 +79,23 @@ impl Choices {
         if row.in_use {
             close();
         } else {
-            let _ = send.try_send(Command::Profile(row.name.clone()));
+            let _ = send.try_send(Command::PreviewProfile(row.name.clone()));
         }
     }
 }
 
-pub(super) fn open(
+pub(in crate::app) fn open(
     profiles: impl IntoIterator<Item = (String, Layout)>,
     active: Option<&Layout>,
     chord: Chord,
     theme: ThemeChoice,
     send: Sender<Command>,
     cx: &mut App,
-) -> anyhow::Result<WindowHandle<Picker>> {
+) -> anyhow::Result<WindowHandle<ProfilePicker>> {
     open_with_visibility(profiles, active, chord, theme, send, true, cx)
 }
 
-pub(super) fn open_with_visibility(
+pub(in crate::app) fn open_with_visibility(
     profiles: impl IntoIterator<Item = (String, Layout)>,
     active: Option<&Layout>,
     chord: Chord,
@@ -103,7 +103,7 @@ pub(super) fn open_with_visibility(
     send: Sender<Command>,
     show: bool,
     cx: &mut App,
-) -> anyhow::Result<WindowHandle<Picker>> {
+) -> anyhow::Result<WindowHandle<ProfilePicker>> {
     let choices = Choices::new(profiles, active);
     let has_profiles = !choices.rows.is_empty();
     let footer = if has_profiles { FOOTER_HEIGHT } else { 0. };
@@ -121,14 +121,14 @@ pub(super) fn open_with_visibility(
                 focus.focus(window, cx);
                 cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                     .detach();
-                cx.observe_window_activation(window, |picker: &mut Picker, window, _| {
+                cx.observe_window_activation(window, |picker: &mut ProfilePicker, window, _| {
                     if !window.is_window_active() {
                         picker.choices.finished = true;
                         window.remove_window();
                     }
                 })
                 .detach();
-                Picker {
+                ProfilePicker {
                     choices,
                     focus,
                     theme,
@@ -160,8 +160,8 @@ pub(super) fn open_with_visibility(
     Ok(handle)
 }
 
-impl Picker {
-    pub(super) fn advance(&mut self, cx: &mut Context<Self>) {
+impl ProfilePicker {
+    pub(in crate::app) fn advance(&mut self, cx: &mut Context<Self>) {
         self.choices.advance();
         cx.notify();
     }
@@ -172,7 +172,7 @@ impl Picker {
     }
 }
 
-impl Render for Picker {
+impl Render for ProfilePicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_window(window, self.theme);
         let weak = cx.entity().downgrade();
@@ -327,7 +327,7 @@ mod tests {
         rows.advance();
         rows.apply(1, &send, || panic!("expected confirmation"));
         rows.apply(rows.selected, &send, || panic!("already dispatched"));
-        assert!(matches!(receive.try_recv(), Ok(Command::Profile(name)) if name == "TV"));
+        assert!(matches!(receive.try_recv(), Ok(Command::PreviewProfile(name)) if name == "TV"));
         assert!(receive.is_empty());
     }
 }

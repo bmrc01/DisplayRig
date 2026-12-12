@@ -1,0 +1,555 @@
+//! Profile draft, save flow and editor page.
+mod arrangement;
+mod display_settings;
+
+use std::collections::BTreeMap;
+
+use crate::app::theme::{ButtonStyle, Theme, page_title};
+use crate::app::{DisplayPanel, ShortcutAction, ShortcutTarget};
+use crate::displays::{self, Display, VideoMode};
+use crate::profiles::arrangement::{Draft, Rect, snap};
+use crate::profiles::{DesktopMode, DisplaySettings, Layout, Orientation, Profiles, RefreshRate};
+use crate::shortcuts::Chord;
+use anyhow::{Result, ensure};
+use gpui::{Context, Div, Window, div, prelude::*, px};
+
+pub(in crate::app) struct Editor {
+    draft: Draft,
+    // An explicit clear is staged as Some(None).
+    shortcut_change: Option<Option<Chord>>,
+    modes: BTreeMap<String, Vec<VideoMode>>,
+    drop_target: Option<Rect>,
+    replace_main: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Change {
+    Orientation(Orientation),
+    Resolution(u32, u32),
+    Scale(Option<u32>),
+    Refresh(Option<(RefreshRate, bool)>),
+}
+
+impl Editor {
+    pub(in crate::app) fn shortcut_action(&self) -> ShortcutAction {
+        ShortcutAction::Profile(self.draft.original_name.clone().unwrap_or_default())
+    }
+
+    fn saved_shortcut(&self, profiles: Option<&Profiles>) -> Option<Chord> {
+        let name = self.draft.original_name.as_ref()?;
+        profiles?.shortcuts.profiles.get(name).copied()
+    }
+
+    fn new(
+        mut draft: Draft,
+        mut modes: BTreeMap<String, Vec<VideoMode>>,
+        displays: &[Display],
+        profiles: &Profiles,
+    ) -> Self {
+        let mut remembered = Layout::new();
+        let mut add = |id: &str, settings: DisplaySettings| {
+            if let Some(mode) = settings.mode {
+                remembered.entry(id.to_owned()).or_insert(settings);
+                if let Some(rate) = settings.refresh_rate {
+                    modes.entry(id.to_owned()).or_default().push(VideoMode {
+                        width: mode.width,
+                        height: mode.height,
+                        rate,
+                        nominal: settings.nominal_refresh_rate,
+                    });
+                }
+            }
+        };
+        for display in displays {
+            add(&display.id, display.settings);
+        }
+        for layout in profiles.entries.values() {
+            for (id, settings) in layout {
+                add(id, *settings);
+            }
+        }
+
+        let mut next_x = draft
+            .rectangles()
+            .values()
+            .map(|rect| rect.right())
+            .max()
+            .unwrap_or(0);
+        for (id, settings) in &mut draft.layout {
+            if settings.mode.is_none()
+                && let Some(mut seed) = default_settings(id, &remembered, &modes)
+            {
+                let mode = seed.mode.as_mut().unwrap();
+                (mode.x, mode.y) = (next_x, 0);
+                settings.mode = seed.mode;
+                settings.orientation = settings.orientation.or(seed.orientation);
+                if settings.refresh_rate.is_none() {
+                    settings.refresh_rate = seed.refresh_rate;
+                    settings.nominal_refresh_rate = seed.nominal_refresh_rate;
+                }
+                next_x += settings.resolution().map_or(0, |(width, _)| width as i32);
+            }
+        }
+        for display in displays {
+            if !draft.layout.contains_key(&display.id)
+                && let Some(seed) = default_settings(&display.id, &remembered, &modes)
+            {
+                draft.disabled.insert(display.id.clone(), seed);
+            }
+        }
+        draft.selected = draft
+            .primary()
+            .or_else(|| draft.layout.keys().next().map(String::as_str))
+            .map(str::to_owned);
+        Self {
+            draft,
+            shortcut_change: None,
+            modes,
+            replace_main: false,
+            drop_target: None,
+        }
+    }
+
+    fn select(&mut self, id: &str) {
+        if self.draft.selected.as_deref() != Some(id) {
+            self.replace_main = false;
+        }
+        self.draft.selected = Some(id.to_owned());
+    }
+
+    fn enable(&mut self, id: &str, position: Option<Rect>) {
+        let Some(mut settings) = self.draft.disabled.remove(id) else {
+            return;
+        };
+        if let Some(mode) = settings.mode.as_mut() {
+            let rect = position.or_else(|| {
+                let others: Vec<_> = self.draft.rectangles().into_values().collect();
+                let anchor = self
+                    .draft
+                    .primary()
+                    .and_then(|id| self.draft.layout.get(id))
+                    .and_then(|settings| Rect::from_settings(*settings));
+                let (x, y) = anchor.map_or((0, 0), |rect| (rect.right(), rect.y));
+                let mut next = Rect::from_settings(DisplaySettings {
+                    mode: Some(*mode),
+                    ..settings
+                })?;
+                (next.x, next.y) = (x, y);
+                snap(next, &others, 12)
+            });
+            if let Some(rect) = rect {
+                (mode.x, mode.y) = (rect.x, rect.y);
+            }
+        }
+        self.draft.layout.insert(id.to_owned(), settings);
+        self.draft.repair();
+        self.select(id);
+    }
+
+    fn disable(&mut self, id: &str) -> Result<()> {
+        ensure!(
+            self.draft.layout.len() > 1,
+            "Keep at least one display enabled."
+        );
+        if let Some(settings) = self.draft.layout.remove(id) {
+            self.draft.disabled.insert(id.to_owned(), settings);
+            self.draft.repair();
+        }
+        self.replace_main = false;
+        self.draft.selected = self.draft.primary().map(str::to_owned);
+        Ok(())
+    }
+
+    fn change(&mut self, id: &str, change: Change) {
+        let Some(settings) = self.draft.layout.get_mut(id) else {
+            return;
+        };
+        let mut repair = true;
+        match change {
+            Change::Orientation(orientation) => settings.orientation = Some(orientation),
+            Change::Resolution(width, height) => {
+                if let Some(mode) = settings.mode.as_mut() {
+                    (mode.width, mode.height) = (width, height);
+                    let supports_rate = self.modes.get(id).is_some_and(|modes| {
+                        modes.iter().any(|choice| {
+                            (choice.width, choice.height) == (width, height)
+                                && settings.refresh_rate.is_some_and(|rate| {
+                                    (choice.rate.hz() - rate.hz()).abs() < 0.001
+                                })
+                        })
+                    });
+                    if !supports_rate {
+                        settings.refresh_rate = None;
+                        settings.nominal_refresh_rate = false;
+                    }
+                }
+            }
+            Change::Scale(percent) => {
+                settings.scale_percent = percent;
+                if let Some(mode) = settings.mode {
+                    // Mirrored displays share a Windows desktop source and its DPI.
+                    for settings in self.draft.layout.values_mut() {
+                        if settings.mode == Some(mode) {
+                            settings.scale_percent = percent;
+                        }
+                    }
+                }
+                repair = false;
+            }
+            Change::Refresh(refresh) => {
+                settings.refresh_rate = refresh.map(|(rate, _)| rate);
+                settings.nominal_refresh_rate = refresh.is_some_and(|(_, nominal)| nominal);
+                repair = false;
+            }
+        }
+        if repair {
+            self.draft.repair();
+        }
+    }
+}
+
+fn default_settings(
+    id: &str,
+    remembered: &Layout,
+    modes: &BTreeMap<String, Vec<VideoMode>>,
+) -> Option<DisplaySettings> {
+    remembered.get(id).copied().or_else(|| {
+        let preferred = modes.get(id)?.first()?;
+        Some(DisplaySettings {
+            orientation: Some(Orientation::Landscape),
+            mode: Some(DesktopMode {
+                width: preferred.width,
+                height: preferred.height,
+                x: 0,
+                y: 0,
+            }),
+            refresh_rate: Some(preferred.rate),
+            nominal_refresh_rate: preferred.nominal,
+            ..Default::default()
+        })
+    })
+}
+
+impl DisplayPanel {
+    pub(in crate::app) fn is_editing_profile(&self, name: &str) -> bool {
+        self.editor
+            .as_ref()
+            .and_then(|editor| editor.draft.original_name.as_deref())
+            == Some(name)
+    }
+
+    pub(in crate::app) fn stage_profile_shortcut(&mut self, chord: Option<Chord>) -> Result<()> {
+        if let Some(editor) = &mut self.editor {
+            if let Some(chord) = chord
+                && let Some(profiles) = &self.profiles
+            {
+                profiles
+                    .shortcuts
+                    .validate_binding(&editor.shortcut_action(), chord)?;
+            }
+            let saved = editor.saved_shortcut(self.profiles.as_ref());
+            editor.shortcut_change = (chord != saved).then_some(chord);
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn benchmark_open_editor(&mut self, cx: &mut Context<Self>) {
+        assert!(self.preview_mock);
+        self.editor = Some(Editor::new(
+            Draft {
+                layout: self.active.clone().expect("fixture layout"),
+                ..Default::default()
+            },
+            BTreeMap::new(),
+            &self.displays,
+            self.profiles.as_ref().expect("fixture profiles"),
+        ));
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(in crate::app) fn benchmark_open_profile_name(&mut self, cx: &mut Context<Self>) {
+        assert!(self.preview_mock);
+        self.ask_name(true, cx);
+    }
+
+    pub(in crate::app) fn open_editor(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        let layout = if let Some(name) = &name {
+            self.profiles
+                .as_ref()
+                .and_then(|profiles| profiles.entries.get(name))
+                .cloned()
+        } else {
+            self.active.clone()
+        };
+        let Some(layout) = layout else { return };
+        self.work(
+            "Reading display modes…",
+            move || {
+                Ok((
+                    displays::editor_modes()?,
+                    if name.is_none() {
+                        displays::current_layout()?
+                    } else {
+                        layout
+                    },
+                    name,
+                ))
+            },
+            |panel, (modes, layout, name), _| {
+                if let Some(profiles) = &panel.profiles {
+                    panel.shortcut_edit_error = None;
+                    panel.editor = Some(Editor::new(
+                        Draft {
+                            name: name.clone().unwrap_or_default(),
+                            original_name: name,
+                            layout,
+                            ..Default::default()
+                        },
+                        modes,
+                        &panel.displays,
+                        profiles,
+                    ));
+                }
+            },
+            cx,
+        );
+    }
+
+    fn ask_name(&mut self, save: bool, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        if self.profile_name.is_none() {
+            let value = editor.draft.name.clone();
+            let field = cx.new(|cx| {
+                fluent_gpui::TextBox::new(value, cx)
+                    .header("Profile name")
+                    .placeholder("Enter a name")
+            });
+            cx.observe(&field, |_, _, cx| cx.notify()).detach();
+            self.profile_name = Some((field, save));
+            cx.notify();
+        }
+    }
+
+    pub(in crate::app) fn profile_name_dialog(
+        &self,
+        theme: Theme,
+        cx: &Context<Self>,
+    ) -> Option<fluent_gpui::ContentDialog> {
+        use gpui::Focusable;
+        let (field, save) = self.profile_name.as_ref()?;
+        let save = *save;
+        let text = field.read(cx).text().trim();
+        let valid = !text.is_empty() && text.encode_utf16().count() <= 80;
+        let too_long = text.encode_utf16().count() > 80;
+        let focus = field.read(cx).focus_handle(cx);
+        let owner = cx.entity().downgrade();
+        let content = div().w(px(320.)).child(field.clone()).when(too_long, |el| {
+            el.child(
+                theme
+                    .muted()
+                    .mt_2()
+                    .text_color(theme.error)
+                    .child("Use 80 characters or fewer."),
+            )
+        });
+        Some(
+            fluent_gpui::ContentDialog::new(
+                ("profile-name", field.entity_id()),
+                "Name profile",
+                content,
+                move |action, _, cx| {
+                    let _ = owner.update(cx, |panel, cx| {
+                        let Some((field, _)) = panel.profile_name.take() else {
+                            return;
+                        };
+                        if action == fluent_gpui::DialogAction::Primary {
+                            let name = field.read(cx).text().trim().to_owned();
+                            if !name.is_empty()
+                                && name.encode_utf16().count() <= 80
+                                && let Some(editor) = &mut panel.editor
+                            {
+                                editor.draft.name = name;
+                                if save {
+                                    panel.save_editor(cx);
+                                }
+                            }
+                        }
+                        cx.notify();
+                    });
+                },
+            )
+            .labels("OK", "Cancel")
+            .primary_enabled(valid)
+            .default_button(fluent_gpui::DialogAction::Primary)
+            .initial_focus(&focus)
+            .button_theme(theme.button_theme())
+            .light_theme(theme.light),
+        )
+    }
+
+    fn save_editor(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.switching || self.shortcut_capture.is_some() {
+            return;
+        }
+        let Some(editor) = &self.editor else { return };
+        if editor.draft.name.is_empty() {
+            self.ask_name(true, cx);
+            return;
+        }
+        let name = editor.draft.name.clone();
+        let original = editor.draft.original_name.clone();
+        let layout = editor.draft.layout.clone();
+        let shortcut_change = editor.shortcut_change;
+        let shortcut_to_register = shortcut_change.flatten();
+        // Keep the registered owner until the profile rename is saved.
+        let registration_action =
+            ShortcutAction::Profile(original.clone().unwrap_or_else(|| name.clone()));
+        let message = format!("{name} saved.");
+        self.work(
+            "Saving profile…",
+            move || {
+                let mut profiles = Profiles::load()?;
+                if let Some(original) = original {
+                    ensure!(
+                        profiles.entries.contains_key(&original),
+                        "The profile could not be found."
+                    );
+                    profiles.rename(&original, name.clone())?;
+                } else {
+                    ensure!(
+                        !profiles.entries.contains_key(&name),
+                        "A profile with that name already exists."
+                    );
+                }
+                if let Some(chord) = shortcut_change {
+                    profiles
+                        .shortcuts
+                        .set(&ShortcutAction::Profile(name.clone()), chord)?;
+                }
+                profiles.entries.insert(name, layout);
+                if shortcut_to_register.is_none() {
+                    profiles.save()?;
+                }
+                Ok(profiles)
+            },
+            move |panel, profiles, _| {
+                if let Some(chord) = shortcut_to_register
+                    && let Err(error) =
+                        panel.save_with_shortcut(&profiles, &registration_action, chord)
+                {
+                    panel.report_error(error);
+                    return;
+                }
+                panel.profiles = Some(profiles);
+                panel.sync_shortcuts();
+                panel.editor = None;
+                panel.status = message;
+            },
+            cx,
+        );
+    }
+
+    pub(in crate::app) fn editor_page(
+        &self,
+        editor: &Editor,
+        content_width: f32,
+        theme: Theme,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let can_edit = !self.busy && !self.switching && self.shortcut_capture.is_none();
+        let chord = editor
+            .shortcut_change
+            .unwrap_or_else(|| editor.saved_shortcut(self.profiles.as_ref()));
+        let title = if editor.draft.name.is_empty() {
+            "New profile"
+        } else {
+            &editor.draft.name
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .max_w_full()
+                            .child(page_title(title).truncate()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(theme.button(
+                                "editor-name",
+                                if editor.draft.name.is_empty() {
+                                    "Name profile"
+                                } else {
+                                    "Rename"
+                                },
+                                can_edit,
+                                cx.listener(|panel, _, _, cx| panel.ask_name(false, cx)),
+                            ))
+                            .child(theme.button(
+                                "editor-cancel",
+                                "Cancel",
+                                can_edit,
+                                cx.listener(|panel, _, _, cx| {
+                                    panel.editor = None;
+                                    panel.status.clear();
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(
+                                theme
+                                    .styled_button(
+                                        "editor-save",
+                                        ButtonStyle::Accent,
+                                        can_edit && !editor.draft.layout.is_empty(),
+                                        cx.listener(|panel, _, _, cx| panel.save_editor(cx)),
+                                    )
+                                    .label("Save"),
+                            ),
+                    ),
+            )
+            .child(self.shortcut_row(ShortcutTarget::Profile, chord, theme, cx))
+            .child(self.arrangement(editor, content_width, theme, cx))
+            .child(self.disabled_displays(editor, theme, cx))
+            .children(
+                editor
+                    .draft
+                    .selected
+                    .as_deref()
+                    .map(|id| self.display_settings(editor, id, theme, window, cx)),
+            )
+    }
+
+    fn display_name(&self, id: &str) -> String {
+        self.displays
+            .iter()
+            .find(|display| display.id == id)
+            .map_or_else(
+                || {
+                    id.split('#')
+                        .nth(1)
+                        .filter(|name| !name.is_empty())
+                        .map_or_else(
+                            || "Disconnected display".into(),
+                            |name| name.to_ascii_uppercase(),
+                        )
+                },
+                |display| display.name.clone(),
+            )
+    }
+}

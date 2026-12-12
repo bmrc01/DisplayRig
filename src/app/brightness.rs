@@ -1,11 +1,15 @@
+//! Brightness requests from the tray, main window and keyboard.
+pub(super) mod tray_brightness;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use gpui::{Context, Task};
 
-use super::{BRIGHTNESS_SESSION, Panel};
+use super::DisplayPanel;
 
+const BRIGHTNESS_SESSION: Duration = Duration::from_secs(2);
 const READBACK_DELAY: Duration = Duration::from_millis(250);
 
 pub(super) struct BrightnessUpdate {
@@ -20,7 +24,7 @@ enum BrightnessRequest {
     Read,
 }
 
-impl Panel {
+impl DisplayPanel {
     pub(super) fn shortcut_brightness(
         &mut self,
         direction: i32,
@@ -227,4 +231,83 @@ fn queued_steps_preserve_direction_changes_at_limits() {
     assert_eq!(stepped_level(1, &[-5, 5]), 5);
     assert_eq!(stepped_level(70, &[5, 5, 5]), 85);
     assert_eq!(stepped_level(45, &[5, -5]), 45);
+}
+
+pub(super) const ROLLBACK_BRIGHTNESS_DELAYS_MS: [u64; 4] = [100, 200, 350, 650];
+
+// After restoring a layout, the monitors can be active before DDC/CI is back.
+pub(super) fn scan_after_rollback(
+    expected: &std::collections::BTreeSet<String>,
+    delays_ms: &[u64],
+    mut read: impl FnMut() -> Result<crate::displays::Snapshot>,
+) -> Result<crate::displays::Snapshot> {
+    let mut delays = delays_ms.iter();
+    loop {
+        let result = read();
+        if result.as_ref().is_ok_and(|snapshot| {
+            expected.is_empty()
+                || snapshot.active.is_some()
+                    && expected.iter().all(|id| {
+                        snapshot.displays.iter().any(|display| {
+                            &display.id == id && display.active && display.brightness.is_some()
+                        })
+                    })
+        }) {
+            return result;
+        }
+        let Some(delay) = delays.next() else {
+            return result;
+        };
+        std::thread::sleep(Duration::from_millis(*delay));
+    }
+}
+
+#[cfg(test)]
+mod rollback_tests {
+    use super::*;
+    use crate::{displays, profiles::Layout};
+    use std::collections::BTreeSet;
+
+    fn reading(control_available: bool) -> displays::Snapshot {
+        let mut displays = displays::preview_displays();
+        if !control_available {
+            displays[0].brightness = None;
+        }
+        displays::Snapshot {
+            active: Some(
+                displays
+                    .iter()
+                    .map(|d| (d.id.clone(), d.settings))
+                    .collect::<Layout>(),
+            ),
+            displays,
+            power_complete: false,
+        }
+    }
+
+    #[test]
+    fn returns_brightness_without_manual_refresh_after_rollback() {
+        let expected = BTreeSet::from([reading(false).displays[0].id.clone()]);
+        let mut count = 0;
+        let snapshot = scan_after_rollback(&expected, &[0, 0], || {
+            count += 1;
+            Ok(reading(count >= 2))
+        })
+        .unwrap();
+        assert_eq!(count, 2);
+        assert!(snapshot.displays[0].brightness.is_some());
+    }
+
+    #[test]
+    fn gives_up_without_reusing_stale_controls() {
+        let expected = BTreeSet::from([reading(false).displays[0].id.clone()]);
+        let mut count = 0;
+        let snapshot = scan_after_rollback(&expected, &[0, 0], || {
+            count += 1;
+            Ok(reading(false))
+        })
+        .unwrap();
+        assert_eq!(count, 3);
+        assert!(snapshot.displays[0].brightness.is_none());
+    }
 }

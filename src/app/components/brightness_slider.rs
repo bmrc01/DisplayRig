@@ -1,0 +1,80 @@
+use crate::app::{DisplayPanel, Theme};
+use crate::displays::Display;
+use gpui::{Context, Div, ElementId, ScrollDelta, div, prelude::*, px};
+
+impl DisplayPanel {
+    pub(in crate::app) fn brightness_control(
+        &self,
+        display: &Display,
+        level: u32,
+        theme: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let (slider, shown) = self.brightness_slider(display, level, theme, cx);
+        div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .gap_3()
+            .child(slider)
+            .child(
+                theme
+                    .muted()
+                    .w(px(36.))
+                    .text_right()
+                    .child(format!("{shown}%")),
+            )
+    }
+
+    fn brightness_slider(
+        &self,
+        display: &Display,
+        level: u32,
+        theme: Theme,
+        cx: &Context<Self>,
+    ) -> (Div, u32) {
+        let shown = self.brightness_level(&display.id).unwrap_or(level);
+        let enabled = !self.busy && !self.switching;
+        let weak = cx.entity().downgrade();
+        let drag_owner = weak.clone();
+        let id = display.id.clone();
+        let drag_id = id.clone();
+        let wheel_id = id.clone();
+        let slider = fluent_gpui::Slider::new(
+            (ElementId::from(id.clone()), "slider"),
+            format!("{} brightness", display.name),
+        )
+        .value(shown as f32)
+        .keyboard_step(5.)
+        .fill_width()
+        .enabled(enabled)
+        .light_theme(theme.light)
+        .with_accent(theme.accent)
+        .on_changed(move |value, _, cx| {
+            let _ = weak.update(cx, |panel, cx| {
+                panel.brightness(&id, value.round() as u32, cx)
+            });
+        })
+        .on_drag_changed(move |dragging, window, cx| {
+            let _ = drag_owner.update(cx, |panel, _| {
+                panel.brightness_drag =
+                    dragging.then(|| (window.window_handle().window_id(), drag_id.clone()));
+            });
+        });
+        let track = div().min_w_0().flex_1().child(slider).when(enabled, |el| {
+            el.on_scroll(cx.listener(move |panel, event: &gpui::ScrollEvent, _, cx| {
+                let steps = match event.delta {
+                    ScrollDelta::Lines(delta) if delta.y != 0. => delta.y.signum() as i32 * 5,
+                    ScrollDelta::Pixels(delta) if delta.y != px(0.) => {
+                        let pixels = delta.y.as_f32();
+                        pixels.signum() as i32 * (pixels.abs() / 8.).round().max(1.) as i32
+                    }
+                    _ => return,
+                };
+                cx.stop_propagation();
+                panel.step_brightness(&wheel_id, steps, cx);
+            }))
+        });
+        (track, shown)
+    }
+}

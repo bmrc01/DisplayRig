@@ -1,7 +1,7 @@
-use super::{Panel, Theme};
+use crate::app::{DisplayPanel, Theme};
 use gpui::{Context, Div, ElementId, div, prelude::*, px};
 
-pub(super) struct Dropdown<T> {
+pub(in crate::app) struct Dropdown<T> {
     pub label: &'static str,
     pub value: String,
     pub options: Vec<(String, T)>,
@@ -10,11 +10,11 @@ pub(super) struct Dropdown<T> {
 }
 
 impl<T: Copy + 'static> Dropdown<T> {
-    pub(super) fn render(
+    pub(in crate::app) fn render(
         self,
         theme: Theme,
-        cx: &Context<Panel>,
-        on_select: impl Fn(&mut Panel, T, &mut Context<Panel>) + 'static,
+        cx: &Context<DisplayPanel>,
+        on_select: impl Fn(&mut DisplayPanel, T, &mut Context<DisplayPanel>) + 'static,
     ) -> Div {
         let owner = cx.entity().downgrade();
         let Self {

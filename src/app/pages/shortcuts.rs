@@ -1,22 +1,23 @@
+//! Shortcut list and interactive key recording.
+mod keycap;
 use anyhow::{Context as _, Result, ensure};
-use gpui::{
-    Context, Div, FocusHandle, FontWeight, KeyDownEvent, Role, Window, div, prelude::*, px,
-};
+use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, px};
+use keycap::shortcut_keycap;
 
 use crate::profiles::Profiles;
 use crate::shortcuts::{Action, Chord, MAX_STEP, MIN_STEP, Recorder, ShortcutSettings};
 
-use super::dropdown::Dropdown;
-use super::theme::{ButtonStyle, Theme, icon, page, section_title};
-use super::{Page, Panel, native_window};
+use crate::app::components::dropdown::Dropdown;
+use crate::app::theme::{ButtonStyle, Theme, icon, page, section_title};
+use crate::app::{DisplayPanel, Page, native_window};
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) enum ShortcutTarget {
+pub(in crate::app) enum ShortcutTarget {
     Global(Action),
     Profile,
 }
 
-pub(super) struct ShortcutCapture {
+pub(in crate::app) struct ShortcutCapture {
     target: ShortcutTarget,
     token: u64,
     recorder: Recorder,
@@ -41,8 +42,8 @@ impl ShortcutTarget {
     }
 }
 
-impl Panel {
-    pub(super) fn sync_shortcuts(&mut self) {
+impl DisplayPanel {
+    pub(in crate::app) fn sync_shortcuts(&mut self) {
         if let Some(hotkeys) = &mut self.hotkeys {
             let defaults = ShortcutSettings::default();
             let settings = self
@@ -53,7 +54,7 @@ impl Panel {
         }
     }
 
-    pub(super) fn shortcut_step(&self) -> i32 {
+    pub(in crate::app) fn shortcut_step(&self) -> i32 {
         self.profiles.as_ref().map_or_else(
             || ShortcutSettings::default().step(),
             |profiles| profiles.shortcuts.step(),
@@ -105,7 +106,7 @@ impl Panel {
         cx.notify();
     }
 
-    pub(super) fn preview_shortcut(
+    pub(in crate::app) fn preview_shortcut(
         &mut self,
         token: u64,
         chord: Option<Chord>,
@@ -123,7 +124,7 @@ impl Panel {
         }
     }
 
-    pub(super) fn pause_shortcut_capture(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app) fn pause_shortcut_capture(&mut self, cx: &mut Context<Self>) {
         if let Some(capture) = &mut self.shortcut_capture {
             capture.recorder.reset_pressed();
             if capture.modifier_preview.take().is_some() {
@@ -132,13 +133,13 @@ impl Panel {
         }
     }
 
-    pub(super) fn is_recording_shortcut(&self) -> bool {
+    pub(in crate::app) fn is_recording_shortcut(&self) -> bool {
         self.shortcut_capture
             .as_ref()
             .is_some_and(|capture| capture.recorder.is_foreground())
     }
 
-    pub(super) fn cancel_shortcut_capture(
+    pub(in crate::app) fn cancel_shortcut_capture(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -153,7 +154,7 @@ impl Panel {
         true
     }
 
-    pub(super) fn move_shortcut_focus(
+    pub(in crate::app) fn move_shortcut_focus(
         &mut self,
         reverse: bool,
         window: &mut Window,
@@ -271,7 +272,7 @@ impl Panel {
         Ok(())
     }
 
-    pub(super) fn save_with_shortcut(
+    pub(in crate::app) fn save_with_shortcut(
         &mut self,
         profiles: &Profiles,
         action: &Action,
@@ -299,7 +300,7 @@ impl Panel {
         Ok(())
     }
 
-    pub(super) fn shortcut_dialog(
+    pub(in crate::app) fn shortcut_dialog(
         &self,
         theme: Theme,
         cx: &Context<Self>,
@@ -477,7 +478,12 @@ impl Panel {
         )
     }
 
-    pub(super) fn shortcuts_page(&self, theme: Theme, _window: &Window, cx: &Context<Self>) -> Div {
+    pub(in crate::app) fn shortcuts_page(
+        &self,
+        theme: Theme,
+        _window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let defaults = ShortcutSettings::default();
         let settings = self
             .profiles
@@ -532,8 +538,8 @@ impl Panel {
                 "Direct shortcuts apply profiles immediately. The picker asks you to confirm.",
             ))
             .child(self.shortcut_row(
-                ShortcutTarget::Global(Action::Picker),
-                settings.chord(&Action::Picker),
+                ShortcutTarget::Global(Action::ProfilePicker),
+                settings.chord(&Action::ProfilePicker),
                 theme,
                 cx,
             ))
@@ -613,7 +619,7 @@ impl Panel {
             })
     }
 
-    pub(super) fn shortcut_row(
+    pub(in crate::app) fn shortcut_row(
         &self,
         target: ShortcutTarget,
         chord: Option<Chord>,
@@ -623,7 +629,7 @@ impl Panel {
         let (title, glyph, registration_error) = match &target {
             ShortcutTarget::Global(action) => (
                 action.label().to_owned(),
-                if *action == Action::Picker {
+                if *action == Action::ProfilePicker {
                     "\u{e8fd}"
                 } else {
                     "\u{e706}"
@@ -696,109 +702,4 @@ impl Panel {
                 )
             })
     }
-}
-
-fn shortcut_keycap(label: String, theme: Theme, invalid: bool, large: bool) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(if large { 50. } else { 26. }))
-        .min_w(px(if large { 50. } else { 28. }))
-        .px(px(if large { 18. } else { 6. }))
-        .rounded(px(if large { 8. } else { 4. }))
-        .border_1()
-        .border_color(if invalid { theme.error } else { theme.accent })
-        .bg(if invalid {
-            theme.error.alpha(0.14)
-        } else {
-            theme.accent
-        })
-        .text_color(if invalid {
-            theme.error
-        } else {
-            theme.on_accent
-        })
-        .text_size(px(if large { 16. } else { 12. }))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(match label.as_str() {
-            "Win" => div().child(windows_key_mark(
-                if large { 18. } else { 12. },
-                if invalid {
-                    theme.error
-                } else {
-                    theme.on_accent
-                },
-            )),
-            "Shift" => div()
-                .text_size(px(if large { 24. } else { 16. }))
-                .child("⇧"),
-            _ => div().child(label),
-        })
-}
-
-fn windows_key_mark(side: f32, color: gpui::Rgba) -> gpui::Stateful<Div> {
-    let gap = px(2.);
-    let tile = (px(side) - gap) / 2.;
-    let row = || {
-        div()
-            .flex()
-            .gap(gap)
-            .children((0..2).map(|_| div().size(tile).flex_shrink_0().bg(color)))
-    };
-    div()
-        .size(px(side))
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .gap(gap)
-        .id("windows-key-mark")
-        .role(Role::Image)
-        .aria_label("Windows")
-        .child(row())
-        .child(row())
-}
-
-#[cfg(test)]
-#[test]
-#[ignore = "uses a hidden GPUI window on a real Windows desktop"]
-fn windows_keycaps_draw_without_a_private_font_glyph() {
-    struct KeycapPreview;
-
-    impl gpui::Render for KeycapPreview {
-        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let dark = Theme::for_window(window, super::theme::ThemeChoice::Dark);
-            let light = Theme::for_window(window, super::theme::ThemeChoice::Light);
-            div().flex().gap(px(16.)).children(
-                [(dark, false), (light, false), (dark, true), (light, true)]
-                    .into_iter()
-                    .flat_map(|(theme, invalid)| {
-                        [
-                            shortcut_keycap("Win".into(), theme, invalid, false),
-                            shortcut_keycap("Win".into(), theme, invalid, true),
-                        ]
-                    }),
-            )
-        }
-    }
-
-    gpui_platform::application()
-        .with_quit_mode(gpui::QuitMode::Explicit)
-        .run(|cx| {
-            let window = cx
-                .open_window(
-                    gpui::WindowOptions {
-                        show: false,
-                        focus: false,
-                        ..Default::default()
-                    },
-                    |_, cx| cx.new(|_| KeycapPreview),
-                )
-                .expect("open isolated keycap preview");
-            cx.update_window(gpui::AnyWindowHandle::from(window), |_, window, cx| {
-                window.draw(cx).clear(cx)
-            })
-            .expect("draw both Windows keycap sizes");
-            cx.quit();
-        });
 }

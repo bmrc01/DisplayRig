@@ -1,13 +1,17 @@
+//! DisplayRig runs one Windows process. The tray and global shortcuts send
+//! commands to the GPUI event loop in `app::runtime`.
+//!
+//! For a profile switch, start in `app::profile_switch`. The saved layout
+//! lives in `profiles`, while `displays::configuration` applies it to Windows.
+//! Brightness requests go through `app::brightness` and the monitor controls
+//! in `displays`. Only controls shared by views belong in `app::components`.
+
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
 mod displays;
-#[cfg(windows)]
-mod editor;
-#[cfg(windows)]
-mod popover;
 #[cfg(windows)]
 mod profiles;
 #[cfg(windows)]
@@ -18,6 +22,33 @@ mod startup;
 mod tray;
 #[cfg(windows)]
 mod updates;
+
+#[cfg(windows)]
+fn acquire_instance() -> anyhow::Result<Option<std::os::windows::io::OwnedHandle>> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::core::w;
+
+    // SAFETY: The name is NUL terminated and the mutex uses default security.
+    let instance = unsafe { CreateMutexW(None, false, w!("Local\\DisplayRig-0b309a31"))? };
+    // SAFETY: Read the calling thread's last-error value before any other Win32 call.
+    let already_running = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    // SAFETY: CreateMutexW returned an open handle whose ownership transfers here.
+    let instance = unsafe { OwnedHandle::from_raw_handle(instance.0) };
+    Ok((!already_running).then_some(instance))
+}
+
+#[cfg(windows)]
+fn run(first_run: bool) {
+    use windows::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+    };
+
+    // SAFETY: This requests physical coordinates before creating any UI windows.
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    app::run(first_run);
+}
 
 #[cfg(windows)]
 fn data_dir() -> anyhow::Result<std::path::PathBuf> {
@@ -37,8 +68,13 @@ fn main() {
         return;
     }
     #[cfg(debug_assertions)]
-    if std::env::args().any(|arg| arg == "--popover-frame-bench") {
-        popover::frame_benchmark();
+    if std::env::args().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--tray-brightness-frame-bench" | "--popover-frame-bench"
+        )
+    }) {
+        app::tray_brightness_benchmark();
         return;
     }
     #[cfg(debug_assertions)]
@@ -57,11 +93,16 @@ fn main() {
         return;
     }
     #[cfg(debug_assertions)]
-    if std::env::args().any(|arg| arg == "--popover-preview") {
-        popover::preview();
+    if std::env::args().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--tray-brightness-preview" | "--popover-preview"
+        )
+    }) {
+        app::preview_tray_brightness();
         return;
     }
-    let instance = tray::acquire_instance();
+    let instance = acquire_instance();
     let mut first_run = false;
     velopack::VelopackApp::build()
         .set_auto_apply_on_startup(matches!(&instance, Ok(Some(_))))
@@ -72,7 +113,7 @@ fn main() {
         .run();
 
     match instance {
-        Ok(Some(_instance)) => tray::run(first_run),
+        Ok(Some(_instance)) => run(first_run),
         Ok(None) => {}
         Err(error) => tray::show_error(&format!("Could not run DisplayRig.\n\n{error:#}")),
     }

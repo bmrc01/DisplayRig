@@ -1,7 +1,7 @@
 use anyhow::Result;
 use gpui::Context;
 
-use super::Panel;
+use super::DisplayPanel;
 use crate::displays::PowerControl;
 
 fn power_failures<T>(items: Vec<(String, T)>, mut off: impl FnMut(T) -> Result<()>) -> Vec<String> {
@@ -11,12 +11,12 @@ fn power_failures<T>(items: Vec<(String, T)>, mut off: impl FnMut(T) -> Result<(
         .collect()
 }
 
-impl Panel {
-    pub(crate) fn power_ready(&self) -> bool {
+impl DisplayPanel {
+    pub(super) fn power_ready(&self) -> bool {
         !self.busy && !self.switching && !self.brightness_in_flight()
     }
 
-    pub(crate) fn power_off(&mut self, target: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn power_off(&mut self, target: Option<String>, cx: &mut Context<Self>) {
         if self.preview_mock || !self.power_ready() {
             return;
         }

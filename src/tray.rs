@@ -1,60 +1,25 @@
+//! Notification icon, context menu and native error messages.
 use std::cell::RefCell;
-use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
 use anyhow::{Context, Result};
 use async_channel::Sender;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, MenuItemKind, Submenu};
-use tray_icon::{
-    Icon, MouseButton, MouseButtonState, Rect, TrayIcon, TrayIconBuilder, TrayIconEvent,
-};
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
-use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetSystemMetricsForDpi,
-    SetProcessDpiAwarenessContext,
-};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
     MB_ICONERROR, MB_OK, MessageBoxW, SM_CXSMICON, SM_CYSMICON,
 };
 use windows::core::{PCWSTR, w};
 
+use crate::app::Command;
 use crate::displays;
 use crate::profiles::{Profiles, layout_matches};
-use crate::shortcuts::Chord;
-
-pub(crate) enum Command {
-    Popover(Rect),
-    Home,
-    Profile(String),
-    DirectProfile(String),
-    ProfilePicker(Chord),
-    AdjustBrightness(i32),
-    Shortcut(i32, Chord),
-    ShortcutPreview(u64, Option<Chord>),
-    Quit,
-}
 
 const PROFILE_PREFIX: &str = "profile:";
 const TRAY_ICON_RESOURCE: u16 = 2;
 
 thread_local! {
     static PROFILE_MENU: RefCell<Option<ProfileMenu>> = const { RefCell::new(None) };
-}
-
-pub(crate) fn acquire_instance() -> Result<Option<OwnedHandle>> {
-    // SAFETY: The name is NUL terminated and the mutex uses default security.
-    let instance = unsafe { CreateMutexW(None, false, w!("Local\\DisplayRig-0b309a31"))? };
-    // SAFETY: Read the calling thread's last-error value before any other Win32 call.
-    let already_running = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-    // SAFETY: CreateMutexW returned an open handle whose ownership transfers here.
-    let instance = unsafe { OwnedHandle::from_raw_handle(instance.0) };
-    Ok((!already_running).then_some(instance))
-}
-
-pub(crate) fn run(first_run: bool) {
-    // SAFETY: This requests physical coordinates before creating any UI windows.
-    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    crate::app::run(first_run);
 }
 
 pub(crate) fn show_error(message: &str) {
@@ -108,11 +73,11 @@ pub(crate) fn create(send: Sender<Command>) -> Result<TrayIcon> {
     let menu_send = send.clone();
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
         let command = if event.id == home_id {
-            Command::Home
+            Command::OpenHome
         } else if event.id == quit_id {
             Command::Quit
         } else if let Some(name) = event.id.0.strip_prefix(PROFILE_PREFIX) {
-            Command::Profile(name.to_owned())
+            Command::PreviewProfile(name.to_owned())
         } else {
             return;
         };
@@ -130,7 +95,7 @@ pub(crate) fn create(send: Sender<Command>) -> Result<TrayIcon> {
         {
             match (button, button_state) {
                 (MouseButton::Left, MouseButtonState::Up) => {
-                    let _ = send.try_send(Command::Popover(rect));
+                    let _ = send.try_send(Command::ToggleTrayBrightness(rect));
                 }
                 (MouseButton::Right, MouseButtonState::Down) => {
                     // tray-icon calls this on the tray window's thread before showing the menu.

@@ -2,8 +2,8 @@ use gpui::{Context, Div, SharedString, div, img, prelude::*, px};
 
 use crate::updates::State;
 
-use super::theme::{ButtonStyle, Theme, icon};
-use super::{APP_ICON, Panel};
+use crate::app::theme::{ButtonStyle, Theme, icon};
+use crate::app::{APP_ICON, DisplayPanel};
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -12,8 +12,8 @@ enum Action {
     Restart,
 }
 
-impl Panel {
-    pub(super) fn version_card(&self, theme: Theme, cx: &Context<Self>) -> Div {
+impl DisplayPanel {
+    pub(in crate::app) fn version_card(&self, theme: Theme, cx: &Context<Self>) -> Div {
         let state = self.updates.as_ref().map(|updates| &updates.read(cx).state);
         let can_restart = self.can_restart_for_update();
         let (title, detail, button): (&str, Option<SharedString>, _) = match state {

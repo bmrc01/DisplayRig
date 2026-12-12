@@ -1,0 +1,453 @@
+//! GPUI event loop and dispatch of tray and global shortcut commands.
+use super::Command;
+use crate::app::theme::ThemeChoice;
+use crate::app::{
+    ApplyMode, DisplayPanel, Hotkeys, NextControl, Page, PreviousControl, Scrollbar,
+    ShortcutAction, Updates, WindowManager, native_window, open_panel, profile_confirmation,
+    profile_picker, show_hidden_window, tray_brightness, welcome,
+};
+use crate::displays;
+use crate::profiles::Profiles;
+use crate::tray::{self, show_error};
+use anyhow::{Context as _, Result};
+use gpui::{
+    AnyWindowHandle, App, Entity, GraphicalEnvironment, KeyBinding, QuitMode, WindowingRequest,
+    prelude::*,
+};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+const RENDERER_IDLE_GRACE: Duration = Duration::from_secs(10);
+
+pub(crate) fn run(first_run: bool) {
+    gpui_platform::application()
+        .with_windowing(WindowingRequest::Headless)
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx| {
+            fluent_gpui::bind_text_box_keys(cx);
+            cx.bind_keys([
+                KeyBinding::new("tab", NextControl, None),
+                KeyBinding::new("shift-tab", PreviousControl, None),
+            ]);
+            let (send, commands) = async_channel::unbounded();
+            let icon = match tray::create(send.clone()) {
+                Ok(icon) => icon,
+                Err(error) => {
+                    show_error(&format!("Could not start DisplayRig.\n\n{error:#}"));
+                    cx.quit();
+                    return;
+                }
+            };
+            let ui = Rc::new(RefCell::new(WindowManager {
+                updates: Updates::start(cx),
+                ..WindowManager::default()
+            }));
+            ui.borrow_mut().panel(cx).update(cx, |panel, _| {
+                match Hotkeys::new(send.clone()) {
+                    Ok(hotkeys) => panel.hotkeys = Some(hotkeys),
+                    Err(error) => {
+                        eprintln!("Could not start DisplayRig shortcuts: {error:#}");
+                        panel.shortcut_service_error = Some(format!("{error:#}"));
+                    }
+                }
+                panel.sync_shortcuts();
+            });
+            let on_close = Rc::clone(&ui);
+            cx.on_window_closed(move |cx, closed| {
+                let on_close = Rc::clone(&on_close);
+                cx.defer(move |cx| {
+                    let mut ui = on_close.borrow_mut();
+                    if let Some(controls) = &ui.panel {
+                        controls.update(cx, |panel, _| {
+                            if panel
+                                .brightness_drag
+                                .as_ref()
+                                .is_some_and(|(window, _)| *window == closed)
+                            {
+                                panel.brightness_drag = None;
+                            }
+                        });
+                    }
+                    if ui
+                        .main_window
+                        .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed)
+                    {
+                        ui.main_window = None;
+                        if let Some(controls) = &ui.panel {
+                            controls.update(cx, |panel, _| {
+                                panel.editor = None;
+                                panel.profile_name = None;
+                                panel.close_requested = false;
+                                panel.main_power_needed.store(false, Ordering::Relaxed);
+                                panel.cancel_unused_power_refresh();
+                                panel.navigation = Default::default();
+                                panel.settings_icon = Default::default();
+                                panel.home_scroll = Scrollbar::default();
+                                panel.settings_scroll = Scrollbar::default();
+                                panel.shortcuts_scroll = Scrollbar::default();
+
+                                panel.shortcut_capture = None;
+                            });
+                        }
+                    }
+                    let closed_tray_brightness = ui
+                        .tray_brightness
+                        .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed);
+                    let expired_tray_brightness =
+                        closed_tray_brightness && !ui.tray_brightness_visible.get();
+                    if closed_tray_brightness {
+                        ui.tray_brightness = None;
+                        ui.tray_brightness_key = None;
+                        ui.tray_brightness_visible.set(false);
+                        if let Some(controls) = &ui.panel {
+                            controls.update(cx, |panel, _| panel.tray_brightness_hidden());
+                        }
+                    }
+                    if ui
+                        .profile_picker
+                        .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed)
+                    {
+                        ui.profile_picker = None;
+                    }
+                    if ui
+                        .profile_confirmation
+                        .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed)
+                    {
+                        ui.profile_confirmation = None;
+                        if let Some(controls) = &ui.panel {
+                            controls.update(cx, |panel, cx| panel.cancel_confirmation(closed, cx));
+                        }
+                    }
+                    if cx.windows().is_empty() {
+                        if ui.quitting {
+                            if let Some(panel) = &ui.panel {
+                                panel.update(cx, DisplayPanel::quit_when_idle);
+                            }
+                        } else if expired_tray_brightness {
+                            // The hidden popover already kept D3D warm for one grace period.
+                            if cx.graphical_environment().is_some() {
+                                cx.request_windowing(WindowingRequest::Headless).detach();
+                            }
+                        } else {
+                            ui._renderer_idle =
+                                Some(release_idle_renderer(RENDERER_IDLE_GRACE, cx));
+                        }
+                    }
+                });
+            })
+            .detach();
+            cx.spawn(async move |cx| {
+                let _icon = icon;
+                if first_run {
+                    let awakened = cx
+                        .update(|cx| {
+                            cx.request_windowing(WindowingRequest::Windowed(
+                                GraphicalEnvironment::detect(),
+                            ))
+                        })
+                        .await;
+                    let result = awakened.and_then(|_| cx.update(welcome::open));
+                    if let Err(error) = result {
+                        eprintln!("Could not open DisplayRig welcome window: {error:#}");
+                        cx.update(|cx| {
+                            if cx.windows().is_empty() {
+                                cx.request_windowing(WindowingRequest::Headless).detach();
+                            }
+                        });
+                    }
+                }
+                while let Ok(command) = commands.recv().await {
+                    let command = match command {
+                        Command::ShortcutPressed(id, chord) => {
+                            let Some(action) = cx.update(|cx| {
+                                let ui = ui.borrow();
+                                let panel = ui.panel.as_ref()?.read(cx);
+                                if panel.is_recording_shortcut() || ui.quitting {
+                                    return None;
+                                }
+                                panel.hotkeys.as_ref()?.pressed(id, chord)
+                            }) else {
+                                continue;
+                            };
+                            match action {
+                                ShortcutAction::Decrease => Command::AdjustBrightness(-1),
+                                ShortcutAction::Increase => Command::AdjustBrightness(1),
+                                ShortcutAction::ProfilePicker => Command::OpenProfilePicker(chord),
+                                ShortcutAction::Profile(name) => {
+                                    Command::ApplyProfileImmediately(name)
+                                }
+                            }
+                        }
+                        command => command,
+                    };
+                    let result = async {
+                        if matches!(command, Command::ToggleTrayBrightness(_)) {
+                            cx.update(|cx| ui.borrow_mut().prepare_tray_brightness(cx));
+                        }
+                        if matches!(
+                            command,
+                            Command::OpenHome
+                                | Command::ToggleTrayBrightness(_)
+                                | Command::PreviewProfile(_)
+                                | Command::OpenProfilePicker(_)
+                        ) && cx.update(|cx| cx.graphical_environment().is_none())
+                        {
+                            cx.update(|cx| {
+                                cx.request_windowing(WindowingRequest::Windowed(
+                                    GraphicalEnvironment::detect(),
+                                ))
+                            })
+                            .await?;
+                        }
+                        cx.update(|cx| ui.borrow_mut().handle(command, &send, cx))
+                    }
+                    .await;
+                    if let Err(error) = result {
+                        show_error(&format!("Could not complete the tray action.\n\n{error:#}"));
+                        cx.update(|cx| {
+                            if cx.windows().is_empty() && cx.graphical_environment().is_some() {
+                                cx.request_windowing(WindowingRequest::Headless).detach();
+                            }
+                        });
+                    }
+                }
+            })
+            .detach();
+        });
+}
+
+fn release_idle_renderer(delay: Duration, cx: &mut App) -> gpui::Task<()> {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(delay).await;
+        cx.update(|cx| {
+            if cx.windows().is_empty() && cx.graphical_environment().is_some() {
+                cx.request_windowing(WindowingRequest::Headless).detach();
+            }
+        });
+    })
+}
+
+impl WindowManager {
+    pub(super) fn prepare_tray_brightness(&mut self, cx: &mut App) {
+        if self.quitting || self.tray_brightness.is_some() {
+            return;
+        }
+        let controls = self.panel(cx);
+        controls.update(cx, DisplayPanel::prepare_tray_scan);
+    }
+
+    pub(super) fn handle(
+        &mut self,
+        command: Command,
+        send: &async_channel::Sender<Command>,
+        cx: &mut App,
+    ) -> Result<()> {
+        if self.quitting {
+            return Ok(());
+        }
+        match command {
+            Command::Quit => {
+                self.quitting = true;
+                self.destroy_tray_brightness(cx);
+                self.close_profile_picker(cx);
+                self.close_profile_confirmation(cx);
+                self.panel(cx).update(cx, |panel, _| {
+                    panel.shortcut_capture = None;
+                    panel.queued_profile = None;
+                    panel.queued_brightness.clear();
+                });
+                if let Some(window) = self.main_window {
+                    window.update(cx, |panel, window, cx| {
+                        if panel.request_close(cx) {
+                            window.remove_window();
+                        }
+                    })?;
+                } else {
+                    self.panel(cx).update(cx, DisplayPanel::quit_when_idle);
+                }
+            }
+            Command::ToggleTrayBrightness(anchor) => {
+                if self.tray_brightness_visible.get() {
+                    self.close_tray_brightness(cx);
+                } else {
+                    let controls = self.panel(cx);
+                    controls.update(cx, DisplayPanel::prepare_tray_scan);
+                    let cached = self.tray_brightness.zip(self.tray_brightness_key.clone());
+                    let (window, key) = tray_brightness::open(
+                        anchor,
+                        controls.clone(),
+                        send.clone(),
+                        cached,
+                        self.tray_brightness_visible.clone(),
+                        cx,
+                    )?;
+                    self.tray_brightness = Some(window);
+                    self.tray_brightness_key = Some(key);
+                }
+            }
+            Command::OpenHome => {
+                self.open_main(Page::Home, cx)?;
+                self.close_tray_brightness(cx);
+            }
+            Command::PreviewProfile(name) => {
+                let controls = self.panel(cx);
+                let panel = controls.read(cx);
+                if panel.switching || panel.confirmation_in_progress() {
+                    self.close_profile_picker(cx);
+                    return Ok(());
+                }
+                let layout = Profiles::load()?
+                    .entries
+                    .remove(&name)
+                    .with_context(|| format!("The profile {name:?} could not be found."))?;
+                self.close_profile_confirmation(cx);
+                let confirmation = profile_confirmation::open(name, controls.clone(), cx)?;
+                let id = AnyWindowHandle::from(confirmation).window_id();
+                self.profile_confirmation = Some(confirmation);
+                self.close_tray_brightness(cx);
+                self.close_profile_picker(cx);
+                controls.update(cx, |panel, cx| {
+                    panel.apply_profile(layout, ApplyMode::Confirm(Some(id)), cx);
+                });
+            }
+            Command::ApplyProfileImmediately(name) => {
+                let layout = Profiles::load()?
+                    .entries
+                    .remove(&name)
+                    .with_context(|| format!("The profile {name:?} could not be found."))?;
+                self.close_profile_picker(cx);
+                let headless = self.main_window.is_none();
+                self.panel(cx).update(cx, |panel, cx| {
+                    panel.apply_profile(
+                        layout,
+                        ApplyMode::Immediate {
+                            show_errors: headless,
+                        },
+                        cx,
+                    );
+                });
+            }
+            Command::OpenProfilePicker(chord) => {
+                let controls = self.panel(cx);
+                let panel = controls.read(cx);
+                if panel.switching || panel.confirmation_in_progress() {
+                    return Ok(());
+                }
+                if let Some(window) = self.profile_picker {
+                    window.update(cx, |picker, _, cx| picker.advance(cx))?;
+                } else {
+                    let profiles = Profiles::load()?.entries;
+                    let active = displays::current_layout().ok();
+                    let theme = panel.theme_choice;
+                    self.close_tray_brightness(cx);
+                    self.profile_picker = Some(profile_picker::open(
+                        profiles,
+                        active.as_ref(),
+                        chord,
+                        theme,
+                        send.clone(),
+                        cx,
+                    )?);
+                }
+            }
+            Command::AdjustBrightness(direction) => {
+                let headless = self.main_window.is_none() && !self.tray_brightness_visible.get();
+                self.panel(cx).update(cx, |panel, cx| {
+                    panel.shortcut_brightness(direction, headless, cx)
+                });
+            }
+            Command::PreviewShortcut(token, chord) => {
+                self.panel(cx)
+                    .update(cx, |panel, cx| panel.preview_shortcut(token, chord, cx));
+            }
+            Command::ShortcutPressed(..) => {
+                unreachable!("Shortcut commands are resolved before dispatch")
+            }
+        }
+        Ok(())
+    }
+
+    fn panel(&mut self, cx: &mut App) -> Entity<DisplayPanel> {
+        let controls = self.panel.get_or_insert_with(|| {
+            cx.new(|cx| {
+                if let Some(updates) = &self.updates {
+                    cx.observe(updates, |panel: &mut DisplayPanel, _, cx| {
+                        if panel.page == Page::Settings {
+                            cx.notify();
+                        }
+                    })
+                    .detach();
+                }
+                let entity = cx.weak_entity();
+                cx.observe_displays(move |_, cx| {
+                    let _ =
+                        entity.update(cx, |panel: &mut DisplayPanel, cx| panel.request_refresh(cx));
+                })
+                .detach();
+                DisplayPanel {
+                    updates: self.updates.clone(),
+                    theme_choice: ThemeChoice::load(),
+                    profiles: Profiles::load().ok(),
+                    ..DisplayPanel::default()
+                }
+            })
+        });
+        controls.clone()
+    }
+
+    fn open_main(&mut self, page: Page, cx: &mut App) -> Result<()> {
+        self.close_tray_brightness(cx);
+        if let Some(window) = self.main_window {
+            return window.update(cx, |panel, window, cx| {
+                panel.navigate(page, cx);
+                show_hidden_window(native_window(window)?)?;
+                window.activate_window();
+                Ok(())
+            })?;
+        }
+        let controls = self.panel(cx);
+        controls.update(cx, |panel, cx| {
+            panel.main_power_needed.store(true, Ordering::Relaxed);
+            panel.navigate(page, cx);
+            panel.request_refresh(cx);
+        });
+        self.main_window = Some(open_panel(controls, cx)?);
+        Ok(())
+    }
+
+    pub(super) fn close_tray_brightness(&mut self, cx: &mut App) {
+        if let Some(window) = self.tray_brightness {
+            let _ = tray_brightness::hide(window, cx);
+        } else {
+            self.tray_brightness_visible.set(false);
+            if let Some(controls) = &self.panel {
+                controls.update(cx, |panel, _| panel.tray_brightness_hidden());
+            }
+        }
+    }
+
+    pub(super) fn destroy_tray_brightness(&mut self, cx: &mut App) {
+        self.close_tray_brightness(cx);
+        if let Some(window) = self.tray_brightness.take() {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+        self.tray_brightness_key = None;
+    }
+
+    fn close_profile_picker(&mut self, cx: &mut App) {
+        if let Some(window) = self.profile_picker.take() {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+    }
+
+    fn close_profile_confirmation(&mut self, cx: &mut App) {
+        if let Some(window) = self.profile_confirmation.take() {
+            let id = AnyWindowHandle::from(window).window_id();
+            self.panel(cx)
+                .update(cx, |panel, cx| panel.cancel_confirmation(id, cx));
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+    }
+}

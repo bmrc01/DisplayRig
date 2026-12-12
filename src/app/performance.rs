@@ -1,4 +1,9 @@
 use super::*;
+use crate::app::Command;
+use crate::displays::Snapshot;
+use gpui::{AnyWindowHandle, GraphicalEnvironment, QuitMode, WindowingRequest};
+use gpui::{App, prelude::*};
+use std::time::Duration;
 
 fn snapshot(complete: bool) -> Snapshot {
     let mut displays = displays::preview_displays();
@@ -51,7 +56,7 @@ fn queues() {
         .run(|cx| {
             cx.spawn(async move |cx| {
                 for _ in 0..7 {
-                    let panel = cx.update(|cx| cx.new(|_| Panel::preview_panel()));
+                    let panel = cx.update(|cx| cx.new(|_| DisplayPanel::preview_panel()));
                     let start = Instant::now();
                     panel.update(cx, |p, cx| {
                         p.prepare_tray_scan(cx);
@@ -139,13 +144,13 @@ fn queues() {
                     );
                 }
                 // An actual display notification must still queue a full scan.
-                let panel = cx.update(|cx| cx.new(|_| Panel::preview_panel()));
+                let panel = cx.update(|cx| cx.new(|_| DisplayPanel::preview_panel()));
                 panel.update(cx, |p, cx| {
                     p.prepare_tray_scan(cx);
                     p.request_refresh(cx);
                     p.prepare_tray_scan(cx);
                     assert!(p.refresh_pending && !p.refresh_pending_power_only);
-                    p.tray_popover_hidden();
+                    p.tray_brightness_hidden();
                 });
                 wait(&panel, cx, |p| !p.refresh_in_flight && !p.refresh_pending).await;
                 cx.update(|cx| cx.quit());
@@ -162,12 +167,12 @@ fn profile_noop_and_error_outcomes_use_mocked_switch_worker() -> Result<()> {
         .map(|display| (display.id, display.settings))
         .collect();
     let direct = ApplyMode::Immediate { show_errors: true };
-    let mut panel = Panel::preview_panel();
+    let mut panel = DisplayPanel::preview_panel();
     panel.switching = true;
     assert!(matches!(direct.run(&active)?, (None, false)));
-    panel.finish_profile_noop(direct.popup());
+    panel.finish_profile_noop(direct.confirmation_window_id());
     assert!(!panel.switching && !panel.error && panel.status.is_empty());
-    assert!(panel.popover_message().is_none());
+    assert!(panel.tray_brightness_message().is_none());
 
     let missing = Layout::from([("disconnected".into(), Default::default())]);
     let Err(error) = direct.run(&missing) else {
@@ -175,7 +180,12 @@ fn profile_noop_and_error_outcomes_use_mocked_switch_worker() -> Result<()> {
     };
     panel.report_error(error);
     assert!(panel.error);
-    assert!(panel.popover_message().unwrap().contains("disconnected"));
+    assert!(
+        panel
+            .tray_brightness_message()
+            .unwrap()
+            .contains("disconnected")
+    );
     Ok(())
 }
 
@@ -189,7 +199,11 @@ fn different_profile_returns_a_reversible_fixture_preview() -> Result<()> {
     preview.restore()
 }
 
-async fn wait(panel: &Entity<Panel>, cx: &mut gpui::AsyncApp, ready: impl Fn(&Panel) -> bool) {
+async fn wait(
+    panel: &Entity<DisplayPanel>,
+    cx: &mut gpui::AsyncApp,
+    ready: impl Fn(&DisplayPanel) -> bool,
+) {
     let start = Instant::now();
     while !panel.update(cx, |p, _| ready(p)) {
         assert!(start.elapsed() < Duration::from_secs(4), "queue stalled");
@@ -260,7 +274,7 @@ fn windows_and_pages() {
                             .map(|(k, v)| (k.clone(), *v))
                             .collect();
                         let panel = cx.new(|_| {
-                            let mut panel = Panel::preview_panel();
+                            let mut panel = DisplayPanel::preview_panel();
                             panel.startup_enabled = Some(false);
                             panel.active = Some(active.clone());
                             panel.profiles = Some(Profiles {
@@ -352,15 +366,15 @@ fn windows_and_pages() {
 
 #[test]
 #[ignore = "interactive Windows: shows and hides a fixture tray popover; no hardware writes"]
-fn native_tray_popover() {
+fn native_tray_brightness() {
     gpui_platform::application()
         .with_windowing(WindowingRequest::Headless)
         .with_quit_mode(QuitMode::Explicit)
         .run(|cx| {
-            let controls = cx.new(|_| Panel {
+            let controls = cx.new(|_| DisplayPanel {
                 power_controls_fresh: true,
                 snapshot_loaded: true,
-                ..Panel::preview_panel()
+                ..DisplayPanel::preview_panel()
             });
             let (send, _receive) = async_channel::unbounded();
             let tray = tray_icon::TrayIconBuilder::new()
@@ -369,9 +383,9 @@ fn native_tray_popover() {
                 .expect("register benchmark tray icon");
             cx.spawn(async move |cx| {
                 let _receive = _receive;
-                let mut ui = TrayUi {
-                    controls: Some(controls),
-                    ..TrayUi::default()
+                let mut ui = WindowManager {
+                    panel: Some(controls),
+                    ..WindowManager::default()
                 };
 
                 // Let Explorer place the benchmark icon before asking for its real rectangle.
@@ -386,7 +400,7 @@ fn native_tray_popover() {
                     if cooled {
                         // Same GPUI lifecycle as the real tray expiration, with
                         // the idle wait outside the measured opening interval.
-                        cx.update(|cx| ui.destroy_popover(cx));
+                        cx.update(|cx| ui.destroy_tray_brightness(cx));
                         cx.background_executor()
                             .timer(Duration::from_millis(100))
                             .await;
@@ -403,7 +417,7 @@ fn native_tray_popover() {
                     let start = Instant::now();
                     if turn == 0 || cooled {
                         cx.update(|cx| {
-                            ui.prepare_popover(cx);
+                            ui.prepare_tray_brightness(cx);
                             cx.request_windowing(WindowingRequest::Windowed(
                                 GraphicalEnvironment::detect(),
                             ))
@@ -413,9 +427,10 @@ fn native_tray_popover() {
                     }
                     let next_frame = Rc::new(Cell::new(false));
                     cx.update(|cx| {
-                        ui.handle(Command::Popover(anchor), &send, cx).unwrap();
+                        ui.handle(Command::ToggleTrayBrightness(anchor), &send, cx)
+                            .unwrap();
                         let handle =
-                            AnyWindowHandle::from(ui.popover.expect("open native popover"));
+                            AnyWindowHandle::from(ui.tray_brightness.expect("open native popover"));
                         let next_frame = next_frame.clone();
                         cx.update_window(handle, |_, window, _| {
                             // SAFETY: GPUI owns this live HWND on the current UI thread.
@@ -462,12 +477,12 @@ fn native_tray_popover() {
                     cx.background_executor()
                         .timer(Duration::from_millis(180))
                         .await;
-                    cx.update(|cx| ui.close_popover(cx));
+                    cx.update(|cx| ui.close_tray_brightness(cx));
                     cx.background_executor()
                         .timer(Duration::from_millis(80))
                         .await;
                 }
-                cx.update(|cx| ui.destroy_popover(cx));
+                cx.update(|cx| ui.destroy_tray_brightness(cx));
                 cx.background_executor()
                     .timer(Duration::from_millis(200))
                     .await;

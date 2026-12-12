@@ -1,0 +1,244 @@
+//! Native main window and the panel rendered inside it.
+use crate::app::theme::{BODY_FONT, ButtonStyle, Theme, WINDOW_BACKDROP};
+use crate::app::{
+    APP_ICON, DisplayPanel, NextControl, PreviousControl, native_window,
+    navigation::COMPACT_PANE_WIDTH, show_hidden_window,
+};
+use anyhow::Result;
+use gpui::{
+    App, Bounds, Context, Entity, Role, Window, WindowBounds, WindowHandle, WindowOptions, div,
+    img, prelude::*, px, size,
+};
+
+#[cfg(debug_assertions)]
+pub(crate) fn preview_settings() {
+    gpui_platform::application().run(|cx| {
+        fluent_gpui::bind_text_box_keys(cx);
+        let panel = cx.new(|_| DisplayPanel {
+            page: crate::app::Page::Settings,
+            preview_mock: true,
+            startup_enabled: Some(false),
+            displays: crate::displays::preview_displays(),
+            ..DisplayPanel::default()
+        });
+        open_panel(panel, cx).expect("open settings preview");
+    });
+}
+
+pub(super) fn open_panel(
+    panel: Entity<DisplayPanel>,
+    cx: &mut App,
+) -> Result<WindowHandle<DisplayPanel>> {
+    let window = create_panel_window(panel, true, cx)?;
+    window.update(cx, |_, window, _| -> Result<()> {
+        show_hidden_window(native_window(window)?)?;
+        window.activate_window();
+        Ok(())
+    })??;
+    Ok(window)
+}
+
+pub(super) fn create_panel_window(
+    panel: Entity<DisplayPanel>,
+    show: bool,
+    cx: &mut App,
+) -> Result<WindowHandle<DisplayPanel>> {
+    let bounds = Bounds::centered(None, size(px(700. + COMPACT_PANE_WIDTH), px(670.)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(fluent_gpui::TitleBar::window_options("DisplayRig")),
+            window_background: WINDOW_BACKDROP,
+            show,
+            focus: show,
+            window_min_size: Some(size(px(480. + COMPACT_PANE_WIDTH), px(460.))),
+            ..Default::default()
+        },
+        |window, cx| {
+            let on_close = panel.downgrade();
+            window.on_window_should_close(cx, move |_, cx| {
+                on_close
+                    .update(cx, DisplayPanel::request_close)
+                    .unwrap_or(true)
+            });
+            panel.update(cx, |_panel, cx| {
+                cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                    .detach();
+                cx.observe_window_activation(window, |panel, window, cx| {
+                    if !window.is_window_active() {
+                        panel.brightness_drag = None;
+                        panel.pause_shortcut_capture(cx);
+                    }
+                })
+                .detach();
+            });
+            panel
+        },
+    )
+}
+
+impl Render for DisplayPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.close_requested && !self.switching {
+            window.remove_window();
+        }
+        if let Some(pending) = self.pending.as_mut()
+            && pending.confirmation_window_id.is_none()
+            && std::mem::take(&mut pending.focus_on_render)
+        {
+            pending.focus.focus(window, cx);
+        }
+        let theme = Theme::for_window(window, self.theme_choice);
+        if let Some((field, _)) = &self.profile_name {
+            field.update(cx, |field, cx| {
+                field.set_theme(theme.light, theme.accent, theme.selection, cx)
+            });
+        }
+        let viewport = window.viewport_size();
+        self.navigation
+            .update_size(f32::from(viewport.width), f32::from(viewport.height));
+        let owner = cx.entity().downgrade();
+        div()
+            .id("panel")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.backdrop)
+            .font_family(BODY_FONT)
+            .text_size(px(14.))
+            .line_height(px(20.))
+            .text_color(theme.text)
+            .on_action(cx.listener(|panel, _: &NextControl, window, cx| {
+                if panel.move_shortcut_focus(false, window, cx) {
+                    return;
+                }
+                window.focus_next(cx);
+            }))
+            .on_action(cx.listener(|panel, _: &PreviousControl, window, cx| {
+                if panel.move_shortcut_focus(true, window, cx) {
+                    return;
+                }
+                window.focus_prev(cx);
+            }))
+            .on_key_down(
+                cx.listener(|panel, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        if panel.cancel_shortcut_capture(window, cx)
+                            || panel.navigation.dismiss_overlay()
+                        {
+                            cx.stop_propagation();
+                            cx.notify();
+                        } else if panel.main_preview().is_some() {
+                            panel.finish_preview(false, cx);
+                            cx.stop_propagation();
+                        }
+                    }
+                }),
+            )
+            .child(
+                fluent_gpui::TitleBar::new("DisplayRig")
+                    .force_expanded_height(true)
+                    .theme(theme.navigation_theme())
+                    .icon(img(APP_ICON.clone()).size(px(16.)))
+                    .custom_caption_glyphs(true)
+                    .is_pane_toggle_button_visible(true)
+                    .on_pane_toggle_requested(move |_, cx| {
+                        let _ = owner.update(cx, |panel, cx| {
+                            panel.shortcut_capture = None;
+                            panel.navigation.toggle();
+                            cx.notify();
+                        });
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.navigation_view(theme, window, cx)),
+            )
+            .when_some(self.main_preview(), |el, pending| {
+                let seconds = pending.seconds_remaining();
+                el.child(
+                    div()
+                        .id("profile-confirmation")
+                        .track_focus(&pending.focus)
+                        .role(Role::Group)
+                        .aria_label("Keep display changes")
+                        .on_key_down(cx.listener(
+                            |panel, event: &gpui::KeyDownEvent, window, cx| {
+                                if event.keystroke.key == "enter"
+                                    && !event.is_held
+                                    && panel
+                                        .main_preview()
+                                        .is_some_and(|pending| pending.focus.is_focused(window))
+                                {
+                                    panel.finish_preview(true, cx);
+                                    cx.stop_propagation();
+                                }
+                            },
+                        ))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .px_5()
+                        .py_3()
+                        .border_t_1()
+                        .border_color(theme.stroke)
+                        .child(
+                            div().flex_1().min_w(px(220.)).child(
+                                fluent_gpui::InfoBar::new(
+                                    "profile-countdown",
+                                    "Keep changes?",
+                                    format!("Reverting in {seconds}s"),
+                                )
+                                .severity(fluent_gpui::InfoSeverity::Warning)
+                                .light_theme(theme.light),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(theme.button(
+                                    "revert",
+                                    "Revert",
+                                    true,
+                                    cx.listener(|panel, _, _, cx| panel.finish_preview(false, cx)),
+                                ))
+                                .child(
+                                    theme
+                                        .styled_button(
+                                            "keep",
+                                            ButtonStyle::Accent,
+                                            true,
+                                            cx.listener(|panel, _, _, cx| {
+                                                panel.finish_preview(true, cx)
+                                            }),
+                                        )
+                                        .label("Keep changes"),
+                                ),
+                        ),
+                )
+            })
+            .when(!self.status.is_empty(), |el| {
+                el.child(
+                    fluent_gpui::InfoBar::new("displayrig-status", "", self.status.clone())
+                        .light_theme(theme.light)
+                        .with_accent(theme.accent)
+                        .severity(if self.error {
+                            fluent_gpui::InfoSeverity::Error
+                        } else {
+                            fluent_gpui::InfoSeverity::Informational
+                        }),
+                )
+            })
+            .when_some(self.profile_name_dialog(theme, cx), |el, dialog| {
+                el.child(dialog)
+            })
+            .when_some(self.shortcut_dialog(theme, cx), |el, dialog| {
+                el.child(dialog)
+            })
+    }
+}
