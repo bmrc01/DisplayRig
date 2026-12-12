@@ -2,7 +2,7 @@
 
 # DisplayRig
 
-Adjust monitor brightness and switch between saved display layouts from the Windows system tray.
+A small, blazingly fast Windows tray app for adjusting monitor brightness and switching between saved display layouts.
 
 ![DisplayRig showing display profiles, tray brightness controls, and keyboard shortcuts](assets/displayrig-screens.png)
 
