@@ -505,12 +505,28 @@ pub(crate) fn preview_settings() {
 }
 
 fn open_panel(panel: Entity<Panel>, cx: &mut App) -> Result<WindowHandle<Panel>> {
+    let window = create_panel_window(panel, true, cx)?;
+    window.update(cx, |_, window, _| -> Result<()> {
+        show_hidden_window(native_window(window)?)?;
+        window.activate_window();
+        Ok(())
+    })??;
+    Ok(window)
+}
+
+fn create_panel_window(
+    panel: Entity<Panel>,
+    show: bool,
+    cx: &mut App,
+) -> Result<WindowHandle<Panel>> {
     let bounds = Bounds::centered(None, size(px(700. + COMPACT_PANE_WIDTH), px(670.)), cx);
-    let window = cx.open_window(
+    cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(fluent_gpui::TitleBar::window_options("DisplayRig")),
             window_background: WINDOW_BACKDROP,
+            show,
+            focus: show,
             window_min_size: Some(size(px(480. + COMPACT_PANE_WIDTH), px(460.))),
             ..Default::default()
         },
@@ -532,13 +548,7 @@ fn open_panel(panel: Entity<Panel>, cx: &mut App) -> Result<WindowHandle<Panel>>
             });
             panel
         },
-    )?;
-    window.update(cx, |_, window, _| -> Result<()> {
-        show_hidden_window(native_window(window)?)?;
-        window.activate_window();
-        Ok(())
-    })??;
-    Ok(window)
+    )
 }
 
 fn native_window(window: &Window) -> Result<HWND> {

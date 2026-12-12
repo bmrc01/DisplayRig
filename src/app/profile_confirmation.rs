@@ -23,8 +23,21 @@ pub(super) fn open(
     panel: Entity<Panel>,
     cx: &mut App,
 ) -> anyhow::Result<WindowHandle<Confirmation>> {
+    open_with_visibility(name, panel, true, cx)
+}
+
+pub(super) fn open_with_visibility(
+    name: String,
+    panel: Entity<Panel>,
+    show: bool,
+    cx: &mut App,
+) -> anyhow::Result<WindowHandle<Confirmation>> {
     let handle = cx.open_window(
-        profile_popup_options(size(px(400.), px(240.)), cx),
+        gpui::WindowOptions {
+            focus: show,
+            show,
+            ..profile_popup_options(size(px(400.), px(240.)), cx)
+        },
         |window, cx| {
             let id = window.window_handle().window_id();
             window.set_window_title("DisplayRig profile confirmation");
@@ -52,13 +65,15 @@ pub(super) fn open(
             })
         },
     )?;
-    handle.update(cx, |popup, window, cx| {
-        if let Err(error) = activate_profile_popup(window) {
-            popup.dismiss(window, cx);
-            return Err(error);
-        }
-        Ok(())
-    })??;
+    if show {
+        handle.update(cx, |popup, window, cx| {
+            if let Err(error) = activate_profile_popup(window) {
+                popup.dismiss(window, cx);
+                return Err(error);
+            }
+            Ok(())
+        })??;
+    }
     Ok(handle)
 }
 
