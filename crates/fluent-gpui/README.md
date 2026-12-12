@@ -1,5 +1,7 @@
 # Fluent GPUI
 
+![Fluent GPUI Gallery on Windows, showing the Home page](docs/gallery-home.png)
+
 Fluent GPUI provides Fluent-inspired controls for GPUI 0.3.10 without requiring the Windows App SDK.
 
 For examples, run the [Gallery](examples/gallery.rs) from the crate directory with `cargo run --locked --example gallery`.
