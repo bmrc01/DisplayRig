@@ -25,6 +25,7 @@ pub struct ProgressBar {
     percent: Option<f32>,
     light: bool,
     accent: Option<Rgba>,
+    paused: bool,
 }
 impl ProgressBar {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, percent: f32) -> Self {
@@ -34,6 +35,7 @@ impl ProgressBar {
             percent: Some(percent),
             light: false,
             accent: None,
+            paused: false,
         }
     }
     pub fn indeterminate(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
@@ -41,6 +43,10 @@ impl ProgressBar {
             percent: None,
             ..Self::new(id, label, 0.)
         }
+    }
+    pub fn animation_paused(mut self, paused: bool) -> Self {
+        self.paused = paused;
+        self
     }
     pub fn light_theme(mut self, light: bool) -> Self {
         self.light = light;
@@ -57,7 +63,7 @@ impl RenderOnce for ProgressBar {
             .accent
             .unwrap_or_else(|| system_fallback_accent(self.light));
         let Some(percent) = self.percent else {
-            let seconds = if cx.reduce_motion() {
+            let seconds = if self.paused || cx.reduce_motion() {
                 CYCLE * 0.375
             } else {
                 let start = window.use_keyed_state(self.id.clone(), cx, |_, _| Instant::now());

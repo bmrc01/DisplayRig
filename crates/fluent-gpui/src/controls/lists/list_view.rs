@@ -13,7 +13,7 @@ pub struct ListView {
     label: SharedString,
     items: Vec<MenuFlyoutItem>,
     selected: Option<usize>,
-    leading: BTreeMap<usize,gpui::AnyElement>,
+    leading: BTreeMap<usize, gpui::AnyElement>,
     trailing_labels: BTreeMap<usize, SharedString>,
     light: bool,
     accent: Rgba,
@@ -50,8 +50,8 @@ impl ListView {
     }
 
     /// Add a leading visual to a command row.
-    pub fn leading(mut self,id:usize,element:impl IntoElement) -> Self {
-        self.leading.insert(id,element.into_any_element());
+    pub fn leading(mut self, id: usize, element: impl IntoElement) -> Self {
+        self.leading.insert(id, element.into_any_element());
         self
     }
 
@@ -223,7 +223,9 @@ impl RenderOnce for ListView {
                                             invoke(id, window, cx);
                                         })
                                 })
-                                .when_some(leading.remove(&id), |el,visual|el.child(div().mr_2().child(visual)))
+                                .when_some(leading.remove(&id), |el, visual| {
+                                    el.child(div().mr_2().child(visual))
+                                })
                                 .child(div().flex_1().min_w_0().truncate().child(label))
                                 .children(trailing.map(|status| {
                                     div()

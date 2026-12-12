@@ -46,10 +46,11 @@ pub fn apply(material: SystemMaterial, window: &Window, light: bool) -> bool {
         SystemMaterial::MicaAlt => DWMSBT_TABBEDWINDOW,
         SystemMaterial::DesktopAcrylic => DWMSBT_TRANSIENTWINDOW,
     };
+    // GPUI paints a custom title bar, but DWM owns native caption buttons.
+    // Keep their theme in sync even when going back to an opaque surface.
+    set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &i32::from(!light));
     if material == SystemMaterial::Solid || !effects_allowed() {
-        set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &DWMSBT_NONE);
-        frame(hwnd, 0);
-        window.set_background_appearance(Background::Opaque);
+        clear_backdrop(hwnd, window);
         return false;
     }
     // Clear the legacy Windows accent policy first. GPUI's Transparent
@@ -61,15 +62,37 @@ pub fn apply(material: SystemMaterial, window: &Window, light: bool) -> bool {
     } else {
         Background::MicaBackdrop
     });
-    set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &i32::from(!light));
-    if frame(hwnd, -1) && set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind) {
-        true
-    } else {
-        set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &DWMSBT_NONE);
-        frame(hwnd, 0);
-        window.set_background_appearance(Background::Opaque);
-        false
+    // Setting the final type must be last: GPUI's Mica mode sets a DWM
+    // backdrop of its own, but we only use it to preserve the scene alpha.
+    let applied = frame(hwnd, -1)
+        && set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind)
+        && backdrop(hwnd) == Some(kind);
+    if !applied {
+        clear_backdrop(hwnd, window);
     }
+    applied
+}
+
+fn backdrop(hwnd: HWND) -> Option<DWM_SYSTEMBACKDROP_TYPE> {
+    let mut kind = DWMSBT_NONE;
+    // DWM synchronously writes a single DWMWA_SYSTEMBACKDROP_TYPE value.
+    unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            (&mut kind as *mut DWM_SYSTEMBACKDROP_TYPE).cast(),
+            std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
+        )
+    }
+    .ok()
+    .map(|_| kind)
+}
+
+fn clear_backdrop(hwnd: HWND, window: &Window) {
+    // Disable the GPUI alpha clear before removing the DWM surface.
+    window.set_background_appearance(Background::Opaque);
+    set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &DWMSBT_NONE);
+    frame(hwnd, 0);
 }
 
 fn frame(hwnd: HWND, inset: i32) -> bool {

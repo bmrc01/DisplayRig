@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Font, FontFallbacks, SharedString, TitlebarOptions, Window, WindowControlArea,
-    div, font, prelude::*, px, rgb,
+    AnyElement, App, Font, FontFallbacks, Pixels, SharedString, TitlebarOptions, Window,
+    WindowControlArea, div, font, prelude::*, px, rgb,
 };
 
 use crate::NavigationTheme;
@@ -87,6 +87,53 @@ impl TitleBar {
     pub fn content(mut self, element: impl IntoElement) -> Self {
         self.content = Some(element.into_any_element());
         self
+    }
+
+    /// Center a bounded, interactive control and let the unused space around it drag the window.
+    ///
+    /// The four drag targets do not overlap the control. In particular this doesn't intercept
+    /// text selection, pointer input, or caption button hit tests.
+    pub fn content_with_drag_space(
+        self,
+        max_width: Pixels,
+        control_height: Pixels,
+        element: impl IntoElement,
+    ) -> Self {
+        let drag = |name: &'static str| {
+            div()
+                .id(name)
+                .debug_selector(move || name.to_owned())
+                .window_control_area(WindowControlArea::Drag)
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+        };
+        self.content(
+            div()
+                .size_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(drag("title-content-drag-top").w_full())
+                .child(
+                    div()
+                        .flex()
+                        .w_full()
+                        .h(control_height)
+                        .flex_none()
+                        .child(drag("title-content-drag-left").h_full())
+                        .child(
+                            div()
+                                .w_full()
+                                .max_w(max_width)
+                                .min_w_0()
+                                .h_full()
+                                .child(element),
+                        )
+                        .child(drag("title-content-drag-right").h_full()),
+                )
+                .child(drag("title-content-drag-bottom").w_full()),
+        )
     }
 
     /// Keep the expanded height even when none of the content slots are set.

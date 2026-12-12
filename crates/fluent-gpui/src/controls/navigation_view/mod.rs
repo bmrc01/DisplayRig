@@ -19,9 +19,7 @@ pub use theme::NavigationTheme;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, FocusHandle, MouseButton, Role, SharedString, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, App, FocusHandle, Role, SharedString, Window, div, prelude::*, px};
 
 use self::flyout::{FlyoutAction, FlyoutRow, NavigationFlyout};
 use self::item_presenter::{ItemBrushes, Navigate, NavigationViewItemPresenter};
@@ -77,10 +75,14 @@ pub struct NavigationPaneState {
 
 impl NavigationPaneState {
     pub fn update_size(&mut self, width: f32, height: f32) {
-        if self.size == Some((width, height)) {
+        self.update_layout(PaneDisplayMode::Auto, width, height);
+    }
+
+    fn update_layout(&mut self, requested: PaneDisplayMode, width: f32, height: f32) {
+        let next = requested.resolve(width);
+        if self.size == Some((width, height)) && self.mode == next {
             return;
         }
-        let next = PaneDisplayMode::Auto.resolve(width);
         match next {
             PaneDisplayMode::Left if !self.manually_closed => self.open = true,
             PaneDisplayMode::LeftMinimal => self.open = false,
@@ -135,6 +137,33 @@ impl NavigationPaneState {
 mod adaptive_tests {
     use super::*;
     use crate::generated::navigation_tokens::{COMPACT_THRESHOLD, EXPANDED_THRESHOLD};
+
+    #[test]
+    fn local_pane_toggles_in_fixed_modes_and_remains_manual_on_resize() {
+        let mut pane = NavigationPaneState::default();
+        pane.update_layout(PaneDisplayMode::Left, 460., 400.);
+        assert!(pane.is_open());
+        pane.toggle();
+        pane.update_layout(PaneDisplayMode::Left, 450., 400.);
+        assert!(!pane.is_open());
+        assert_eq!(pane.content_inset(), COMPACT_PANE_WIDTH);
+        pane.toggle();
+        assert!(pane.is_open());
+
+        pane.update_size(630., 400.);
+        assert!(!pane.is_open());
+        assert_eq!(pane.content_inset(), 0.);
+        pane.toggle();
+        assert!(pane.is_open());
+        assert!(pane.dismiss_overlay());
+        assert!(!pane.is_open());
+
+        pane.update_size(800., 400.);
+        assert!(!pane.is_open());
+        assert_eq!(pane.content_inset(), COMPACT_PANE_WIDTH);
+        pane.update_size(1010., 400.);
+        assert!(pane.is_open());
+    }
 
     #[test]
     fn runs_imported_winui_pane_scenarios() {
@@ -593,6 +622,7 @@ impl<Id: Clone + Eq + 'static> RenderOnce for NavigationView<Id> {
                             id: item.id,
                             label: item.label,
                             icon: item.icon,
+                            children: item.children,
                         },
                         NavigationViewEntry::Header { id, label } => TopEntry::Header { id, label },
                         NavigationViewEntry::Separator => TopEntry::Separator,
@@ -611,9 +641,57 @@ impl<Id: Clone + Eq + 'static> RenderOnce for NavigationView<Id> {
             .render(window, cx)
             .into_any_element();
         }
-        let viewport = f32::from(window.viewport_size().width);
+        let local = window.use_keyed_state(
+            (gpui::ElementId::from(id.clone()), "local-pane"),
+            cx,
+            |_, _| {
+                (
+                    Rc::new(Cell::new(None)),
+                    Rc::new(RefCell::new(NavigationPaneState::default())),
+                )
+            },
+        );
+        let (measured_width, local_pane) = local.read(cx).clone();
+        let viewport = measured_width
+            .get()
+            .unwrap_or_else(|| f32::from(window.viewport_size().width));
+        if open.is_none() {
+            local_pane.borrow_mut().update_layout(mode, viewport, 0.);
+        }
         let mode = mode.resolve(viewport);
-        let open = open.unwrap_or(mode == PaneDisplayMode::Left);
+        let controlled = open.is_some();
+        let open = open.unwrap_or_else(|| local_pane.borrow().is_open());
+        let overlay_dismiss = if controlled {
+            on_pane_toggle.clone()
+        } else {
+            let pane = local_pane.clone();
+            let callback = on_pane_toggle.clone();
+            let dismiss: OnPaneToggle = Rc::new(move |_, window, cx| {
+                pane.borrow_mut().dismiss();
+                if let Some(callback) = &callback {
+                    callback(false, window, cx);
+                }
+                window.refresh();
+            });
+            Some(dismiss)
+        };
+        let on_pane_toggle = if controlled {
+            on_pane_toggle
+        } else {
+            let callback = on_pane_toggle;
+            let handler: OnPaneToggle = Rc::new(move |open, window, cx| {
+                let mut pane = local_pane.borrow_mut();
+                if pane.is_open() != open {
+                    pane.toggle();
+                }
+                drop(pane);
+                if let Some(callback) = &callback {
+                    callback(open, window, cx);
+                }
+                window.refresh();
+            });
+            Some(handler)
+        };
         let collapsed = if mode == PaneDisplayMode::LeftMinimal {
             0.
         } else {
@@ -926,7 +1004,7 @@ impl<Id: Clone + Eq + 'static> RenderOnce for NavigationView<Id> {
                 .collect::<Vec<_>>()
         };
         let dismiss = if open && mode != PaneDisplayMode::Left {
-            on_pane_toggle.clone().map(|handler| {
+            overlay_dismiss.map(|handler| {
                 let dismiss: Dismiss = Box::new(move |window, cx| handler(false, window, cx));
                 dismiss
             })
@@ -941,20 +1019,40 @@ impl<Id: Clone + Eq + 'static> RenderOnce for NavigationView<Id> {
             } else {
                 "Expand navigation"
             })
-            .h(px(40.))
-            .w(px(48.))
+            .h(px(36.))
+            .w(px(40.))
+            .my(px(2.))
+            .mx(px(4.))
             .flex_shrink_0()
             .flex()
             .justify_center()
             .items_center()
-            .child(pane_toggle_icon.unwrap_or_else(|| div().child("\u{2630}").into_any_element()))
+            .rounded(px(4.))
+            .hover(move |el| el.bg(theme.hover))
+            .child(pane_toggle_icon.unwrap_or_else(|| {
+                if cfg!(windows) {
+                    div()
+                        .font_family("Segoe Fluent Icons")
+                        .text_size(px(16.))
+                        .child("\u{e700}")
+                        .into_any_element()
+                } else {
+                    div().child("\u{2630}").into_any_element()
+                }
+            }))
             .when_some(on_pane_toggle, |el, handler| {
-                el.cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        handler(!open, window, cx)
-                    })
+                el.tab_stop(true)
+                    .on_click(move |_, window, cx| handler(!open, window, cx))
             });
         let overlay = mode != PaneDisplayMode::Left;
+        let has_minimal_toggle = pane_toggle_visible && mode == PaneDisplayMode::LeftMinimal;
+        let (pane_toggle, minimal_toggle) = if pane_toggle_visible && show_rows {
+            (Some(toggle), None)
+        } else if has_minimal_toggle {
+            (None, Some(toggle))
+        } else {
+            (None, None)
+        };
         let pane = div()
             .id("navigation-pane")
             .role(Role::Navigation)
@@ -972,7 +1070,7 @@ impl<Id: Clone + Eq + 'static> RenderOnce for NavigationView<Id> {
             .py(px(3.))
             .flex()
             .flex_col()
-            .when(pane_toggle_visible && show_rows, |el| el.child(toggle))
+            .children(pane_toggle)
             .when(show_rows, |el| {
                 el.child(
                     div()
@@ -1105,15 +1203,32 @@ impl<Id: Clone + Eq + 'static> RenderOnce for NavigationView<Id> {
             .when(mode != PaneDisplayMode::LeftMinimal, |el| {
                 el.rounded_tl(px(8.)).border_l_1()
             })
+            .when(has_minimal_toggle, |el| el.pt(px(40.)))
             .child(content);
         div()
             .id(id)
+            .relative()
             .size_full()
             .bg(theme.pane)
             .text_color(theme.text)
             .when(cfg!(target_os = "windows"), |el| {
                 el.font_family("Segoe UI Variable Text")
             })
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        let width = f32::from(bounds.size.width);
+                        if measured_width.replace(Some(width)) != Some(width) {
+                            window.request_animation_frame();
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .left_0()
+                .top_0()
+                .size_full(),
+            )
             .child(SplitView {
                 pane: pane.into_any_element(),
                 content: surface.into_any_element(),
@@ -1121,6 +1236,9 @@ impl<Id: Clone + Eq + 'static> RenderOnce for NavigationView<Id> {
                 compact_width: collapsed,
                 pane_width: width,
                 dismiss,
+            })
+            .when_some(minimal_toggle, |el, toggle| {
+                el.child(div().absolute().top_0().left_0().child(toggle))
             })
             .when_some(flyout.into_inner(), |el, flyout| el.child(flyout))
             .into_any_element()

@@ -162,6 +162,7 @@ pub struct SettingsCard {
     id: ElementId,
     header: SharedString,
     description: Option<SharedString>,
+    description_element: Option<AnyElement>,
     icon: Option<AnyElement>,
     bitmap_icon: bool,
     action_icon: Option<AnyElement>,
@@ -186,6 +187,7 @@ impl SettingsCard {
             id: id.into(),
             header: header.into(),
             description: None,
+            description_element: None,
             icon: None,
             bitmap_icon: false,
             action_icon: None,
@@ -202,9 +204,17 @@ impl SettingsCard {
         }
     }
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description_element = None;
         self.description = Some(description.into());
         self
     }
+    /// The Toolkit Description slot also accepts interactive content such as a help link.
+    pub fn description_element(mut self, element: impl IntoElement) -> Self {
+        self.description = None;
+        self.description_element = Some(element.into_any_element());
+        self
+    }
+
     pub fn header_icon(mut self, icon: impl IntoElement) -> Self {
         self.icon = Some(icon.into_any_element());
         self
@@ -264,6 +274,7 @@ impl SettingsCard {
             id,
             header,
             description,
+            description_element,
             icon,
             bitmap_icon,
             action_icon,
@@ -363,7 +374,9 @@ impl SettingsCard {
         let inline = position == Arrangement::Inline;
         let mut show_icon = !left && !matches!(position, Arrangement::Wrapped { icon: false });
         let has_icon = show_icon && icon.is_some();
-        let has_header = !header.is_empty() || description.as_ref().is_some_and(|d| !d.is_empty());
+        let has_header = !header.is_empty()
+            || description_element.is_some()
+            || description.as_ref().is_some_and(|d| !d.is_empty());
         show_icon &= has_icon;
         let [pad_l, pad_t, pad_r, pad_b] = if disclosure.is_some() {
             EXPANDER_HEADER_PADDING
@@ -400,6 +413,7 @@ impl SettingsCard {
             .whitespace_normal()
             .when(inline && content.is_some(), |e| e.mr(px(HEADER_MARGIN[2])))
             .when(!header.is_empty(), |e| e.child(header.clone()))
+            .children(description_element)
             .when_some(description.filter(|v| !v.is_empty()), |e, v| {
                 e.child(
                     div()

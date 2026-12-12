@@ -5,8 +5,8 @@ use crate::generated::control_resources::{
 };
 use crate::primitives::colors::{primary, system_fallback_accent};
 use gpui::{
-    App, ElementId, FontFallbacks, IntoElement, Rgba, Role, SharedString, Window, div, font,
-    prelude::*, px, rgb,
+    AnyElement, App, ElementId, FontFallbacks, IntoElement, Rgba, Role, SharedString, Window, div,
+    font, prelude::*, px, rgb,
 };
 
 /// Compact status surface for inline feedback.
@@ -28,6 +28,9 @@ pub struct InfoBar {
     light: bool,
     accent: Option<Rgba>,
     system_accent: Option<Rgba>,
+    icon_visible: bool,
+    action: Option<AnyElement>,
+    close: Option<Box<dyn Fn(&mut Window, &mut App)>>,
 }
 impl InfoBar {
     pub fn new(
@@ -43,10 +46,25 @@ impl InfoBar {
             light: false,
             accent: None,
             system_accent: None,
+            icon_visible: true,
+            action: None,
+            close: None,
         }
     }
     pub fn severity(mut self, severity: InfoSeverity) -> Self {
         self.severity = severity;
+        self
+    }
+    pub fn icon_visible(mut self, visible: bool) -> Self {
+        self.icon_visible = visible;
+        self
+    }
+    pub fn action(mut self, action: impl IntoElement) -> Self {
+        self.action = Some(action.into_any_element());
+        self
+    }
+    pub fn on_close(mut self, callback: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.close = Some(Box::new(callback));
         self
     }
     pub fn light_theme(mut self, light: bool) -> Self {
@@ -126,33 +144,39 @@ impl RenderOnce for InfoBar {
             .bg(background)
             .min_h(px(INFO_MIN_H))
             .pl(px(INFO_LEFT - 1.))
-            .pr(px(INFO_RIGHT - 1.))
+            .pr(px(if self.close.is_some() {
+                4.
+            } else {
+                INFO_RIGHT - 1.
+            }))
             .flex()
             .items_start()
             .gap(px(INFO_ICON_GAP))
             .text_size(px(INFO_FONT_SIZE))
             .line_height(px(LINE_HEIGHT))
             .text_color(primary(self.light))
-            .child(
-                div()
-                    .relative()
-                    .mt(px(INFO_ICON_TOP - 1.))
-                    .size(px(INFO_GLYPH_SIZE))
-                    .flex_shrink_0()
-                    .when(cfg!(windows), |el| {
-                        el.child(symbol(INFO_GLYPH_BACKGROUND, ink))
-                            .child(symbol(INFO_GLYPHS[index], paint[8]))
-                    })
-                    .when(!cfg!(windows), |el| {
-                        el.rounded_full()
-                            .bg(ink)
-                            .text_color(paint[8])
-                            .text_center()
-                            .text_size(px(12.))
-                            .line_height(px(INFO_GLYPH_SIZE))
-                            .child(fallback)
-                    }),
-            )
+            .when(self.icon_visible, |el| {
+                el.child(
+                    div()
+                        .relative()
+                        .mt(px(INFO_ICON_TOP - 1.))
+                        .size(px(INFO_GLYPH_SIZE))
+                        .flex_shrink_0()
+                        .when(cfg!(windows), |el| {
+                            el.child(symbol(INFO_GLYPH_BACKGROUND, ink))
+                                .child(symbol(INFO_GLYPHS[index], paint[8]))
+                        })
+                        .when(!cfg!(windows), |el| {
+                            el.rounded_full()
+                                .bg(ink)
+                                .text_color(paint[8])
+                                .text_center()
+                                .text_size(px(12.))
+                                .line_height(px(INFO_GLYPH_SIZE))
+                                .child(fallback)
+                        }),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -174,8 +198,31 @@ impl RenderOnce for InfoBar {
                     })
                     .when(!self.message.is_empty(), |el| {
                         el.child(div().max_w_full().child(self.message))
+                    })
+                    .when_some(self.action, |el, action| {
+                        el.child(div().w_full().child(action))
                     }),
             )
+            .when_some(self.close, |el, close| {
+                let theme = if self.light {
+                    crate::ButtonTheme::light()
+                } else {
+                    crate::ButtonTheme::dark()
+                };
+                el.child(
+                    crate::Button::new("close-info-bar", "")
+                        .variant(crate::ButtonVariant::Subtle)
+                        .theme(theme)
+                        .customize(|e| e.w(px(38.)).h(px(38.)).p_0().mt(px(4.)).aria_label("Close"))
+                        .icon(
+                            div()
+                                .font(font("Segoe Fluent Icons"))
+                                .text_size(px(16.))
+                                .child(if cfg!(windows) { "\u{e8bb}" } else { "x" }),
+                        )
+                        .on_click(move |_, window, cx| close(window, cx)),
+                )
+            })
     }
 }
 

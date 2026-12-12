@@ -9,6 +9,7 @@ use gpui::{
     point, prelude::*, px, relative, rgb, size,
 };
 use std::ops::Range;
+use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
 
 actions!(
@@ -30,6 +31,8 @@ actions!(
         Redo,
     ]
 );
+
+type QueryHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct TextBox {
     focus_handle: FocusHandle,
@@ -54,6 +57,7 @@ pub struct TextBox {
     blink: Option<gpui::Task<()>>,
     caret_visible: bool,
     edit_epoch: u64,
+    query: Option<QueryHandler>,
 }
 
 impl TextBox {
@@ -729,7 +733,11 @@ impl Render for TextBox {
         let accent = self.accent;
 
         let selection = self.selection_color;
-        let end_padding = if show_clear { 0. } else { TEXTBOX_RIGHT };
+        let end_padding = if show_clear || self.query.is_some() {
+            0.
+        } else {
+            TEXTBOX_RIGHT
+        };
         let background = if self.enabled && !focused {
             let borders = textbox_borders(self.light);
             crate::primitives::control_chrome::control_chrome(
@@ -775,7 +783,11 @@ impl Render for TextBox {
                 div()
                     .id("textbox")
                     .role(gpui::Role::TextInput)
-                    .aria_label(self.header.clone())
+                    .aria_label(if self.header.is_empty() {
+                        self.placeholder.clone()
+                    } else {
+                        self.header.clone()
+                    })
                     .aria_value(self.content.clone())
                     .relative()
                     .w_full()
@@ -863,6 +875,47 @@ impl Render for TextBox {
                                 .on_click(clear)
                                 .child(TEXTBOX_CLEAR_GLYPH),
                         )
+                    })
+                    .when_some(self.query.clone(), |el, query| {
+                        // WinUI AutoSuggestBox QueryButton: 32 × 28 DIP with a
+                        // 12 DIP Find glyph and a 2 DIP gap after the editor.
+                        el.child(
+                            div()
+                                .id("query")
+                                .role(gpui::Role::Button)
+                                .aria_label("Search")
+                                .relative()
+                                .ml(px(2.))
+                                .mr(px(1.))
+                                .w(px(32.))
+                                .h(px(28.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_default()
+                                .rounded(px(4.))
+                                .text_color(clear_fg)
+                                .text_size(px(12.))
+                                .font(gpui::Font {
+                                    fallbacks: Some(gpui::FontFallbacks::from_fonts(vec![
+                                        "Segoe MDL2 Assets".into(),
+                                    ])),
+                                    ..gpui::font("Segoe Fluent Icons")
+                                })
+                                .when(self.enabled, |button| {
+                                    button
+                                        .hover(move |style| style.bg(hover))
+                                        .active(move |style| {
+                                            style.bg(pressed).text_color(clear_pressed)
+                                        })
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_click(move |_, window, cx| query(window, cx))
+                                })
+                                .child("\u{e721}"),
+                        )
                     }),
             )
     }
@@ -893,6 +946,7 @@ impl TextBox {
             blink: None,
             caret_visible: true,
             edit_epoch: 0,
+            query: None,
         }
     }
 
@@ -904,6 +958,12 @@ impl TextBox {
         self.placeholder = label.into();
         self
     }
+    /// Add an inset Find button, as used by the WinUI AutoSuggestBox.
+    pub fn query_button(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.query = Some(Rc::new(handler));
+        self
+    }
+
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
