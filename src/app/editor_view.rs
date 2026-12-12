@@ -288,6 +288,27 @@ impl Panel {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(super) fn benchmark_open_editor(&mut self, cx: &mut Context<Self>) {
+        assert!(self.preview_mock);
+        self.editor = Some(Editor::new(
+            Draft {
+                layout: self.active.clone().expect("fixture layout"),
+                ..Default::default()
+            },
+            BTreeMap::new(),
+            &self.displays,
+            self.profiles.as_ref().expect("fixture profiles"),
+        ));
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(super) fn benchmark_open_profile_name(&mut self, cx: &mut Context<Self>) {
+        assert!(self.preview_mock);
+        self.ask_name(true, cx);
+    }
+
     pub(super) fn open_editor(&mut self, name: Option<String>, cx: &mut Context<Self>) {
         let layout = if let Some(name) = &name {
             self.profiles

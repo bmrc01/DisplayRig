@@ -92,12 +92,28 @@ pub(super) fn open(
     send: Sender<Command>,
     cx: &mut App,
 ) -> anyhow::Result<WindowHandle<Picker>> {
+    open_with_visibility(profiles, active, chord, theme, send, true, cx)
+}
+
+pub(super) fn open_with_visibility(
+    profiles: impl IntoIterator<Item = (String, Layout)>,
+    active: Option<&Layout>,
+    chord: Chord,
+    theme: ThemeChoice,
+    send: Sender<Command>,
+    show: bool,
+    cx: &mut App,
+) -> anyhow::Result<WindowHandle<Picker>> {
     let choices = Choices::new(profiles, active);
     let has_profiles = !choices.rows.is_empty();
     let footer = if has_profiles { FOOTER_HEIGHT } else { 0. };
     let height = HEADER_HEIGHT + ROW_HEIGHT * choices.rows.len().clamp(1, 7) as f32 + 18. + footer;
     let handle = cx.open_window(
-        profile_popup_options(size(px(360.), px(height)), cx),
+        gpui::WindowOptions {
+            focus: show,
+            show,
+            ..profile_popup_options(size(px(360.), px(height)), cx)
+        },
         |window, cx| {
             window.set_window_title("DisplayRig profile picker");
             cx.new(|cx| {
@@ -121,8 +137,10 @@ pub(super) fn open(
             })
         },
     )?;
-    handle.update(cx, |_, window, _| activate_profile_popup(window))??;
-    if has_profiles {
+    if show {
+        handle.update(cx, |_, window, _| activate_profile_popup(window))??;
+    }
+    if show && has_profiles {
         cx.spawn(async move |cx| {
             while chord.modifiers_held() {
                 cx.background_executor().timer(RELEASE_POLL_INTERVAL).await;

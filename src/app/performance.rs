@@ -198,3 +198,281 @@ async fn wait(panel: &Entity<Panel>, cx: &mut gpui::AsyncApp, ready: impl Fn(&Pa
             .await;
     }
 }
+
+fn assert_hidden<R: 'static + gpui::Render>(window: WindowHandle<R>, cx: &mut App) {
+    window
+        .update(cx, |_, window, _| {
+            let hwnd = native_window(window).expect("native fixture window");
+            // SAFETY: GPUI owns this live HWND on the current UI thread.
+            assert!(
+                !unsafe { IsWindowVisible(hwnd) }.as_bool(),
+                "fixture must stay hidden"
+            );
+        })
+        .expect("fixture window exists");
+}
+
+fn draw_sample<R: 'static + gpui::Render>(window: WindowHandle<R>, cx: &mut App) {
+    cx.update_window(AnyWindowHandle::from(window), |_, window, cx| {
+        window.draw(cx).clear(cx);
+    })
+    .expect("draw fixture window");
+}
+
+fn remove_sample<R: 'static + gpui::Render>(window: WindowHandle<R>, cx: &mut App) {
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+}
+
+fn report(case: &str, start: Instant) {
+    eprintln!("ui_sample_us {case} {}", start.elapsed().as_micros());
+}
+
+#[test]
+#[ignore = "Windows UI fixture; no real profiles, device writes, tray registration or visible windows"]
+fn windows_and_pages() {
+    let began = Instant::now();
+    gpui_platform::application()
+        .with_windowing(WindowingRequest::Headless)
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx| {
+            report("headless_start", began);
+            fluent_gpui::bind_text_box_keys(cx);
+            cx.spawn(async move |cx| {
+                let start = Instant::now();
+                cx.update(|cx| {
+                    cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()))
+                })
+                .await
+                .expect("initialize fixture renderer");
+                report("renderer_start", start);
+                for _ in 0..21 {
+                    cx.update(|cx| {
+                        let active: Layout = displays::preview_displays()
+                            .into_iter()
+                            .map(|d| (d.id, d.settings))
+                            .collect();
+                        let desk = active.clone();
+                        let tv: Layout = active
+                            .iter()
+                            .take(1)
+                            .map(|(k, v)| (k.clone(), *v))
+                            .collect();
+                        let panel = cx.new(|_| {
+                            let mut panel = Panel::preview_panel();
+                            panel.startup_enabled = Some(false);
+                            panel.active = Some(active.clone());
+                            panel.profiles = Some(Profiles {
+                                entries: BTreeMap::from([
+                                    ("Desk".into(), desk.clone()),
+                                    ("TV".into(), tv.clone()),
+                                ]),
+                                ..Default::default()
+                            });
+                            panel
+                        });
+                        let start = Instant::now();
+                        let main = create_panel_window(panel.clone(), false, cx).unwrap();
+                        // GPUI draws the first frame synchronously during open_window.
+                        report("main_window", start);
+                        assert_hidden(main, cx);
+
+                        for (name, page) in [
+                            ("shortcuts_page", Page::Shortcuts),
+                            ("settings_page", Page::Settings),
+                            ("home_page", Page::Home),
+                        ] {
+                            let start = Instant::now();
+                            panel.update(cx, |p, cx| p.navigate(page, cx));
+                            draw_sample(main, cx);
+                            report(name, start);
+                        }
+                        let start = Instant::now();
+                        panel.update(cx, |p, cx| {
+                            p.navigation.toggle();
+                            cx.notify();
+                        });
+                        draw_sample(main, cx);
+                        report("sidebar_toggle", start);
+
+                        let start = Instant::now();
+                        panel.update(cx, |p, cx| p.benchmark_open_editor(cx));
+                        draw_sample(main, cx);
+                        report("profile_editor_ui", start);
+                        let start = Instant::now();
+                        panel.update(cx, |p, cx| p.benchmark_open_profile_name(cx));
+                        draw_sample(main, cx);
+                        report("profile_name_dialog", start);
+                        remove_sample(main, cx);
+
+                        let (send, _) = async_channel::unbounded();
+                        let start = Instant::now();
+                        let picker = profile_picker::open_with_visibility(
+                            [("Desk".to_string(), desk), ("TV".to_string(), tv)],
+                            Some(&active),
+                            crate::shortcuts::Chord::space(),
+                            ThemeChoice::System,
+                            send,
+                            false,
+                            cx,
+                        )
+                        .unwrap();
+                        report("profile_picker", start);
+                        assert_hidden(picker, cx);
+                        remove_sample(picker, cx);
+
+                        let start = Instant::now();
+                        let confirm = profile_confirmation::open_with_visibility(
+                            "TV".to_string(),
+                            panel,
+                            false,
+                            cx,
+                        )
+                        .unwrap();
+                        report("profile_confirmation", start);
+                        assert_hidden(confirm, cx);
+                        remove_sample(confirm, cx);
+                    });
+                    // Give GPUI a dispatcher turn to collect destroyed native windows.
+                    cx.background_executor()
+                        .timer(Duration::from_millis(20))
+                        .await;
+                }
+                // Let the native close notifications drain before tearing
+                // down the Windows renderer and its test dispatcher.
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+}
+
+#[test]
+#[ignore = "interactive Windows: shows and hides a fixture tray popover; no hardware writes"]
+fn native_tray_popover() {
+    gpui_platform::application()
+        .with_windowing(WindowingRequest::Headless)
+        .with_quit_mode(QuitMode::Explicit)
+        .run(|cx| {
+            let controls = cx.new(|_| Panel {
+                power_controls_fresh: true,
+                snapshot_loaded: true,
+                ..Panel::preview_panel()
+            });
+            let (send, _receive) = async_channel::unbounded();
+            let tray = tray_icon::TrayIconBuilder::new()
+                .with_tooltip("DisplayRig benchmark (simulated displays)")
+                .build()
+                .expect("register benchmark tray icon");
+            cx.spawn(async move |cx| {
+                let _receive = _receive;
+                let mut ui = TrayUi {
+                    controls: Some(controls),
+                    ..TrayUi::default()
+                };
+
+                // Let Explorer place the benchmark icon before asking for its real rectangle.
+                cx.background_executor()
+                    .timer(Duration::from_millis(180))
+                    .await;
+                let anchor = tray
+                    .rect()
+                    .expect("Windows Explorer returned the tray icon bounds");
+                for turn in 0..11 {
+                    let cooled = turn > 0 && turn % 2 == 0;
+                    if cooled {
+                        // Same GPUI lifecycle as the real tray expiration, with
+                        // the idle wait outside the measured opening interval.
+                        cx.update(|cx| ui.destroy_popover(cx));
+                        cx.background_executor()
+                            .timer(Duration::from_millis(100))
+                            .await;
+                        cx.update(|cx| {
+                            assert!(cx.windows().is_empty());
+                            cx.request_windowing(WindowingRequest::Headless)
+                        })
+                        .await
+                        .expect("release renderer between cold reopen samples");
+                        cx.background_executor()
+                            .timer(Duration::from_millis(100))
+                            .await;
+                    }
+                    let start = Instant::now();
+                    if turn == 0 || cooled {
+                        cx.update(|cx| {
+                            ui.prepare_popover(cx);
+                            cx.request_windowing(WindowingRequest::Windowed(
+                                GraphicalEnvironment::detect(),
+                            ))
+                        })
+                        .await
+                        .expect("prepare popover renderer");
+                    }
+                    let next_frame = Rc::new(Cell::new(false));
+                    cx.update(|cx| {
+                        ui.handle(Command::Popover(anchor), &send, cx).unwrap();
+                        let handle =
+                            AnyWindowHandle::from(ui.popover.expect("open native popover"));
+                        let next_frame = next_frame.clone();
+                        cx.update_window(handle, |_, window, _| {
+                            // SAFETY: GPUI owns this live HWND on the current UI thread.
+                            assert!(
+                                unsafe { IsWindowVisible(native_window(window).unwrap()) }
+                                    .as_bool()
+                            );
+                            window.refresh();
+                            window.on_next_frame(move |_, _| next_frame.set(true));
+                        })
+                        .unwrap();
+                    });
+                    report(
+                        if turn == 0 {
+                            "tray_first_visible"
+                        } else if cooled {
+                            "tray_cooled_reopen_visible"
+                        } else {
+                            "tray_reopen_visible"
+                        },
+                        start,
+                    );
+                    while !next_frame.get() {
+                        assert!(
+                            start.elapsed() < Duration::from_secs(3),
+                            "popover never requested a frame"
+                        );
+                        cx.background_executor()
+                            .timer(Duration::from_millis(1))
+                            .await;
+                    }
+                    // SAFETY: DwmFlush only waits for queued desktop composition.
+                    unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.unwrap();
+                    report(
+                        if turn == 0 {
+                            "tray_first_composition"
+                        } else if cooled {
+                            "tray_cooled_reopen_composition"
+                        } else {
+                            "tray_reopen_composition"
+                        },
+                        start,
+                    );
+                    cx.background_executor()
+                        .timer(Duration::from_millis(180))
+                        .await;
+                    cx.update(|cx| ui.close_popover(cx));
+                    cx.background_executor()
+                        .timer(Duration::from_millis(80))
+                        .await;
+                }
+                cx.update(|cx| ui.destroy_popover(cx));
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+}
