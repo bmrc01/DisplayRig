@@ -38,7 +38,7 @@ pub(crate) fn ask(initial: &str) -> Result<Option<String>> {
         )
     };
     if result == -1 {
-        return Err(windows::core::Error::from_win32().into());
+        return Err(windows::core::Error::from_thread().into());
     }
     Ok(input.result)
 }

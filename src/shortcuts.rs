@@ -254,7 +254,7 @@ impl Hotkeys {
             ensure!(
                 registered != 0,
                 "Could not register the shortcut window: {}",
-                Error::from_win32()
+                Error::from_thread()
             );
             let window = CreateWindowExW(
                 Default::default(),
