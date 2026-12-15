@@ -2,41 +2,53 @@
 
 # DisplayRig
 
-A small, blazingly fast Windows tray app for adjusting monitor brightness and switching between saved display layouts.
+DisplayRig is a Windows system tray app for **switching between saved display profiles** and **adjusting monitor brightness**. Save one layout for your desk monitors and another for your TV, then switch between them with a keyboard shortcut.
 
-![DisplayRig showing display profiles, tray brightness controls, and keyboard shortcuts](assets/displayrig-screens.png)
+[Download the Windows x64 installer](https://github.com/bmrc01/DisplayRig/releases/latest) · [Watch the 15-second demo](assets/displayrig-demo.mp4)
 
-[Watch the 15-second demo](assets/displayrig-demo.mp4)
+![DisplayRig shows brightness controls for two monitors and the active Desk profile. The profile switcher highlights TV.](assets/displayrig-screens.png)
 
 ## Install
 
-[Download the Windows x64 installer](https://github.com/bmrc01/displayrig/releases/latest). The installer is unsigned, so Windows may show a warning.
+Run the x64 installer from [GitHub Releases](https://github.com/bmrc01/DisplayRig/releases/latest). The GitHub installer is unsigned, so Windows may show a SmartScreen warning.
 
-Click the tray icon to adjust brightness. If the icon is hidden, open the tray overflow. For external monitors, enable DDC/CI in the monitor menu.
+## How to switch display profiles on Windows
 
-## Display profiles
+1. Open **Display settings → New profile**. Choose and arrange your desk monitors, then save the layout as **Desk**.
+2. Create another profile with just the TV enabled, then save it as **TV**.
+3. Press **Ctrl + Alt + Shift + P** to open the profile picker. Keep the modifier keys held, press **P** again to cycle, then release to apply. Press **Esc** to cancel.
 
-Open **Display settings → New profile**, choose and arrange your screens, then save. Apply a profile from the app, tray or picker. Confirm within 15 seconds to keep the layout, or let DisplayRig restore the previous one.
+You can also pick a profile from the app or the system tray. Profiles that need a disconnected screen are unavailable until it reconnects.
 
-| Default shortcut | Action |
-| --- | --- |
-| Ctrl + Alt + Shift + P | Open the picker. Press P again to cycle, release the modifiers to apply, or press Esc to cancel. |
-| Ctrl + Alt + Shift + ↑ / ↓ | Raise or lower brightness. |
+### What happens if a display layout doesn't work?
 
-Customize these keys under **Shortcuts**. A shortcut assigned directly to a profile applies it immediately without confirmation.
+When applying a profile with confirmation, you have 15 seconds to keep the new layout. If you don't confirm, DisplayRig restores the previous layout. A shortcut assigned directly to a profile applies it immediately without confirmation.
 
-In the editor, focus a display and press **Enter** to select it, **Shift + arrow keys** to move it, or **Shift + F10** for display options.
+## How to adjust monitor brightness from the system tray
 
-The profile thumbnail highlights the primary display. Profiles that need a disconnected display are unavailable until it reconnects. Use **…**, right-click or press **Shift + F10** on a profile to move, duplicate or delete it. The order also applies to the tray and picker. Duplicates have no shortcut. Deleting a profile leaves your current display settings unchanged.
+Click the DisplayRig icon and move a monitor's brightness slider. If you don't see the icon, open **Show hidden icons** next to the Windows clock. You can also use **Ctrl + Alt + Shift + ↑ / ↓** to raise or lower brightness. Change the default keys under **Shortcuts**.
 
-Under **Settings → Display profiles**, export layouts to JSON or import them as new profiles. Name conflicts create numbered copies. Shortcuts stay local. Layouts refer to the original Windows display IDs, so you may need to edit them on another PC.
+### Why is brightness unavailable for my external monitor?
 
-If brightness becomes unavailable, DisplayRig retries three times in the background. If the control doesn't return, check the monitor's DDC/CI setting and select **Refresh**.
+External monitor brightness requires **DDC/CI** support. Turn it on in the monitor's own settings menu, then select **Refresh** in DisplayRig if the slider is still unavailable. Saving and switching display layouts does not require DDC/CI.
 
-## Check the interface
+<details>
+<summary>Profile editor, keyboard controls, and JSON import/export</summary>
 
-Run `cargo run --locked --features visual-tests -- --fluent-smoke` on Windows to exercise navigation and capture the Home, Shortcuts and Settings pages in hidden windows. The fixtures use simulated monitors and write compact dark and regular light PNGs to the build directory. The visual test feature is optional.
+- In the editor, press **Enter** to select a focused display, **Shift + arrow keys** to move it, or **Shift + F10** for display options. The profile thumbnail highlights the primary display.
+- Use **…**, right-click, or **Shift + F10** on a saved profile to move, duplicate, or delete it. The order also applies to the tray and picker. Duplicates do not inherit shortcuts, and deleting a profile does not change the active display layout.
+- Go to **Settings → Display profiles** to export layouts to JSON or import them as new profiles. Name conflicts create numbered copies. Shortcuts stay local. Imported layouts may need edits on another PC because they reference the original Windows display IDs.
 
-## Build from source
+</details>
+
+## For developers
+
+DisplayRig is built in Rust with [Fluent GPUI](crates/fluent-gpui). Small and blazingly fast, as tradition demands.
+
+### Build from source
 
 On Windows, install [Rust](https://rustup.rs/), the MSVC C++ build tools, and the Windows SDK. Run `cargo build --release --locked`, then open `target/release/displayrig.exe`.
+
+### Check the interface
+
+Run `cargo run --locked --features visual-tests -- --fluent-smoke` on Windows to exercise navigation and capture the Home, Shortcuts and Settings pages in hidden windows. The fixtures use simulated monitors and write compact dark and regular light PNGs to the build directory. The visual test feature is optional.
