@@ -72,7 +72,10 @@ fn queues() {
                     panel.update(cx, |p, cx| {
                         p.queued_brightness = vec![5, 5, 5];
                         p.start_pending_work(cx);
-                        assert_eq!(p.brightness_level("preview-1"), Some(85));
+                        assert_eq!(
+                            p.brightness_level(&BrightnessTarget::Hardware("preview-1".into())),
+                            Some(85)
+                        );
                     });
                     let input = start.elapsed();
                     wait(&panel, cx, |p| !p.brightness_in_flight()).await;
@@ -83,8 +86,8 @@ fn queues() {
                     assert_eq!(writes, [85]);
                     let start = Instant::now();
                     panel.update(cx, |p, cx| {
-                        p.brightness("preview-1", 13, cx);
-                        p.brightness("preview-1", 44, cx);
+                        p.brightness(&BrightnessTarget::Hardware("preview-1".into()), 13, cx);
+                        p.brightness(&BrightnessTarget::Hardware("preview-1".into()), 44, cx);
                     });
                     wait(&panel, cx, |p| !p.brightness_in_flight()).await;
                     let retry = start.elapsed();
@@ -117,8 +120,11 @@ fn queues() {
                         // Success must be visible while the fixture's 125 ms
                         // topology/brightness read is still in flight.
                         assert!(p.switching && p.busy);
-                        p.brightness("preview-1", 1, cx);
-                        assert_eq!(p.brightness_level("preview-1"), Some(44));
+                        p.brightness(&BrightnessTarget::Hardware("preview-1".into()), 1, cx);
+                        assert_eq!(
+                            p.brightness_level(&BrightnessTarget::Hardware("preview-1".into())),
+                            Some(44)
+                        );
                     });
                     wait(&panel, cx, |p| {
                         !p.switching && p.queued_profile.is_none() && !p.error
@@ -151,7 +157,9 @@ fn queues() {
                         ..Default::default()
                     })
                 });
-                recovery.update(cx, |p, cx| p.brightness("preview-1", 13, cx));
+                recovery.update(cx, |p, cx| {
+                    p.brightness(&BrightnessTarget::Hardware("preview-1".into()), 13, cx)
+                });
                 wait(&recovery, cx, |p| p.brightness_retry.is_some()).await;
                 recovery.update(cx, |p, _| {
                     assert!(p.displays[0].brightness_control.is_none());
@@ -300,6 +308,11 @@ fn windows_and_pages() {
                             .collect();
                         let panel = cx.new(|_| {
                             let mut panel = DisplayPanel::preview_panel();
+                            panel.displays[0].settings.hdr_enabled = Some(true);
+                            panel.displays[0].sdr_brightness = Some(40);
+                            panel.displays[1].brightness = None;
+                            panel.displays[1].settings.hdr_enabled = Some(true);
+                            panel.displays[1].sdr_brightness = Some(65);
                             panel.startup_enabled = Some(false);
                             panel.active = Some(active.clone());
                             panel.profiles = Some(Profiles {

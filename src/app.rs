@@ -42,7 +42,7 @@ mod theme;
 mod welcome;
 
 use brightness::{
-    BrightnessUpdate,
+    BrightnessTarget, BrightnessUpdate,
     tray_brightness::{self, TrayBrightness},
 };
 use components::scrollbar::Scrollbar;
@@ -171,8 +171,9 @@ struct DisplayPanel {
     confirmation_status: Option<(WindowId, ConfirmationStatus)>,
     switching: bool,
     close_requested: bool,
-    brightness_drag: Option<(WindowId, String)>,
-    brightness_updates: BTreeMap<String, BrightnessUpdate>,
+    brightness_drag: Option<(WindowId, BrightnessTarget)>,
+    brightness_updates: BTreeMap<BrightnessTarget, BrightnessUpdate>,
+    color_watch: Option<gpui::Task<()>>,
     brightness_retry: Option<gpui::Task<()>>,
     brightness_attempt: usize,
     refresh_pending: bool,
@@ -219,10 +220,13 @@ impl DisplayPanel {
     }
 
     fn cancel_unused_power_refresh(&mut self) {
-        if self.refresh_pending_power_only
-            && !self.main_power_needed.load(Ordering::Relaxed)
-            && !self.tray_power_needed.load(Ordering::Relaxed)
+        if self.main_power_needed.load(Ordering::Relaxed)
+            || self.tray_power_needed.load(Ordering::Relaxed)
         {
+            return;
+        }
+        self.color_watch = None;
+        if self.refresh_pending_power_only {
             self.refresh_pending = false;
             self.refresh_pending_power_only = false;
         }

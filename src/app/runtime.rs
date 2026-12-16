@@ -306,6 +306,7 @@ impl WindowManager {
                     )?;
                     self.tray_brightness = Some(window);
                     self.tray_brightness_key = Some(key);
+                    controls.update(cx, DisplayPanel::watch_colors);
                 }
             }
             Command::OpenHome => {
@@ -438,7 +439,8 @@ impl WindowManager {
             panel.navigate(page, cx);
             panel.request_refresh(cx);
         });
-        self.main_window = Some(open_panel(controls, cx)?);
+        self.main_window = Some(open_panel(controls.clone(), cx)?);
+        controls.update(cx, DisplayPanel::watch_colors);
         Ok(())
     }
 

@@ -57,7 +57,7 @@ pub(super) fn height(rows: usize) -> Pixels {
 
 pub(super) fn placement(
     anchor: Rect,
-    rows: usize,
+    desired_height: Pixels,
     cx: &App,
 ) -> Option<(DisplayId, Bounds<Pixels>, f32, TrayEdge)> {
     let left = anchor.position.x as i32;
@@ -93,7 +93,12 @@ pub(super) fn placement(
     );
     Some((
         id,
-        anchored_bounds(anchor, display.bounds(), display.visible_bounds(), rows),
+        anchored_bounds(
+            anchor,
+            display.bounds(),
+            display.visible_bounds(),
+            desired_height,
+        ),
         scale,
         tray_edge(anchor, display.bounds(), display.visible_bounds()),
     ))
@@ -157,7 +162,7 @@ pub(super) fn anchored_bounds(
     icon: Bounds<Pixels>,
     monitor: Bounds<Pixels>,
     work: Bounds<Pixels>,
-    rows: usize,
+    desired_height: Pixels,
 ) -> Bounds<Pixels> {
     let margin = px(MARGIN).min(work.size.width.min(work.size.height) / 4.);
     let gap = px(TRAY_GAP).min(margin);
@@ -167,7 +172,7 @@ pub(super) fn anchored_bounds(
         TrayEdge::Left | TrayEdge::Right => (gap, margin),
     };
     let width = px(WIDTH).min(work.size.width - 2. * xm);
-    let height = height(rows).min(work.size.height - 2. * ym);
+    let height = desired_height.min(work.size.height - 2. * ym);
     let center = icon.center();
     let (x, y) = match edge {
         TrayEdge::Top => (center.x - width / 2., icon.bottom().max(work.top()) + gap),

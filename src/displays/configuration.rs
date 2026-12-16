@@ -2,8 +2,8 @@
 #[cfg(test)]
 use super::preview_displays;
 use super::{
-    DisplayPaths, Endpoint, PATH_ACTIVE, PATH_MODE_IDX_INVALID, check, enumerate, scaling, source,
-    target, topology,
+    DisplayPaths, Endpoint, PATH_ACTIVE, PATH_MODE_IDX_INVALID, check, enumerate, hdr, scaling,
+    source, target, topology,
 };
 use crate::profiles::{
     DesktopMode, DisplaySettings, Layout, RefreshRate, layout_matches, topology_matches,
@@ -40,6 +40,7 @@ pub(crate) struct Preview {
     previous: Option<Configuration>,
     current: Option<Configuration>,
     scaling_changes: Vec<ScaleChange>,
+    hdr_changes: Vec<HdrChange>,
     pub layout: Layout,
     pub(crate) confirmation_position: Option<(i32, i32)>,
 }
@@ -84,7 +85,11 @@ impl Preview {
     }
 
     pub fn restore(&self) -> Result<()> {
-        restore(self.previous.as_ref(), &self.scaling_changes)
+        restore(
+            self.previous.as_ref(),
+            &self.scaling_changes,
+            &self.hdr_changes,
+        )
     }
 }
 
@@ -95,7 +100,7 @@ const DISPLAY_READBACK_DELAYS_MS: [u64; 5] = [50, 100, 200, 350, 500];
 
 fn verify_display_state(
     requested: &Layout,
-    verify_scale: bool,
+    verify_settings: bool,
     delays_ms: &[u64],
     mut read: impl FnMut() -> Result<DisplayPaths>,
 ) -> Result<(DisplayPaths, Layout)> {
@@ -108,7 +113,7 @@ fn verify_display_state(
                 "Windows applied a different display layout."
             );
             ensure!(
-                !verify_scale || layout_matches(requested, &layout),
+                !verify_settings || layout_matches(requested, &layout),
                 "Windows applied different display settings."
             );
             Ok((topology, layout))
@@ -131,6 +136,7 @@ pub(crate) fn preview(enabled: &Layout) -> Result<Option<Preview>> {
 
     let mut previous = None;
     let mut scaling_changes = Vec::new();
+    let mut hdr_changes = Vec::new();
     let result = (|| {
         let topology_changed = !topology_matches(enabled, &active);
         let updated;
@@ -155,7 +161,25 @@ pub(crate) fn preview(enabled: &Layout) -> Result<Option<Preview>> {
                 .context("Windows could not apply the display scale")?;
             scaling_changes.push(change);
         }
-        if !scaling_changes.is_empty() {
+        for (id, settings) in enabled {
+            let Some(requested) = settings.hdr_enabled else {
+                continue;
+            };
+            let (target, state) = active_hdr(topology, id)?;
+            if state.active != requested {
+                state.set(target, requested).with_context(|| {
+                    format!(
+                        "Windows could not change HDR for {}.",
+                        topology.displays[id].0.name
+                    )
+                })?;
+                hdr_changes.push(HdrChange {
+                    id: id.clone(),
+                    previous: state.preference,
+                });
+            }
+        }
+        if !scaling_changes.is_empty() || !hdr_changes.is_empty() {
             (_, layout) = verify_display_state(enabled, true, &DISPLAY_READBACK_DELAYS_MS, || {
                 enumerate(QDC_ONLY_ACTIVE_PATHS)
             })?;
@@ -172,18 +196,90 @@ pub(crate) fn preview(enabled: &Layout) -> Result<Option<Preview>> {
             previous,
             current,
             scaling_changes,
+            hdr_changes,
             confirmation_position: confirmation_position(&active, &layout),
             layout,
         })),
         Err(error) => {
-            if previous.is_none() && scaling_changes.is_empty() {
+            if previous.is_none() && scaling_changes.is_empty() && hdr_changes.is_empty() {
                 return Err(error);
             }
-            restore(previous.as_ref(), &scaling_changes).with_context(|| {
+            restore(previous.as_ref(), &scaling_changes, &hdr_changes).with_context(|| {
                 format!("{error:#} Windows could not restore the previous display settings")
             })?;
             Err(error.context("The display change was reverted"))
         }
+    }
+}
+
+struct HdrChange {
+    id: String,
+    previous: bool,
+}
+
+fn active_hdr(
+    topology: &DisplayPaths,
+    id: &str,
+) -> Result<(DISPLAYCONFIG_PATH_TARGET_INFO, hdr::State)> {
+    let (display, paths) = topology
+        .displays
+        .get(id)
+        .context("The HDR display disconnected.")?;
+    let target = paths
+        .iter()
+        .find(|path| path.flags & PATH_ACTIVE != 0)
+        .context("The HDR display has no active path.")?
+        .targetInfo;
+    let state = hdr::read(target).with_context(|| {
+        format!(
+            "HDR is unavailable for {} in this display mode.",
+            display.name
+        )
+    })?;
+    Ok((target, state))
+}
+
+pub(crate) fn set_hdr(id: &str, enabled: bool) -> Result<()> {
+    let topology = enumerate(QDC_ONLY_ACTIVE_PATHS)?;
+    let (target, state) = active_hdr(&topology, id)?;
+    if state.active == enabled {
+        return Ok(());
+    }
+    state
+        .set(target, enabled)
+        .context("Windows could not switch HDR")?;
+    for delay in DISPLAY_READBACK_DELAYS_MS {
+        std::thread::sleep(Duration::from_millis(delay));
+        if hdr::read(target).is_some_and(|state| state.active == enabled) {
+            return Ok(());
+        }
+    }
+    HdrChange {
+        id: id.to_owned(),
+        previous: state.preference,
+    }
+    .restore()
+    .context("HDR switching failed and Windows could not restore the previous preference")?;
+    anyhow::bail!("Windows did not activate the requested HDR mode.")
+}
+
+impl HdrChange {
+    fn restore(&self) -> Result<()> {
+        // Re-resolve the monitor identity in case Windows reassigned target IDs.
+        let topology = enumerate(QDC_ONLY_ACTIVE_PATHS)?;
+        let (target, state) = active_hdr(&topology, &self.id)?;
+        state.set(target, self.previous)?;
+        for delay in DISPLAY_READBACK_DELAYS_MS {
+            if hdr::read(target).is_some_and(|state| state.preference == self.previous) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(delay));
+        }
+        ensure!(
+            hdr::read(target).is_some_and(|state| state.preference == self.previous),
+            "Windows did not restore the previous HDR preference."
+        );
+        Ok(())
     }
 }
 
@@ -234,8 +330,18 @@ fn plan_scaling(enabled: &Layout, topology: &DisplayPaths) -> Result<Vec<ScaleCh
         .collect())
 }
 
-fn restore(previous: Option<&Configuration>, scaling_changes: &[ScaleChange]) -> Result<()> {
+fn restore(
+    previous: Option<&Configuration>,
+    scaling_changes: &[ScaleChange],
+    hdr_changes: &[HdrChange],
+) -> Result<()> {
     let mut errors = Vec::new();
+    // The old topology may disable a newly activated TV.
+    for change in hdr_changes.iter().rev() {
+        if let Err(error) = change.restore() {
+            errors.push(format!("Could not restore HDR. {error:#}"));
+        }
+    }
     // Undo DPI changes while their sources still refer to the previewed displays.
     for change in scaling_changes.iter().rev() {
         if let Err(error) = scaling::set(change.source, change.previous) {
@@ -463,6 +569,7 @@ pub(crate) fn fixture_preview(enabled: &Layout) -> Result<Option<Preview>> {
         previous: None,
         current: None,
         scaling_changes: Vec::new(),
+        hdr_changes: Vec::new(),
         layout: enabled.clone(),
         confirmation_position: confirmation_position(&active, enabled),
     }))
@@ -522,6 +629,30 @@ mod tests {
             .displays
             .insert(display.id.clone(), (display, Vec::new()));
         snapshot
+    }
+
+    #[test]
+    fn waits_for_hdr_after_the_layout_is_active() {
+        let snapshot = |enabled| {
+            let mut topology = observed_display("tv");
+            topology
+                .displays
+                .get_mut("tv")
+                .unwrap()
+                .0
+                .settings
+                .hdr_enabled = Some(enabled);
+            topology
+        };
+        let requested = snapshot(true).active_layout().unwrap();
+        assert!(verify_display_state(&requested, false, &[], || Ok(snapshot(false))).is_ok());
+        assert!(verify_display_state(&requested, true, &[], || Ok(snapshot(false))).is_err());
+        let mut reads = [false, true].into_iter();
+        verify_display_state(&requested, true, &[0], || {
+            Ok(snapshot(reads.next().unwrap()))
+        })
+        .unwrap();
+        assert!(reads.next().is_none());
     }
 
     #[test]

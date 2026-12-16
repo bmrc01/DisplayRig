@@ -9,12 +9,13 @@ mod fixtures;
 #[cfg(test)]
 mod tests;
 use crate::app::Command;
-use crate::app::DisplayPanel;
 use crate::app::components::{
     monitor_power::{POWER_WARNING, monitor_off_button, monitor_off_icon, monitor_off_label},
     scrollbar::Scrollbar,
 };
 use crate::app::theme::{BODY_FONT, ButtonStyle, Theme, WINDOW_BACKDROP, icon};
+use crate::app::{BrightnessTarget, DisplayPanel};
+use crate::displays::Display;
 use async_channel::Sender;
 #[cfg(debug_assertions)]
 pub(in crate::app) use fixtures::draw_hidden_fixture;
@@ -41,6 +42,26 @@ const MARGIN: f32 = 8.;
 const TRAY_GAP: f32 = 4.;
 const HIDDEN_TRAY_BRIGHTNESS_GRACE: Duration = Duration::from_secs(10);
 
+const SDR_HEIGHT: f32 = 34.;
+
+fn row_height(display: &Display) -> f32 {
+    if display.settings.hdr_enabled == Some(true) && display.brightness.is_some() {
+        ROW_HEIGHT + SDR_HEIGHT
+    } else {
+        ROW_HEIGHT
+    }
+}
+
+impl DisplayPanel {
+    fn tray_height(&self) -> Pixels {
+        let extra: f32 = self
+            .active_displays()
+            .map(|display| row_height(display) - ROW_HEIGHT)
+            .sum();
+        height(self.active_displays().count().max(1)) + px(extra)
+    }
+}
+
 pub(in crate::app) struct TrayBrightness {
     controls: Entity<DisplayPanel>,
     focus: FocusHandle,
@@ -49,7 +70,7 @@ pub(in crate::app) struct TrayBrightness {
     mock: bool,
     mock_message: Option<String>,
     visible: Rc<Cell<bool>>,
-    live_placement: Option<(Rect, Bounds<Pixels>, PlacementKey, usize)>,
+    live_placement: Option<(Rect, Bounds<Pixels>, PlacementKey, Pixels)>,
     entrance: (u64, (i32, i32)),
     eviction: Option<gpui::Task<()>>,
 }
@@ -64,9 +85,9 @@ pub(in crate::app) fn open(
 ) -> anyhow::Result<(WindowHandle<TrayBrightness>, PlacementKey)> {
     // Use the current in-memory snapshot. Opening the popover performs no
     // topology or device query on the UI thread.
-    let rows = controls.read(cx).active_displays().count().max(1);
-    let fallback = Bounds::centered(None, size(px(WIDTH), height(rows)), cx);
-    let (display, bounds, scale, edge) = placement(anchor, rows, cx)
+    let desired_height = controls.read(cx).tray_height();
+    let fallback = Bounds::centered(None, size(px(WIDTH), desired_height), cx);
+    let (display, bounds, scale, edge) = placement(anchor, desired_height, cx)
         .map_or((None, fallback, 1.0, None), |(id, bounds, scale, edge)| {
             (Some(id), bounds, scale, Some(edge))
         });
@@ -96,7 +117,7 @@ pub(in crate::app) fn open(
     )?;
     let (generation, offset) =
         handle.update(cx, |popover, window, cx| -> anyhow::Result<_> {
-            popover.live_placement = Some((anchor, bounds, key.clone(), rows));
+            popover.live_placement = Some((anchor, bounds, key.clone(), desired_height));
             popover.stop_entrance(window);
             if created || move_native_by(window, offset).is_ok() {
                 popover.entrance.1 = offset;
@@ -161,8 +182,8 @@ fn open_at(
                     &controls,
                     window,
                     |popover: &mut TrayBrightness, controls, window, cx| {
-                        let rows = controls.read(cx).active_displays().count().max(1);
-                        popover.resize_for_rows(rows, window, cx);
+                        let desired_height = controls.read(cx).tray_height();
+                        popover.resize_for_content(desired_height, window, cx);
                         cx.notify();
                     },
                 )
@@ -344,20 +365,22 @@ impl TrayBrightness {
         }
     }
 
-    fn resize_for_rows(&mut self, rows: usize, window: &mut Window, cx: &App) {
+    fn resize_for_content(&mut self, desired_height: Pixels, window: &mut Window, cx: &App) {
         if !self.visible.get() {
             return;
         }
-        let Some((anchor, previous, old_key, previous_rows)) = self.live_placement.as_ref() else {
+        let Some((anchor, previous, old_key, previous_desired_height)) =
+            self.live_placement.as_ref()
+        else {
             return;
         };
-        if rows == *previous_rows {
+        if desired_height == *previous_desired_height {
             return;
         }
         let anchor = *anchor;
-        let (display, bounds, scale) = placement(anchor, rows, cx).map_or_else(
+        let (display, bounds, scale) = placement(anchor, desired_height, cx).map_or_else(
             || {
-                let size = size(previous.size.width, height(rows));
+                let size = size(previous.size.width, desired_height);
                 let origin = point(
                     previous.origin.x,
                     previous.origin.y + (previous.size.height - size.height) / 2.,
@@ -384,7 +407,7 @@ impl TrayBrightness {
             // update GPUI's viewport after this observer releases the Window.
             window.resize(bounds.size);
         }
-        self.live_placement = Some((anchor, bounds, key, rows));
+        self.live_placement = Some((anchor, bounds, key, desired_height));
     }
 }
 
@@ -539,14 +562,14 @@ impl Render for TrayBrightness {
                         .flex()
                         .flex_col()
                         .flex_shrink_0()
-                        .h(px(ROW_HEIGHT))
+                        .h(px(row_height(display)))
                         .justify_center()
                         .gap_1()
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .justify_between()
+                                .gap_2()
                                 .child(
                                     div()
                                         .min_w_0()
@@ -554,6 +577,50 @@ impl Render for TrayBrightness {
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .child(display.name.clone()),
                                 )
+                                .when_some(display.settings.hdr_enabled, |header, active| {
+                                    let target = display.id.clone();
+                                    let action = if active {
+                                        "Turn HDR off"
+                                    } else {
+                                        "Turn HDR on"
+                                    };
+                                    let label = format!("{action} for {}", display.name);
+                                    let style = if active {
+                                        ButtonStyle::Accent
+                                    } else {
+                                        ButtonStyle::Subtle
+                                    };
+                                    header.child(
+                                        theme
+                                            .styled_button(
+                                                gpui::SharedString::from(format!("hdr-{target}")),
+                                                style,
+                                                panel.hdr_ready() && !mock,
+                                                cx.listener(move |panel, _, _, cx| {
+                                                    panel.toggle_hdr(target.clone(), !active, cx);
+                                                }),
+                                            )
+                                            .label("HDR")
+                                            .customize(move |el| {
+                                                el.h(px(24.))
+                                                    .px_2()
+                                                    .py_0()
+                                                    .text_size(px(12.))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .aria_label(label)
+                                                    .tooltip(move |_, cx| {
+                                                        cx.new(|_| {
+                                                            fluent_gpui::FluentTooltip::new(
+                                                                action,
+                                                                theme.light,
+                                                            )
+                                                        })
+                                                        .into()
+                                                    })
+                                            }),
+                                    )
+                                })
+                                .child(div().flex_1())
                                 .child(monitor_off_button(
                                     gpui::SharedString::from(format!("monitor-off-{}", display.id)),
                                     theme,
@@ -574,7 +641,7 @@ impl Render for TrayBrightness {
                                     },
                                 )),
                         );
-                    if let Some(level) = display.brightness {
+                    let row = if let Some(level) = display.brightness {
                         row.child(
                             div()
                                 .flex()
@@ -583,9 +650,32 @@ impl Render for TrayBrightness {
                                 .child(icon("\u{e706}", 16.))
                                 .child(panel.brightness_control(display, level, theme, cx)),
                         )
-                    } else {
+                    } else if display.settings.hdr_enabled != Some(true) {
                         row.child(theme.muted().child(panel.brightness_hint(display, true)))
+                    } else {
+                        row
+                    };
+                    if display.settings.hdr_enabled != Some(true) {
+                        return row;
                     }
+                    let Some(level) = display.sdr_brightness else {
+                        return row
+                            .child(theme.muted().child("SDR content brightness unavailable"));
+                    };
+                    row.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(theme.muted().child("SDR"))
+                            .child(panel.level_control(
+                                BrightnessTarget::Sdr(display.id.clone()),
+                                format!("{} SDR content brightness", display.name),
+                                level,
+                                theme,
+                                cx,
+                            )),
+                    )
                 }))
                 .when_some(mock_message, |el, message| {
                     el.child(theme.muted().child(message))

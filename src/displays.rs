@@ -1,6 +1,7 @@
 //! Discover displays and publish topology, brightness and power snapshots.
 mod brightness_control;
 mod configuration;
+pub(crate) mod hdr;
 mod scaling;
 #[cfg(test)]
 mod scan_bench;
@@ -10,7 +11,7 @@ mod video_modes;
 pub(crate) use brightness_control::{BrightnessControl, PowerControl};
 #[cfg(test)]
 pub(crate) use configuration::fixture_preview;
-pub(crate) use configuration::{Preview, preview};
+pub(crate) use configuration::{Preview, preview, set_hdr};
 pub(crate) use scaling::SCALE_PERCENTAGES;
 pub(crate) use video_modes::editor_modes;
 
@@ -36,6 +37,7 @@ pub(crate) struct Display {
     pub settings: DisplaySettings,
     scaling: Option<Scaling>,
     pub brightness: Option<u32>,
+    pub sdr_brightness: Option<u32>,
     pub brightness_error: Option<String>,
     pub brightness_control: Option<Arc<BrightnessControl>>,
     pub power_control: Option<Arc<PowerControl>>,
@@ -72,6 +74,7 @@ pub(crate) fn preview_displays() -> Vec<Display> {
         settings: DisplaySettings::default(),
         scaling: None,
         brightness: Some(level),
+        sdr_brightness: None,
         brightness_error: None,
         brightness_control: None,
         power_control: None,

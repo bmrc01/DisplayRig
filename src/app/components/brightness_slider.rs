@@ -1,4 +1,4 @@
-use crate::app::{DisplayPanel, Theme};
+use crate::app::{BrightnessTarget, DisplayPanel, Theme};
 use crate::displays::Display;
 use gpui::{Context, Div, ElementId, ScrollDelta, div, prelude::*, px};
 
@@ -10,7 +10,24 @@ impl DisplayPanel {
         theme: Theme,
         cx: &Context<Self>,
     ) -> Div {
-        let (slider, shown) = self.brightness_slider(display, level, theme, cx);
+        self.level_control(
+            BrightnessTarget::Hardware(display.id.clone()),
+            format!("{} brightness", display.name),
+            level,
+            theme,
+            cx,
+        )
+    }
+
+    pub(in crate::app) fn level_control(
+        &self,
+        id: BrightnessTarget,
+        label: String,
+        level: u32,
+        theme: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let (slider, shown) = self.brightness_slider(id, label, level, theme, cx);
         div()
             .flex()
             .flex_1()
@@ -28,39 +45,40 @@ impl DisplayPanel {
 
     fn brightness_slider(
         &self,
-        display: &Display,
+        id: BrightnessTarget,
+        label: String,
         level: u32,
         theme: Theme,
         cx: &Context<Self>,
     ) -> (Div, u32) {
-        let shown = self.brightness_level(&display.id).unwrap_or(level);
+        let shown = self.brightness_level(&id).unwrap_or(level);
         let enabled = !self.busy && !self.switching;
         let weak = cx.entity().downgrade();
         let drag_owner = weak.clone();
-        let id = display.id.clone();
+        let slider_id = match &id {
+            BrightnessTarget::Hardware(monitor) => (ElementId::from(monitor.clone()), "slider"),
+            BrightnessTarget::Sdr(monitor) => (ElementId::from(monitor.clone()), "sdr-slider"),
+        };
         let drag_id = id.clone();
         let wheel_id = id.clone();
-        let slider = fluent_gpui::Slider::new(
-            (ElementId::from(id.clone()), "slider"),
-            format!("{} brightness", display.name),
-        )
-        .value(shown as f32)
-        .keyboard_step(5.)
-        .fill_width()
-        .enabled(enabled)
-        .light_theme(theme.light)
-        .with_accent(theme.accent)
-        .on_changed(move |value, _, cx| {
-            let _ = weak.update(cx, |panel, cx| {
-                panel.brightness(&id, value.round() as u32, cx)
+        let slider = fluent_gpui::Slider::new(slider_id, label)
+            .value(shown as f32)
+            .keyboard_step(5.)
+            .fill_width()
+            .enabled(enabled)
+            .light_theme(theme.light)
+            .with_accent(theme.accent)
+            .on_changed(move |value, _, cx| {
+                let _ = weak.update(cx, |panel, cx| {
+                    panel.brightness(&id, value.round() as u32, cx)
+                });
+            })
+            .on_drag_changed(move |dragging, window, cx| {
+                let _ = drag_owner.update(cx, |panel, _| {
+                    panel.brightness_drag =
+                        dragging.then(|| (window.window_handle().window_id(), drag_id.clone()));
+                });
             });
-        })
-        .on_drag_changed(move |dragging, window, cx| {
-            let _ = drag_owner.update(cx, |panel, _| {
-                panel.brightness_drag =
-                    dragging.then(|| (window.window_handle().window_id(), drag_id.clone()));
-            });
-        });
         let track = div().min_w_0().flex_1().child(slider).when(enabled, |el| {
             el.on_scroll(cx.listener(move |panel, event: &gpui::ScrollEvent, _, cx| {
                 let steps = match event.delta {

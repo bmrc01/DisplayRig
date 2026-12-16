@@ -9,24 +9,27 @@ fn bottom_tray_centers_on_icon_until_the_work_area_edge() {
     let monitor = rect(-1920., 0., 1920., 1080.);
     let work = rect(-1920., 0., 1920., 1040.);
     let icon = rect(-650., 1048., 24., 24.);
-    let popup = anchored_bounds(icon, monitor, work, 2);
+    let popup = anchored_bounds(icon, monitor, work, height(2));
     assert_eq!(popup.center().x, icon.center().x);
     assert_eq!(popup.bottom(), px(1036.));
 
     let corner = rect(-30., 1048., 24., 24.);
-    assert_eq!(anchored_bounds(corner, monitor, work, 2).right(), px(-8.));
+    assert_eq!(
+        anchored_bounds(corner, monitor, work, height(2)).right(),
+        px(-8.)
+    );
 }
 
 #[test]
 fn left_tray_and_auto_hidden_top_tray_use_the_respective_edge() {
     let monitor = rect(0., 0., 1920., 1080.);
     let icon = rect(10., 480., 24., 24.);
-    let popup = anchored_bounds(icon, monitor, rect(48., 0., 1872., 1080.), 2);
+    let popup = anchored_bounds(icon, monitor, rect(48., 0., 1872., 1080.), height(2));
     assert_eq!(popup.left(), px(52.));
     assert_eq!(popup.center().y, icon.center().y);
 
     let top_icon = rect(900., 2., 24., 24.);
-    let popup = anchored_bounds(top_icon, monitor, monitor, 2);
+    let popup = anchored_bounds(top_icon, monitor, monitor, height(2));
     assert_eq!(popup.top(), px(30.));
     assert_eq!(popup.center().x, top_icon.center().x);
 }
@@ -52,14 +55,29 @@ fn entrance_moves_inward_from_each_edge_without_overshoot() {
 #[test]
 #[ignore = "requires an interactive Windows desktop; creates hidden mock popovers only"]
 fn cold_fixture_grows_without_scrolling() {
+    check_flyout_growth(false);
+}
+
+#[test]
+#[ignore = "requires an interactive Windows desktop; creates a hidden mock popover"]
+fn hdr_fixture_grows_without_scrolling() {
+    check_flyout_growth(true);
+}
+
+fn check_flyout_growth(hdr: bool) {
     let measurements = Rc::new(std::cell::RefCell::new(Vec::new()));
     let results = measurements.clone();
     gpui_platform::application()
         .with_quit_mode(gpui::QuitMode::Explicit)
         .run(move |cx| {
             let anchor = Rect::default();
-            let (id, one_row, scale, _) = placement(anchor, 1, cx).unwrap();
-            let (_, two_rows, _, _) = placement(anchor, 2, cx).unwrap();
+            let (id, one_row, scale, _) = placement(anchor, height(1), cx).unwrap();
+            let (_, expanded, _, _) = placement(
+                anchor,
+                height(2) + px(if hdr { SDR_HEIGHT } else { 0. }),
+                cx,
+            )
+            .unwrap();
             let controls = cx.new(|_| {
                 let mut panel = DisplayPanel::preview_panel();
                 panel.set_preview_monitor_count(1);
@@ -82,11 +100,15 @@ fn cold_fixture_grows_without_scrolling() {
             popover
                 .update(cx, |popover, window, _| {
                     hide_native(window).unwrap();
-                    popover.live_placement = Some((anchor, one_row, key, 1));
+                    popover.live_placement = Some((anchor, one_row, key, height(1)));
                 })
                 .unwrap();
             controls.update(cx, |panel, cx| {
                 panel.set_preview_monitor_count(2);
+                if hdr {
+                    panel.displays[0].settings.hdr_enabled = Some(true);
+                    panel.displays[0].sdr_brightness = Some(40);
+                }
                 cx.notify();
             });
             cx.spawn(async move |cx| {
@@ -105,7 +127,7 @@ fn cold_fixture_grows_without_scrolling() {
                             let viewport = window.viewport_size().height;
                             let offset = popover.scrollbar.max_vertical_offset();
                             results.borrow_mut().push((
-                                two_rows.size.height,
+                                expanded.size.height,
                                 live_height,
                                 viewport,
                                 offset,

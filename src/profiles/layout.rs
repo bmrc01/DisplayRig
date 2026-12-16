@@ -70,6 +70,8 @@ pub(crate) struct DisplaySettings {
     pub refresh_rate: Option<RefreshRate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale_percent: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hdr_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nominal_refresh_rate: bool,
 }
@@ -94,7 +96,7 @@ pub(crate) fn topology_matches(requested: &Layout, actual: &Layout) -> bool {
     settings_match(requested, actual, false)
 }
 
-fn settings_match(requested: &Layout, actual: &Layout, compare_scale: bool) -> bool {
+fn settings_match(requested: &Layout, actual: &Layout, compare_settings: bool) -> bool {
     !requested.is_empty()
         && requested.len() == actual.len()
         && requested.iter().all(|(id, expected)| {
@@ -103,7 +105,11 @@ fn settings_match(requested: &Layout, actual: &Layout, compare_scale: bool) -> b
                     .orientation
                     .is_none_or(|value| current.orientation == Some(value))
                     && expected.mode.is_none_or(|mode| current.mode == Some(mode))
-                    && (!compare_scale
+                    && (!compare_settings
+                        || expected
+                            .hdr_enabled
+                            .is_none_or(|hdr| current.hdr_enabled == Some(hdr)))
+                    && (!compare_settings
                         || expected
                             .scale_percent
                             .is_none_or(|scale| current.scale_percent == Some(scale)))

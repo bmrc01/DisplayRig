@@ -1,11 +1,80 @@
-use crate::app::DisplayPanel;
 use crate::app::components::monitor_power;
 use crate::app::theme::{ButtonStyle, Theme, icon, page, section_title};
+use crate::app::{BrightnessTarget, DisplayPanel};
 use crate::displays::Display;
 use crate::profiles::layout_matches;
 use gpui::{Context, Div, ElementId, SharedString, div, prelude::*, px};
 
 impl DisplayPanel {
+    fn hdr_controls(
+        &self,
+        display: &Display,
+        active: bool,
+        wide: bool,
+        theme: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let owner = cx.entity().downgrade();
+        let id = display.id.clone();
+        let switch = fluent_gpui::ToggleSwitch::new(
+            SharedString::from(format!("home-hdr-{id}")),
+            format!("Use HDR on {}", display.name),
+        )
+        .state_labels("Off", "On")
+        .on(active)
+        .enabled(self.hdr_ready())
+        .light_theme(theme.light)
+        .with_accent(theme.accent)
+        .on_changed(move |enabled, _, cx| {
+            let _ = owner.update(cx, |panel, cx| panel.toggle_hdr(id.clone(), enabled, cx));
+        });
+        let controls = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .mx_4()
+            .py_2()
+            .border_t_1()
+            .border_color(theme.stroke)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(icon("\u{e790}", 20.))
+                    .child(div().flex_1().child("Use HDR"))
+                    .child(switch),
+            );
+        if !active {
+            return controls;
+        }
+        let Some(level) = display.sdr_brightness else {
+            return controls.child(theme.muted().child("SDR content brightness unavailable"));
+        };
+        let slider = self.level_control(
+            BrightnessTarget::Sdr(display.id.clone()),
+            format!("{} SDR content brightness", display.name),
+            level,
+            theme,
+            cx,
+        );
+        controls.child(
+            div()
+                .flex()
+                .gap_2()
+                .when(wide, |row| row.items_center().justify_between())
+                .when(!wide, |row| row.flex_col())
+                .child("SDR content brightness")
+                .child(
+                    div()
+                        .flex()
+                        .when(wide, |el| el.w(px(300.)))
+                        .when(!wide, |el| el.w_full())
+                        .child(slider),
+                ),
+        )
+    }
+
     fn display_row(&self, display: &Display, theme: Theme, wide: bool, cx: &Context<Self>) -> Div {
         let mut row = fluent_gpui::SettingsCard::new(
             SharedString::from(format!("brightness-card-{}", display.id)),
@@ -41,18 +110,28 @@ impl DisplayPanel {
             control = control.child(self.brightness_control(display, level, theme, cx));
         } else {
             row = row.description(self.brightness_hint(display, false));
-            if self.brightness_retry.is_some() {
-                row = row.footer(
-                    div().mx_4().mb_2().child(
-                        fluent_gpui::ProgressBar::indeterminate(
-                            SharedString::from(format!("recover-{}", display.id)),
-                            format!("Reconnecting {}", display.name),
-                        )
-                        .light_theme(theme.light)
-                        .with_accent(theme.accent),
-                    ),
-                );
-            }
+        }
+        let recovering = display.brightness.is_none() && self.brightness_retry.is_some();
+        if recovering || display.settings.hdr_enabled.is_some() {
+            let footer = div()
+                .flex()
+                .flex_col()
+                .when(recovering, |el| {
+                    el.child(
+                        div().mx_4().mb_2().child(
+                            fluent_gpui::ProgressBar::indeterminate(
+                                SharedString::from(format!("recover-{}", display.id)),
+                                format!("Reconnecting {}", display.name),
+                            )
+                            .light_theme(theme.light)
+                            .with_accent(theme.accent),
+                        ),
+                    )
+                })
+                .when_some(display.settings.hdr_enabled, |el, active| {
+                    el.child(self.hdr_controls(display, active, wide, theme, cx))
+                });
+            row = row.footer(footer);
         }
         control = control.child(power);
         if display.brightness.is_none() {

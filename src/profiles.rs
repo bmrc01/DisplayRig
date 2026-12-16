@@ -276,6 +276,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hdr_is_optional_and_independent_of_display_routing() -> Result<()> {
+        let legacy: Layout = serde_json::from_str(r#"{"monitor":{}}"#)?;
+        let mut on = legacy.clone();
+        on.get_mut("monitor").unwrap().hdr_enabled = Some(true);
+        let mut off = legacy.clone();
+        off.get_mut("monitor").unwrap().hdr_enabled = Some(false);
+        assert!(topology_matches(&on, &off));
+        assert!(!layout_matches(&on, &off));
+        assert!(!layout_matches(&off, &legacy));
+        assert!(layout_matches(&legacy, &on));
+        assert!(layout_matches(&legacy, &off));
+        assert!(!serde_json::to_string(&legacy)?.contains("hdr_enabled"));
+        for profile in [on, off] {
+            let reopened: Layout = serde_json::from_str(&serde_json::to_string(&profile)?)?;
+            assert_eq!(profile, reopened);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_saved_scale_matches_only_the_same_percentage() -> Result<()> {
         let layout = |scale_percent| {
             Layout::from([(

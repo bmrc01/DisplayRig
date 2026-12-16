@@ -36,6 +36,7 @@ pub(super) fn enumerate(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Result<DisplayPath
                     settings: DisplaySettings::default(),
                     scaling: None,
                     brightness: None,
+                    sdr_brightness: None,
                     brightness_error: None,
                     brightness_control: None,
                     power_control: None,
@@ -47,6 +48,11 @@ pub(super) fn enumerate(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Result<DisplayPath
         if active {
             display.active = true;
             display.settings = read_settings(&path, &modes);
+            display.settings.hdr_enabled =
+                super::hdr::read(path.targetInfo).map(|state| state.active);
+            if display.settings.hdr_enabled == Some(true) {
+                display.sdr_brightness = super::hdr::read_sdr(path.targetInfo).ok();
+            }
             display.scaling = Scaling::read(path.sourceInfo).ok();
             display.settings.scale_percent = display.scaling.map(Scaling::current);
         }
@@ -121,7 +127,7 @@ impl From<Orientation> for DISPLAYCONFIG_ROTATION {
     }
 }
 
-fn identify(path: &DISPLAYCONFIG_PATH_INFO) -> Option<(String, String)> {
+pub(super) fn identify(path: &DISPLAYCONFIG_PATH_INFO) -> Option<(String, String)> {
     let mut device = DISPLAYCONFIG_TARGET_DEVICE_NAME {
         header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
             r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,

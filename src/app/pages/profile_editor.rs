@@ -28,6 +28,7 @@ enum Change {
     Orientation(Orientation),
     Resolution(u32, u32),
     Scale(Option<u32>),
+    Hdr(Option<bool>),
     Refresh(Option<(RefreshRate, bool)>),
 }
 
@@ -103,7 +104,13 @@ impl Editor {
             if !draft.layout.contains_key(&display.id)
                 && let Some(seed) = default_settings(&display.id, &remembered, &modes)
             {
-                draft.disabled.insert(display.id.clone(), seed);
+                draft.disabled.insert(
+                    display.id.clone(),
+                    DisplaySettings {
+                        hdr_enabled: None,
+                        ..seed
+                    },
+                );
             }
         }
         draft.selected = draft
@@ -193,6 +200,10 @@ impl Editor {
                         settings.nominal_refresh_rate = false;
                     }
                 }
+            }
+            Change::Hdr(enabled) => {
+                settings.hdr_enabled = enabled;
+                repair = false;
             }
             Change::Scale(percent) => {
                 settings.scale_percent = percent;
@@ -300,7 +311,11 @@ impl DisplayPanel {
                 Ok((
                     displays::editor_modes()?,
                     if name.is_none() {
-                        displays::current_layout()?
+                        let mut current = displays::current_layout()?;
+                        for settings in current.values_mut() {
+                            settings.hdr_enabled = None;
+                        }
+                        current
                     } else {
                         layout
                     },

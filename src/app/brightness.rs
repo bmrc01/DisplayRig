@@ -2,14 +2,13 @@
 pub(super) mod tray_brightness;
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use gpui::{Context, Task};
 
 use super::DisplayPanel;
-use crate::displays::Display;
+use crate::displays::{self, Display};
 
 const RECOVERY_DELAYS_MS: [u64; 3] = [500, 1500, 4000];
 
@@ -59,6 +58,20 @@ fn recovery_only_fills_missing_levels_and_rejects_stale_topology() {
 const BRIGHTNESS_SESSION: Duration = Duration::from_secs(2);
 const READBACK_DELAY: Duration = Duration::from_millis(250);
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum BrightnessTarget {
+    Hardware(String),
+    Sdr(String),
+}
+
+impl BrightnessTarget {
+    fn monitor_id(&self) -> &str {
+        match self {
+            Self::Hardware(id) | Self::Sdr(id) => id,
+        }
+    }
+}
+
 pub(super) struct BrightnessUpdate {
     desired: u32,
     in_flight: bool,
@@ -72,6 +85,79 @@ enum BrightnessRequest {
 }
 
 impl DisplayPanel {
+    pub(super) fn watch_colors(&mut self, cx: &mut Context<Self>) {
+        if self.preview_mock || self.color_watch.is_some() {
+            return;
+        }
+        // SDR white-level changes don't always produce a display-change event.
+        self.color_watch = Some(cx.spawn(async move |panel, cx| {
+            loop {
+                let levels = cx
+                    .background_executor()
+                    .spawn(async { displays::hdr::tray_levels() })
+                    .await;
+                if let Ok(levels) = levels {
+                    let _ = panel.update(cx, |panel, cx| {
+                        if panel.busy
+                            || panel.switching
+                            || panel.refresh_in_flight
+                            || !panel.brightness_updates.is_empty()
+                        {
+                            return;
+                        }
+                        if levels.len() != panel.active_displays().count()
+                            || levels.iter().any(|level| {
+                                !panel.active_displays().any(|display| {
+                                    display.id == level.id
+                                        && display.settings.hdr_enabled == level.active
+                                })
+                            })
+                        {
+                            panel.request_refresh(cx);
+                            return;
+                        }
+                        for level in levels {
+                            if let Some(display) = panel
+                                .displays
+                                .iter_mut()
+                                .find(|display| display.id == level.id)
+                                && display.sdr_brightness != level.sdr
+                            {
+                                display.sdr_brightness = level.sdr;
+                                cx.notify();
+                            }
+                        }
+                    });
+                }
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+            }
+        }));
+    }
+
+    pub(super) fn hdr_ready(&self) -> bool {
+        self.power_ready() && !self.refresh_in_flight && !self.preview_mock
+    }
+
+    pub(super) fn toggle_hdr(&mut self, id: String, enabled: bool, cx: &mut Context<Self>) {
+        if !self.hdr_ready() {
+            return;
+        }
+        self.work(
+            "Switching HDR…",
+            move || {
+                let result = displays::set_hdr(&id, enabled);
+                Ok((result, displays::scan()))
+            },
+            |panel, (result, snapshot), _| {
+                panel.update_displays(snapshot);
+                if let Err(error) = result {
+                    panel.report_error(error);
+                }
+            },
+            cx,
+        );
+    }
+
     pub(super) fn brightness_hint(&self, display: &Display, compact: bool) -> String {
         if self.brightness_attempt < RECOVERY_DELAYS_MS.len() || self.brightness_retry.is_some() {
             "Reconnecting brightness control…".into()
@@ -181,7 +267,7 @@ impl DisplayPanel {
         let ids: Vec<_> = self
             .active_displays()
             .filter(|display| display.brightness_control.is_some() && display.brightness.is_some())
-            .map(|display| display.id.clone())
+            .map(|display| BrightnessTarget::Hardware(display.id.clone()))
             .collect();
         for id in ids {
             if let Some(level) = self.brightness_level(&id) {
@@ -196,25 +282,33 @@ impl DisplayPanel {
             .any(|update| update.in_flight)
     }
 
-    pub(super) fn brightness_level(&self, id: &str) -> Option<u32> {
+    pub(super) fn brightness_level(&self, id: &BrightnessTarget) -> Option<u32> {
         self.brightness_updates
             .get(id)
             .map(|update| update.desired)
             .or_else(|| {
-                self.displays
-                    .iter()
-                    .find(|display| display.id == id && display.active)?
-                    .brightness
+                let display = self
+                    .active_displays()
+                    .find(|display| display.id == id.monitor_id())?;
+                match id {
+                    BrightnessTarget::Hardware(_) => display.brightness,
+                    BrightnessTarget::Sdr(_) => display.sdr_brightness,
+                }
             })
     }
 
-    pub(super) fn step_brightness(&mut self, id: &str, delta: i32, cx: &mut Context<Self>) {
+    pub(super) fn step_brightness(
+        &mut self,
+        id: &BrightnessTarget,
+        delta: i32,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(level) = self.brightness_level(id) {
             self.brightness(id, stepped_level(level, &[delta]), cx);
         }
     }
 
-    pub(super) fn brightness(&mut self, id: &str, level: u32, cx: &mut Context<Self>) {
+    pub(super) fn brightness(&mut self, id: &BrightnessTarget, level: u32, cx: &mut Context<Self>) {
         if self.busy
             || self.switching
             || self.brightness_level(id).is_none_or(|shown| shown == level)
@@ -245,29 +339,42 @@ impl DisplayPanel {
         cx.notify();
     }
 
-    fn send_brightness(&mut self, id: &str, request: BrightnessRequest, cx: &mut Context<Self>) {
-        let Some(control) = self
-            .displays
-            .iter()
-            .find(|display| display.id == id && display.active)
-            .and_then(|display| display.brightness_control.as_ref())
-        else {
-            self.brightness_updates.remove(id);
-            return;
-        };
-        let control = Arc::clone(control);
+    fn send_brightness(
+        &mut self,
+        id: &BrightnessTarget,
+        request: BrightnessRequest,
+        cx: &mut Context<Self>,
+    ) {
         let update = self
             .brightness_updates
             .get_mut(id)
             .expect("brightness update exists");
         let requested = update.desired;
         update.in_flight = true;
-        let worker = cx.background_executor().spawn(async move {
-            match request {
-                BrightnessRequest::Write => control.write(requested),
-                BrightnessRequest::Read => control.read(),
+        let worker = match id {
+            BrightnessTarget::Hardware(monitor) => {
+                let control = self
+                    .active_displays()
+                    .find(|display| display.id == *monitor)
+                    .and_then(|display| display.brightness_control.clone());
+                let Some(control) = control else {
+                    self.brightness_updates.remove(id);
+                    return;
+                };
+                cx.background_executor().spawn(async move {
+                    match request {
+                        BrightnessRequest::Write => control.write(requested),
+                        BrightnessRequest::Read => control.read(),
+                    }
+                })
             }
-        });
+            BrightnessTarget::Sdr(monitor) => {
+                let monitor = monitor.clone();
+                let level = matches!(request, BrightnessRequest::Write).then_some(requested);
+                cx.background_executor()
+                    .spawn(async move { crate::displays::hdr::sdr_brightness(&monitor, level) })
+            }
+        };
         let id = id.to_owned();
         cx.spawn(async move |panel, cx| {
             let result = worker.await;
@@ -280,7 +387,7 @@ impl DisplayPanel {
 
     fn brightness_finished(
         &mut self,
-        id: String,
+        id: BrightnessTarget,
         request: BrightnessRequest,
         requested: u32,
         result: Result<u32>,
@@ -296,9 +403,15 @@ impl DisplayPanel {
         update.in_flight = false;
         let desired = update.desired;
         if let Ok(actual) = result
-            && let Some(display) = self.displays.iter_mut().find(|display| display.id == id)
+            && let Some(display) = self
+                .displays
+                .iter_mut()
+                .find(|display| display.id == id.monitor_id())
         {
-            display.brightness = Some(actual);
+            match &id {
+                BrightnessTarget::Hardware(_) => display.brightness = Some(actual),
+                BrightnessTarget::Sdr(_) => display.sdr_brightness = Some(actual),
+            }
         }
 
         if desired != requested && result.as_ref().ok().is_none_or(|actual| *actual != desired) {
@@ -309,7 +422,11 @@ impl DisplayPanel {
                 (BrightnessRequest::Write, Ok(_)) => self.schedule_brightness_readback(&id, cx),
                 (_, Err(error)) => {
                     self.brightness_updates.remove(&id);
-                    if let Some(display) = self.displays.iter_mut().find(|d| d.id == id) {
+                    if matches!(id, BrightnessTarget::Sdr(_)) {
+                        self.report_error(error);
+                    } else if let Some(display) =
+                        self.displays.iter_mut().find(|d| d.id == id.monitor_id())
+                    {
                         display.brightness = None;
                         display.brightness_control = None;
                         display.brightness_error = Some(format!("{error:#}"));
@@ -329,7 +446,7 @@ impl DisplayPanel {
         self.start_pending_work(cx);
     }
 
-    fn schedule_brightness_readback(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn schedule_brightness_readback(&mut self, id: &BrightnessTarget, cx: &mut Context<Self>) {
         let monitor = id.to_owned();
         let timer = cx.background_executor().timer(READBACK_DELAY);
         let readback = cx.spawn(async move |panel, cx| {

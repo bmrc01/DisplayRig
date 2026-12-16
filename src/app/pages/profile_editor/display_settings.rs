@@ -97,7 +97,7 @@ impl DisplayPanel {
                         )),
                 )
         });
-        let controls = [
+        let mut controls = vec![
             (
                 "\u{e7ad}",
                 "Orientation",
@@ -132,6 +132,39 @@ impl DisplayPanel {
                 refresh,
             ),
         ];
+        // Inactive targets can report their capabilities only after activation.
+        if settings.hdr_enabled.is_some()
+            || self
+                .displays
+                .iter()
+                .find(|display| display.id == id)
+                .is_none_or(|display| {
+                    !display.active
+                        || display.settings.hdr_enabled.is_some()
+                        || display.settings.resolution() != settings.resolution()
+                        || display.settings.refresh_rate != settings.refresh_rate
+                })
+        {
+            let choices = [
+                ("Leave unchanged", None),
+                ("On", Some(true)),
+                ("Off", Some(false)),
+            ];
+            let value = match settings.hdr_enabled {
+                None => "Leave unchanged",
+                Some(true) => "On",
+                Some(false) => "Off",
+            };
+            controls.push((
+                "\u{e790}",
+                "HDR",
+                value.into(),
+                choices
+                    .into_iter()
+                    .map(|(label, state)| (label.into(), Change::Hdr(state)))
+                    .collect(),
+            ));
+        }
         div()
             .flex()
             .flex_col()

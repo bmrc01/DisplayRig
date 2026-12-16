@@ -20,6 +20,12 @@ Run the x64 installer from [GitHub Releases](https://github.com/bmrc01/DisplayRi
 
 You can also pick a profile from the app or the system tray. Profiles that need a disconnected screen are unavailable until it reconnects.
 
+### How do I switch HDR with a profile?
+
+Select a display in the profile editor and set **HDR** to **On**, **Off**, or **Leave unchanged**. For example, save a gaming profile with HDR on and a desktop profile with HDR off. New and existing profiles leave HDR unchanged by default.
+
+The HDR control appears for supported displays. For an inactive display, DisplayRig checks support after activating it. If Windows cannot apply the requested HDR mode, DisplayRig attempts to restore the previous settings.
+
 ### What happens if a display layout doesn't work?
 
 When applying a profile with confirmation, you have 15 seconds to keep the new layout. If you don't confirm, DisplayRig restores the previous layout. A shortcut assigned directly to a profile applies it immediately without confirmation.
@@ -28,9 +34,13 @@ When applying a profile with confirmation, you have 15 seconds to keep the new l
 
 Click the DisplayRig icon and move a monitor's brightness slider. If you don't see the icon, open **Show hidden icons** next to the Windows clock. You can also use **Ctrl + Alt + Shift + ↑ / ↓** to raise or lower brightness. Change the default keys under **Shortcuts**.
 
+### How do I adjust SDR brightness with HDR on?
+
+On **Home**, turn on **Use HDR** for a supported monitor, then adjust **SDR content brightness** for desktop apps and other SDR content. In the tray flyout, click **HDR** beside the monitor name and use the **SDR** slider. The sun icon marks the separate hardware brightness slider when available.
+
 ### Why is brightness unavailable for my external monitor?
 
-External monitor brightness requires **DDC/CI** support. Turn it on in the monitor's own settings menu, then select **Refresh** in DisplayRig if the slider is still unavailable. Saving and switching display layouts does not require DDC/CI.
+External monitor hardware brightness requires **DDC/CI** support. Turn it on in the monitor's own settings menu, then select **Refresh** in DisplayRig if the slider is still unavailable. DisplayRig uses Windows for HDR and SDR content brightness, so both can work without DDC/CI.
 
 <details>
 <summary>Profile editor, keyboard controls, and JSON import/export</summary>
