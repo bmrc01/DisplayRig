@@ -27,7 +27,7 @@ tray-icon = { version = "0.28", default-features = false }
 # Keep the stable updater protocol and CLI; see the vendored crate's UPSTREAM.md.
 velopack = { version = "=1.2.161", path = "vendor/velopack-1.2.161" }
 winreg = "0.56"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "ApplicationModel",
     "Foundation_Collections",
     "Storage",
