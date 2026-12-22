@@ -1,4 +1,5 @@
 //! Brightness requests from the tray, main window and keyboard.
+pub(super) mod brightness_hud;
 pub(super) mod tray_brightness;
 
 use std::collections::BTreeSet;
@@ -473,7 +474,7 @@ impl DisplayPanel {
 }
 
 // Clamp after each keypress, but dispatch only the final value after a scan.
-fn stepped_level(level: u32, steps: &[i32]) -> u32 {
+pub(super) fn stepped_level(level: u32, steps: &[i32]) -> u32 {
     steps.iter().fold(level as i32, |value, &step| {
         value.saturating_add(step).clamp(0, 100)
     }) as u32

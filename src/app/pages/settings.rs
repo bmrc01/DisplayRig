@@ -1,10 +1,65 @@
 mod version_card;
 
+use std::fs::{self, File};
+use std::io::BufReader;
+use std::path::Path;
+
 use crate::app::DisplayPanel;
 use crate::app::components::dropdown::Dropdown;
 use crate::app::theme::{Theme, ThemeChoice, icon, page, section_title};
 use crate::startup;
+use anyhow::{Context as _, Result};
 use gpui::{Context, Div, Window, prelude::*};
+use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default)]
+pub(in crate::app) struct AppSettings {
+    pub show_brightness_flyout: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            show_brightness_flyout: true,
+        }
+    }
+}
+
+impl AppSettings {
+    pub(in crate::app) fn load() -> Self {
+        crate::data_dir()
+            .ok()
+            .map(|dir| Self::load_from(&dir.join("settings.json")))
+            .unwrap_or_default()
+    }
+
+    fn load_from(path: &Path) -> Self {
+        File::open(path)
+            .ok()
+            .and_then(|file| serde_json::from_reader(BufReader::new(file)).ok())
+            .unwrap_or_default()
+    }
+
+    pub(in crate::app) fn save(self) -> Result<()> {
+        let dir = crate::data_dir()?;
+        self.save_to(&dir.join("settings.json"))
+    }
+
+    fn save_to(self, path: &Path) -> Result<()> {
+        let result = || -> Result<()> {
+            let dir = path.parent().context("Missing settings folder")?;
+            fs::create_dir_all(dir)?;
+            let mut file = NamedTempFile::new_in(dir)?;
+            serde_json::to_writer_pretty(file.as_file_mut(), &self)?;
+            file.as_file().sync_all()?;
+            file.persist(path)?;
+            Ok(())
+        };
+        result().context("Could not save the app settings")
+    }
+}
 
 impl DisplayPanel {
     pub(in crate::app) fn settings_page(
@@ -20,6 +75,20 @@ impl DisplayPanel {
                     theme
                         .control_row(icon("\u{e790}", 20.), "App theme", None)
                         .child(self.theme_picker(theme, window, cx)),
+                ),
+            )
+            .child(
+                theme.control_card(
+                    theme
+                        .control_row(
+                            icon("\u{e706}", 20.),
+                            "Show flyout while adjusting brightness",
+                            Some(
+                                "Display a compact indicator when using brightness shortcuts."
+                                    .into(),
+                            ),
+                        )
+                        .child(self.brightness_flyout_switch(theme, cx)),
                 ),
             )
             .child(
@@ -132,6 +201,40 @@ impl DisplayPanel {
         .detach();
     }
 
+    fn brightness_flyout_switch(
+        &self,
+        theme: Theme,
+        cx: &Context<Self>,
+    ) -> fluent_gpui::ToggleSwitch {
+        let owner = cx.entity().downgrade();
+        fluent_gpui::ToggleSwitch::new(
+            "show-brightness-flyout",
+            "Show flyout while adjusting brightness",
+        )
+        .state_labels("Off", "On")
+        .on(self.app_settings.show_brightness_flyout)
+        .light_theme(theme.light)
+        .with_accent(theme.accent)
+        .on_changed(move |enabled, _, cx| {
+            let _ = owner.update(cx, |panel, cx| {
+                if panel.preview_mock {
+                    panel.app_settings.show_brightness_flyout = enabled;
+                    cx.notify();
+                    return;
+                }
+                if panel.app_settings.show_brightness_flyout != enabled {
+                    let mut next = panel.app_settings;
+                    next.show_brightness_flyout = enabled;
+                    match next.save() {
+                        Ok(()) => panel.app_settings = next,
+                        Err(error) => panel.report_error(error),
+                    }
+                    cx.notify();
+                }
+            });
+        })
+    }
+
     fn startup_switch(&self, theme: Theme, cx: &Context<Self>) -> fluent_gpui::ToggleSwitch {
         let owner = cx.entity().downgrade();
         fluent_gpui::ToggleSwitch::new("start-with-windows", "Start with Windows")
@@ -150,5 +253,34 @@ impl DisplayPanel {
                     panel.request_startup(Some(enabled), cx);
                 });
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brightness_flyout_setting_defaults_on_and_roundtrips() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+
+        assert!(AppSettings::load_from(&path).show_brightness_flyout);
+
+        let disabled = AppSettings {
+            show_brightness_flyout: false,
+        };
+        disabled.save_to(&path)?;
+        assert_eq!(AppSettings::load_from(&path), disabled);
+
+        let enabled = AppSettings {
+            show_brightness_flyout: true,
+        };
+        enabled.save_to(&path)?;
+        assert_eq!(AppSettings::load_from(&path), enabled);
+
+        fs::write(&path, "not valid json")?;
+        assert_eq!(AppSettings::load_from(&path), AppSettings::default());
+        Ok(())
     }
 }

@@ -2,5 +2,5 @@
 mod home;
 mod profile_actions;
 pub(super) mod profile_editor;
-mod settings;
+pub(super) mod settings;
 pub(super) mod shortcuts;

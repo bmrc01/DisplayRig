@@ -2,9 +2,9 @@
 use super::Command;
 use crate::app::theme::ThemeChoice;
 use crate::app::{
-    ApplyMode, DisplayPanel, Hotkeys, NextControl, Page, PreviousControl, Scrollbar,
-    ShortcutAction, Updates, WindowManager, native_window, open_panel, profile_confirmation,
-    profile_picker, show_hidden_window, tray_brightness, welcome,
+    AppSettings, ApplyMode, DisplayPanel, Hotkeys, NextControl, Page, PreviousControl, Scrollbar,
+    ShortcutAction, Updates, WindowManager, brightness_hud, native_window, open_panel,
+    profile_confirmation, profile_picker, show_hidden_window, tray_brightness, welcome,
 };
 use crate::displays;
 use crate::profiles::Profiles;
@@ -107,6 +107,15 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                             controls.update(cx, |panel, _| panel.tray_brightness_hidden());
                         }
                     }
+                    let closed_brightness_hud = ui
+                        .brightness_hud
+                        .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed);
+                    let expired_brightness_hud =
+                        closed_brightness_hud && !ui.brightness_hud_visible.get();
+                    if closed_brightness_hud {
+                        ui.brightness_hud = None;
+                        ui.brightness_hud_visible.set(false);
+                    }
                     if ui
                         .profile_picker
                         .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed)
@@ -127,8 +136,8 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                             if let Some(panel) = &ui.panel {
                                 panel.update(cx, DisplayPanel::quit_when_idle);
                             }
-                        } else if expired_tray_brightness {
-                            // The hidden popover already kept D3D warm for one grace period.
+                        } else if expired_tray_brightness || expired_brightness_hud {
+                            // The hidden popover or HUD already kept D3D warm for one grace period.
                             if cx.graphical_environment().is_some() {
                                 cx.request_windowing(WindowingRequest::Headless).detach();
                             }
@@ -188,14 +197,16 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                         if matches!(command, Command::ToggleTrayBrightness(_)) {
                             cx.update(|cx| ui.borrow_mut().prepare_tray_brightness(cx));
                         }
-                        if matches!(
-                            command,
-                            Command::OpenHome
-                                | Command::ToggleTrayBrightness(_)
-                                | Command::PreviewProfile(_)
-                                | Command::OpenProfilePicker(_)
-                        ) && cx.update(|cx| cx.graphical_environment().is_none())
-                        {
+                        let needs_windowing =
+                            matches!(
+                                command,
+                                Command::OpenHome
+                                    | Command::ToggleTrayBrightness(_)
+                                    | Command::PreviewProfile(_)
+                                    | Command::OpenProfilePicker(_)
+                            ) || (matches!(command, Command::AdjustBrightness(_))
+                                && cx.update(|cx| ui.borrow().should_show_brightness_hud(cx)));
+                        if needs_windowing && cx.update(|cx| cx.graphical_environment().is_none()) {
                             cx.update(|cx| {
                                 cx.request_windowing(WindowingRequest::Windowed(
                                     GraphicalEnvironment::detect(),
@@ -272,6 +283,7 @@ impl WindowManager {
                 }
                 self.quitting = true;
                 self.destroy_tray_brightness(cx);
+                self.destroy_brightness_hud(cx);
                 self.close_profile_picker(cx);
                 self.close_profile_confirmation(cx);
                 self.panel(cx).update(cx, |panel, _| {
@@ -293,6 +305,7 @@ impl WindowManager {
                 if self.tray_brightness_visible.get() {
                     self.close_tray_brightness(cx);
                 } else {
+                    self.close_brightness_hud(cx);
                     let controls = self.panel(cx);
                     controls.update(cx, DisplayPanel::prepare_tray_scan);
                     let cached = self.tray_brightness.zip(self.tray_brightness_key.clone());
@@ -329,6 +342,7 @@ impl WindowManager {
                 let id = AnyWindowHandle::from(confirmation).window_id();
                 self.profile_confirmation = Some(confirmation);
                 self.close_tray_brightness(cx);
+                self.close_brightness_hud(cx);
                 self.close_profile_picker(cx);
                 controls.update(cx, |panel, cx| {
                     panel.apply_profile(layout, ApplyMode::Confirm(Some(id)), cx);
@@ -368,6 +382,7 @@ impl WindowManager {
                     let state = displays::profile_state().ok();
                     let theme = panel.theme_choice;
                     self.close_tray_brightness(cx);
+                    self.close_brightness_hud(cx);
                     self.profile_picker = Some(profile_picker::open(
                         profiles,
                         state.as_ref(),
@@ -380,9 +395,19 @@ impl WindowManager {
             }
             Command::AdjustBrightness(direction) => {
                 let headless = self.main_window.is_none() && !self.tray_brightness_visible.get();
-                self.panel(cx).update(cx, |panel, cx| {
+                let controls = self.panel(cx);
+                controls.update(cx, |panel, cx| {
                     panel.shortcut_brightness(direction, headless, cx)
                 });
+                if self.should_show_brightness_hud(cx) {
+                    let hud = brightness_hud::show(
+                        controls,
+                        self.brightness_hud,
+                        self.brightness_hud_visible.clone(),
+                        cx,
+                    )?;
+                    self.brightness_hud = Some(hud);
+                }
             }
             Command::PreviewShortcut(token, chord) => {
                 self.panel(cx)
@@ -415,6 +440,7 @@ impl WindowManager {
                 DisplayPanel {
                     updates: self.updates.clone(),
                     theme_choice: ThemeChoice::load(),
+                    app_settings: AppSettings::load(),
                     profiles: Profiles::load().ok(),
                     ..DisplayPanel::default()
                 }
@@ -442,6 +468,30 @@ impl WindowManager {
         self.main_window = Some(open_panel(controls.clone(), cx)?);
         controls.update(cx, DisplayPanel::watch_colors);
         Ok(())
+    }
+
+    fn should_show_brightness_hud(&self, cx: &App) -> bool {
+        !self.quitting
+            && !self.tray_brightness_visible.get()
+            && self
+                .panel
+                .as_ref()
+                .is_none_or(|panel| panel.read(cx).app_settings.show_brightness_flyout)
+    }
+
+    pub(super) fn close_brightness_hud(&mut self, cx: &mut App) {
+        if let Some(window) = self.brightness_hud {
+            let _ = brightness_hud::hide(window, cx);
+        } else {
+            self.brightness_hud_visible.set(false);
+        }
+    }
+
+    fn destroy_brightness_hud(&mut self, cx: &mut App) {
+        self.close_brightness_hud(cx);
+        if let Some(window) = self.brightness_hud.take() {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
     }
 
     pub(super) fn close_tray_brightness(&mut self, cx: &mut App) {

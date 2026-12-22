@@ -95,6 +95,18 @@ fn main() {
         return;
     }
     #[cfg(debug_assertions)]
+    if let Some(monitors) = std::env::args().find_map(|arg| {
+        if arg == "--brightness-hud-preview" {
+            return Some(None);
+        }
+        arg.strip_prefix("--brightness-hud-preview=")
+            .and_then(|value| value.parse::<usize>().ok())
+            .map(Some)
+    }) {
+        app::preview_brightness_hud(monitors);
+        return;
+    }
+    #[cfg(debug_assertions)]
     if std::env::args().any(|arg| {
         matches!(
             arg.as_str(),

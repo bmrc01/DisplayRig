@@ -43,8 +43,11 @@ mod welcome;
 
 use brightness::{
     BrightnessTarget, BrightnessUpdate,
+    brightness_hud::{self, BrightnessHud},
     tray_brightness::{self, TrayBrightness},
 };
+#[cfg(debug_assertions)]
+pub(crate) use brightness_hud::preview as preview_brightness_hud;
 use components::scrollbar::Scrollbar;
 #[cfg(test)]
 use main_window::create_panel_window;
@@ -53,6 +56,7 @@ use main_window::open_panel;
 pub(crate) use main_window::preview_settings;
 use navigation::Page;
 use pages::profile_editor::Editor;
+use pages::settings::AppSettings;
 use pages::shortcuts::{ShortcutCapture, ShortcutTarget};
 use profile_switch::{
     ApplyMode, PendingPreview,
@@ -97,6 +101,8 @@ struct WindowManager {
     tray_brightness: Option<WindowHandle<TrayBrightness>>,
     tray_brightness_key: Option<tray_brightness::PlacementKey>,
     tray_brightness_visible: Rc<Cell<bool>>,
+    brightness_hud: Option<WindowHandle<BrightnessHud>>,
+    brightness_hud_visible: Rc<Cell<bool>>,
     profile_picker: Option<WindowHandle<ProfilePicker>>,
     profile_confirmation: Option<WindowHandle<ProfileConfirmation>>,
     // Reopening shortly after close reuses D3D; release it when the tray is idle.
@@ -144,6 +150,7 @@ enum DiscardAction {
 struct DisplayPanel {
     updates: Option<Entity<Updates>>,
     theme_choice: ThemeChoice,
+    app_settings: AppSettings,
     preview_mock: bool,
     page: Page,
     navigation: fluent_gpui::NavigationPaneState,
