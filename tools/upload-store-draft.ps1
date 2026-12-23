@@ -28,4 +28,11 @@ if ($app.id -ne $env:PRODUCT_ID -or $app.packageIdentityName -cne 'bmrc.DisplayR
 if ($null -ne $app.pendingApplicationSubmission) {
     throw 'Pending submission found. Review it in Partner Center before retrying.'
 }
-msstore publish $file.FullName --appId $env:PRODUCT_ID --noCommit
+Write-Host 'Verified DisplayRig access. No pending submission.'
+# The CLI can include signed upload URLs in error messages. Keep raw output off CI logs.
+try {
+    $result = msstore publish $file.FullName --appId $env:PRODUCT_ID --noCommit 2>&1
+} catch {
+    throw 'Store draft upload failed. Inspect Partner Center before retrying.'
+}
+Write-Host 'Microsoft Store CLI completed the draft upload without committing.'
