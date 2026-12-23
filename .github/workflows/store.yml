@@ -1,0 +1,70 @@
+name: Microsoft Store draft
+run-name: Store draft for ${{ github.event.workflow_run.head_branch }}
+
+# Run on main, the only ref allowed by the protected microsoft-store environment.
+on:
+  workflow_run:
+    workflows: [Windows Release]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  upload:
+    name: Verify MSIX and draft Store submission
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'v') &&
+      !contains(github.event.workflow_run.head_branch, '-') &&
+      !contains(github.event.workflow_run.head_branch, '+')
+    environment: microsoft-store
+    concurrency: microsoft-store-submission
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify stable tag from main
+        env:
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid release tag.' }
+          $commit = git rev-parse --verify "refs/tags/$($env:RELEASE_TAG)^{commit}"
+          if ($commit -ne $env:RELEASE_SHA) { throw 'Release tag changed.' }
+          git merge-base --is-ancestor $commit HEAD
+
+      - name: Download MSIX from the triggering release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: DisplayRig-${{ env.RELEASE_TAG }}-x64
+          path: submission
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          digest-mismatch: error
+
+      - name: Verify package identity, version and architecture
+        run: ./tools/test-store-msix.ps1 -Tag $env:RELEASE_TAG -Directory submission
+
+      - name: Install Microsoft Store CLI
+        uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
+        with:
+          version: v0.4.5
+
+      - name: Upload for review without submitting for certification
+        env:
+          PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
+          TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+        run: ./tools/upload-store-draft.ps1

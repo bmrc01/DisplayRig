@@ -1,4 +1,5 @@
 name: Windows Release
+run-name: Windows release for ${{ github.ref_name }}
 
 on:
   push:
@@ -12,6 +13,7 @@ concurrency:
 
 jobs:
   release:
+    name: Package x64 and draft GitHub release
     runs-on: windows-2025
     env:
       VELOPACK_VERSION: '1.2.161'
@@ -22,35 +24,23 @@ jobs:
       POSTHOG_HOST: https://us.i.posthog.com
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
 
-      - name: Build installer
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
-          $package = $metadata.packages | Where-Object name -eq 'displayrig'
-          $version = $package.version
-          if ($env:GITHUB_REF_NAME -cne "v$version") {
-            throw "Tag '$env:GITHUB_REF_NAME' must match the Cargo version 'v$version'."
-          }
+      - name: Build DisplayRig and package releases
+        run: ./tools/build-release.ps1 -Tag $env:GITHUB_REF_NAME
 
-          cargo build --release --locked --target x86_64-pc-windows-msvc
-          New-Item -ItemType Directory -Path target/velopack-input -Force | Out-Null
-          Copy-Item target/x86_64-pc-windows-msvc/release/displayrig.exe target/velopack-input/
-          # The package ID keeps the install directory separate from saved profiles.
-          dnx "vpk@$env:VELOPACK_VERSION" --yes -- pack -u DisplayRig.App -v $version -p target/velopack-input `
-            -e displayrig.exe -r win-x64 --packTitle DisplayRig --packAuthors ($package.authors -join ',') `
-            --icon assets/displayrig.ico --noPortable
-
-          $manifest = Join-Path $env:VPK_OUTPUT_DIR 'assets.win.json'
-          $assets = Get-Content -Raw $manifest | ConvertFrom-Json -NoEnumerate
-          $installer = $assets | Where-Object Type -eq 'Installer'
-          $name = "DisplayRig-$version-windows-x64-Setup.exe"
-          Rename-Item -LiteralPath (Join-Path $env:VPK_OUTPUT_DIR $installer.RelativeFileName) -NewName $name
-          $installer.RelativeFileName = $name
-          ConvertTo-Json -InputObject $assets -Compress | Set-Content -LiteralPath $manifest
+      - name: Save MSIX for the Store workflow
+        if: ${{ !contains(github.ref_name, '-') && !contains(github.ref_name, '+') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: DisplayRig-${{ github.ref_name }}-x64
+          path: target/msix/${{ github.ref_name }}/*.msix
+          if-no-files-found: error
 
       - name: Upload draft GitHub Release
         env:
@@ -58,4 +48,5 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $env:VPK_PRE = ($env:GITHUB_REF_NAME -match '^[^+-]+-').ToString()
-          dnx "vpk@$env:VELOPACK_VERSION" --yes -- upload github --repoUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" --tag $env:GITHUB_REF_NAME
+          dnx "vpk@$env:VELOPACK_VERSION" --yes -- upload github `
+            --repoUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" --tag $env:GITHUB_REF_NAME
