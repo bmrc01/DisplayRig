@@ -5,9 +5,10 @@ use gpui::{
     WindowControlArea, div, font, prelude::*, px, rgb,
 };
 
-use crate::NavigationTheme;
 use crate::generated::title_bar as metrics;
+use crate::{ButtonTheme, NavigationTheme};
 
+mod back;
 mod pane_toggle;
 
 type Action = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -270,46 +271,15 @@ fn captions(
     bar
 }
 
-fn header_button(
-    id: &'static str,
-    label: &'static str,
-    glyph: &'static str,
-    fallback: &'static str,
-    theme: NavigationTheme,
-    action: Option<Action>,
-    height: f32,
-) -> impl IntoElement {
-    let use_fluent_icons = cfg!(target_os = "windows");
-    let enabled = action.is_some();
-    let font = Font {
-        fallbacks: Some(FontFallbacks::from_fonts(vec!["Segoe MDL2 Assets".into()])),
-        ..font("Segoe Fluent Icons")
+fn command_theme(theme: NavigationTheme) -> ButtonTheme {
+    let mut colors = if theme.pane.r > 0.5 {
+        ButtonTheme::light()
+    } else {
+        ButtonTheme::dark()
     };
-    div()
-        .id(id)
-        .role(gpui::Role::Button)
-        .aria_label(label)
-        .m(px(metrics::BACK_MARGIN))
-        .w(px(metrics::BACK_WIDTH))
-        .h(px(height - 2. * metrics::BACK_MARGIN))
-        .rounded(px(4.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(!enabled, |el| el.opacity(0.45))
-        .when_some(action, |el, action| {
-            el.tab_index(0)
-                .hover(move |el| el.bg(theme.hover))
-                .focus_visible(move |el| el.border_1().border_color(theme.text))
-                .on_click(move |_, window, cx| action(window, cx))
-        })
-        .child(
-            div()
-                .text_size(px(16.))
-                .when(use_fluent_icons, |el| el.font(font))
-                .child(if use_fluent_icons { glyph } else { fallback }),
-        )
+    colors.subtle.foreground = theme.text;
+    colors.subtle.hover = theme.hover;
+    colors
 }
 
 impl RenderOnce for TitleBar {
@@ -354,11 +324,7 @@ impl RenderOnce for TitleBar {
             }))
             .pr(px(metrics::RIGHT_PAD))
             .when(back_visible, |el| {
-                el.child(header_button(
-                    "go-back",
-                    "Back",
-                    "\u{e72b}",
-                    "\u{2190}",
+                el.child(back::button(
                     theme,
                     if back_enabled {
                         on_back_requested

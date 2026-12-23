@@ -371,6 +371,373 @@ pub(crate) const ANIMATED_ACCEPT_VISUAL_SOURCE: Asset = Asset {
     ],
 };
 
+pub(crate) const ANIMATED_BACK_VISUAL_SOURCE: Asset = Asset {
+    duration_ticks: 13333333,
+    markers: &[
+        Marker {
+            name: "NormalToPointerOver_Start",
+            position: 0.0,
+        },
+        Marker {
+            name: "NormalToPointerOver_End",
+            position: 0.113125,
+        },
+        Marker {
+            name: "NormalToPressed_Start",
+            position: 0.125625,
+        },
+        Marker {
+            name: "NormalToPressed_End",
+            position: 0.238125,
+        },
+        Marker {
+            name: "PointerOverToNormal_Start",
+            position: 0.250625,
+        },
+        Marker {
+            name: "PointerOverToNormal_End",
+            position: 0.363125,
+        },
+        Marker {
+            name: "PointerOverToPressed_Start",
+            position: 0.375625,
+        },
+        Marker {
+            name: "PointerOverToPressed_End",
+            position: 0.488125,
+        },
+        Marker {
+            name: "PressedToNormal_Start",
+            position: 0.500625,
+        },
+        Marker {
+            name: "PressedToNormal_End",
+            position: 0.738125,
+        },
+        Marker {
+            name: "PressedToPointerOver_Start",
+            position: 0.750625,
+        },
+        Marker {
+            name: "PressedToPointerOver_End",
+            position: 0.988125,
+        },
+    ],
+    tracks: &[
+        Track {
+            name: "OpacityScalarAnimation_1_to_1_0",
+            frames: &[
+                Frame {
+                    position: 0.0,
+                    value: [1.0, 0.0],
+                    curve: Curve::Jump,
+                },
+                Frame {
+                    position: 0.125,
+                    value: [1.0, 0.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.25,
+                    value: [0.0, 0.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.375,
+                    value: [1.0, 0.0],
+                    curve: Curve::Hold,
+                },
+            ],
+        },
+        Track {
+            name: "OpacityScalarAnimation_1_to_1_1",
+            frames: &[
+                Frame {
+                    position: 0.0,
+                    value: [1.0, 0.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.125,
+                    value: [0.0, 0.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.25,
+                    value: [1.0, 0.0],
+                    curve: Curve::Hold,
+                },
+            ],
+        },
+        Track {
+            name: "ScaleXScalarAnimation_2p25_to_2p25",
+            frames: &[
+                Frame {
+                    position: 0.0,
+                    value: [2.25, 0.0],
+                    curve: Curve::Jump,
+                },
+                Frame {
+                    position: 0.125,
+                    value: [2.25, 0.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.237499997,
+                    value: [1.62211001, 0.0],
+                    curve: Curve::Bezier((0.166999996, 0.166999996), (0.0, 1.0)),
+                },
+                Frame {
+                    position: 0.375,
+                    value: [2.25, 0.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.487500012,
+                    value: [1.62211001, 0.0],
+                    curve: Curve::Bezier((0.166999996, 0.166999996), (0.0, 1.0)),
+                },
+                Frame {
+                    position: 0.5,
+                    value: [1.62211001, 0.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.625,
+                    value: [2.26947999, 0.0],
+                    curve: Curve::Bezier((0.550000012, 0.0), (0.75, 1.0)),
+                },
+                Frame {
+                    position: 0.737500012,
+                    value: [2.25, 0.0],
+                    curve: Curve::Bezier((0.349999994, 0.0), (0.0, 1.0)),
+                },
+                Frame {
+                    position: 0.75,
+                    value: [1.62211001, 0.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.875,
+                    value: [2.26947999, 0.0],
+                    curve: Curve::Bezier((0.550000012, 0.0), (0.75, 1.0)),
+                },
+                Frame {
+                    position: 0.987500012,
+                    value: [2.25, 0.0],
+                    curve: Curve::Bezier((0.349999994, 0.0), (0.0, 1.0)),
+                },
+            ],
+        },
+        Track {
+            name: "ScaleYScalarAnimation_2p25_to_2p25",
+            frames: &[
+                Frame {
+                    position: 0.0,
+                    value: [2.25, 0.0],
+                    curve: Curve::Jump,
+                },
+                Frame {
+                    position: 0.125,
+                    value: [2.25, 0.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.237499997,
+                    value: [2.25, 0.0],
+                    curve: Curve::Bezier((0.166999996, 0.0), (0.0, 1.0)),
+                },
+                Frame {
+                    position: 0.375,
+                    value: [2.25, 0.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.487500012,
+                    value: [2.25, 0.0],
+                    curve: Curve::Bezier((0.166999996, 0.0), (0.0, 1.0)),
+                },
+                Frame {
+                    position: 0.5,
+                    value: [2.25, 0.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.625,
+                    value: [2.25, 0.0],
+                    curve: Curve::Bezier((0.550000012, 0.0), (0.75, 1.0)),
+                },
+                Frame {
+                    position: 0.737500012,
+                    value: [2.25, 0.0],
+                    curve: Curve::Bezier((0.349999994, 0.0), (0.0, 1.0)),
+                },
+                Frame {
+                    position: 0.75,
+                    value: [2.25, 0.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.875,
+                    value: [2.25, 0.0],
+                    curve: Curve::Bezier((0.550000012, 0.0), (0.75, 1.0)),
+                },
+                Frame {
+                    position: 0.987500012,
+                    value: [2.25, 0.0],
+                    curve: Curve::Bezier((0.349999994, 0.0), (0.0, 1.0)),
+                },
+            ],
+        },
+        Track {
+            name: "t0ScalarAnimation_0_to_1",
+            frames: &[
+                Frame {
+                    position: 0.62500006,
+                    value: [0.0, 0.0],
+                    curve: Curve::Jump,
+                },
+                Frame {
+                    position: 0.737499952,
+                    value: [1.0, 0.0],
+                    curve: Curve::Bezier((0.349999994, 0.0), (0.0, 1.0)),
+                },
+                Frame {
+                    position: 0.87500006,
+                    value: [0.0, 0.0],
+                    curve: Curve::Jump,
+                },
+                Frame {
+                    position: 0.987499952,
+                    value: [1.0, 0.0],
+                    curve: Curve::Bezier((0.349999994, 0.0), (0.0, 1.0)),
+                },
+            ],
+        },
+        Track {
+            name: "OffsetVector2Animation_0",
+            frames: &[
+                Frame {
+                    position: 0.0,
+                    value: [24.0, 24.0],
+                    curve: Curve::Jump,
+                },
+                Frame {
+                    position: 0.125,
+                    value: [24.0, 24.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.237499997,
+                    value: [24.9379997, 24.0],
+                    curve: Curve::Bezier((0.166999996, 0.166999996), (0.0, 1.0)),
+                },
+                Frame {
+                    position: 0.375,
+                    value: [24.0, 24.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.487500012,
+                    value: [24.9379997, 24.0],
+                    curve: Curve::Bezier((0.166999996, 0.166999996), (0.0, 1.0)),
+                },
+                Frame {
+                    position: 0.5,
+                    value: [24.9379997, 24.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.625,
+                    value: [20.25, 24.0],
+                    curve: Curve::Bezier((0.550000012, 0.0), (0.75, 1.0)),
+                },
+                Frame {
+                    position: 0.737500012,
+                    value: [24.0, 24.0],
+                    curve: Curve::Jump,
+                },
+                Frame {
+                    position: 0.75,
+                    value: [24.9379997, 24.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.875,
+                    value: [20.25, 24.0],
+                    curve: Curve::Bezier((0.550000012, 0.0), (0.75, 1.0)),
+                },
+                Frame {
+                    position: 0.987500012,
+                    value: [24.0, 24.0],
+                    curve: Curve::Jump,
+                },
+            ],
+        },
+        Track {
+            name: "OffsetVector2Animation_1",
+            frames: &[
+                Frame {
+                    position: 0.0,
+                    value: [24.0, 24.0],
+                    curve: Curve::Jump,
+                },
+                Frame {
+                    position: 0.125,
+                    value: [24.0, 24.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.237499997,
+                    value: [33.0, 24.0],
+                    curve: Curve::Bezier((0.166999996, 0.166999996), (0.0, 1.0)),
+                },
+                Frame {
+                    position: 0.375,
+                    value: [24.0, 24.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.487500012,
+                    value: [33.0, 24.0],
+                    curve: Curve::Bezier((0.166999996, 0.166999996), (0.0, 1.0)),
+                },
+                Frame {
+                    position: 0.5,
+                    value: [33.0, 24.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.625,
+                    value: [19.9839993, 24.0],
+                    curve: Curve::Bezier((0.850000024, 0.0), (0.75, 1.0)),
+                },
+                Frame {
+                    position: 0.737500012,
+                    value: [24.0, 24.0],
+                    curve: Curve::Bezier((0.349999994, 0.0), (0.0, 1.0)),
+                },
+                Frame {
+                    position: 0.75,
+                    value: [33.0, 24.0],
+                    curve: Curve::Hold,
+                },
+                Frame {
+                    position: 0.875,
+                    value: [19.9839993, 24.0],
+                    curve: Curve::Bezier((0.850000024, 0.0), (0.75, 1.0)),
+                },
+                Frame {
+                    position: 0.987500012,
+                    value: [24.0, 24.0],
+                    curve: Curve::Bezier((0.349999994, 0.0), (0.0, 1.0)),
+                },
+            ],
+        },
+    ],
+    geometries: &[],
+};
+
 pub(crate) const ANIMATED_CHEVRON_DOWN_SMALL_VISUAL_SOURCE: Asset = Asset {
     duration_ticks: 4833333,
     markers: &[

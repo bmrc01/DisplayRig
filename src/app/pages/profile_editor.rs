@@ -274,7 +274,7 @@ impl DisplayPanel {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     pub(in crate::app) fn benchmark_open_editor(&mut self, cx: &mut Context<Self>) {
         assert!(self.preview_mock);
         self.editor = Some(Editor::new(

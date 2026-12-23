@@ -1600,6 +1600,7 @@ name = "fluent-gpui"
 version = "0.1.0"
 dependencies = [
  "gpui-pre",
+ "image",
  "raw-window-handle",
  "unicode-segmentation",
  "windows 0.62.2",

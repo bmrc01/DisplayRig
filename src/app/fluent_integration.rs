@@ -107,6 +107,17 @@ fn click(position: gpui::Point<Pixels>, w: &mut Window, cx: &mut App) {
 }
 
 fn check_navigation(panel: &Entity<DisplayPanel>, w: &mut Window, cx: &mut App) {
+    panel.update(cx, |panel, cx| {
+        panel.navigate(Page::Home, cx);
+        panel.benchmark_open_editor(cx);
+    });
+    w.draw(cx).clear(cx);
+    #[cfg(feature = "visual-tests")]
+    capture_fixture(w, cx, "Editor", "compact");
+    click(gpui::point(px(22.), px(24.)), w, cx);
+    assert!(panel.read(cx).editor.is_none());
+    assert!(!panel.read(cx).navigation.is_open());
+
     click(gpui::point(px(22.), px(24.)), w, cx);
     assert!(panel.read(cx).navigation.is_open());
     // The click focused the TitleBar button. GPUI activates on key up.

@@ -77,6 +77,29 @@ pub(super) fn create_panel_window(
     )
 }
 
+impl DisplayPanel {
+    fn showing_editor(&self) -> bool {
+        self.page == crate::app::Page::Home && self.editor.is_some()
+    }
+
+    fn can_go_back(&self) -> bool {
+        self.showing_editor()
+            && !self.busy
+            && !self.switching
+            && self.shortcut_capture.is_none()
+            && self.profile_name.is_none()
+            && self.discard_editor.is_none()
+            && self.delete_profile.is_none()
+    }
+
+    fn go_back(&mut self, cx: &mut Context<Self>) {
+        if self.can_go_back() {
+            self.navigation.dismiss_overlay();
+            self.cancel_editor(crate::app::DiscardAction::Cancel, cx);
+        }
+    }
+}
+
 impl Render for DisplayPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.close_requested && !self.switching {
@@ -98,6 +121,7 @@ impl Render for DisplayPanel {
         self.navigation
             .update_size(f32::from(viewport.width), f32::from(viewport.height));
         let owner = cx.entity().downgrade();
+        let back_owner = owner.clone();
         div()
             .id("panel")
             .size_full()
@@ -122,7 +146,14 @@ impl Render for DisplayPanel {
             }))
             .on_key_down(
                 cx.listener(|panel, event: &gpui::KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "escape" {
+                    if event.keystroke.key == "left"
+                        && event.keystroke.modifiers == gpui::Modifiers::alt()
+                        && !event.is_held
+                        && panel.can_go_back()
+                    {
+                        panel.go_back(cx);
+                        cx.stop_propagation();
+                    } else if event.keystroke.key == "escape" {
                         if panel.cancel_shortcut_capture(window, cx)
                             || panel.navigation.dismiss_overlay()
                         {
@@ -141,6 +172,11 @@ impl Render for DisplayPanel {
                     .theme(theme.navigation_theme())
                     .icon(img(APP_ICON.clone()).size(px(16.)))
                     .custom_caption_glyphs(true)
+                    .is_back_button_visible(self.showing_editor())
+                    .is_back_button_enabled(self.can_go_back())
+                    .on_back_requested(move |_, cx| {
+                        let _ = back_owner.update(cx, |panel, cx| panel.go_back(cx));
+                    })
                     .is_pane_toggle_button_visible(true)
                     .on_pane_toggle_requested(move |_, cx| {
                         let _ = owner.update(cx, |panel, cx| {

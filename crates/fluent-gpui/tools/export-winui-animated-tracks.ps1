@@ -4,9 +4,14 @@ $ErrorActionPreference='Stop'
 $revision='68e78f2212bfde7eea23c3b069b57ab6d3805852'
 $base="https://raw.githubusercontent.com/microsoft/microsoft-ui-xaml/$revision/controls/dev/AnimatedIcon/AnimatedVisuals"
 # Manifest selects assets, not parsing behavior. Other visuals use the same reader.
-$assets=@('AnimatedAcceptVisualSource','AnimatedChevronDownSmallVisualSource','AnimatedChevronUpDownSmallVisualSource','AnimatedGlobalNavigationButtonVisualSource')
+$assets=@('AnimatedAcceptVisualSource','AnimatedBackVisualSource','AnimatedChevronDownSmallVisualSource','AnimatedChevronUpDownSmallVisualSource','AnimatedGlobalNavigationButtonVisualSource')
 # Tracks and geometry consumed by the GPUI adapters; other channels remain unported.
 $contracts=@{
+    AnimatedBackVisualSource=@{
+        Tracks=@('OffsetVector2Animation_0','OffsetVector2Animation_1','ScaleXScalarAnimation_2p25_to_2p25','t0ScalarAnimation_0_to_1')
+        Segments=@('NormalToPointerOver','PointerOverToNormal','NormalToPressed','PointerOverToPressed','PressedToNormal','PressedToPointerOver')
+        Geometry=@()
+    }
     AnimatedGlobalNavigationButtonVisualSource=@{
         Tracks=@('OffsetVector2Animation_0','OffsetVector2Animation_1')
         Segments=@('NormalToPressed','PointerOverToPressed','PressedToNormal','PressedToPointerOver')
@@ -103,13 +108,19 @@ foreach($asset in $assets){
         foreach($line in $track.Groups[3].Value -split '\r?\n'){
             $line=$line.Trim()
             if(!$line -or $line.StartsWith('//') -or $line -ceq 'return result;'){continue}
+            # back.rs evaluates the spatial cubic with the exported t0 easing track.
+            if($asset -eq 'AnimatedBackVisualSource' -and $track.Groups[2].Value -in 'OffsetVector2Animation_0','t0ScalarAnimation_0_to_1'){
+                if($line -ceq 'result.SetReferenceParameter(L"_", _root);'){continue}
+                if($line -cmatch '^result\.InsertExpressionKeyFrame\([\d.]+F, L"Pow\(1-_\.t0,3\).*Vector2\(20\.094,24\).*Vector2\(23\.375,24\).*Vector2\(24,24\)\)", _stepThenHoldEasingFunction\);$'){continue}
+            }
             $call=[regex]::Match($line,'^(?:const auto result = Create(?:Scalar|Vector2)KeyFrameAnimation|result\.InsertKeyFrame)\((.*)\);$')
             if(!$call.Success){throw "Unsupported track statement in $asset : $line"}
             $argsList=@(Split-Arguments $call.Groups[1].Value)
             if($argsList.Count -ne 3){throw "Expected three keyframe arguments in $asset"}
             $time=F $argsList[0]
             $t=[double]::Parse($time,[Globalization.CultureInfo]::InvariantCulture)
-            if($t -le $previous -or $t -gt 1 -or ($count -eq 0 -and $t -ne 0)){throw "Invalid timeline order in $asset"}
+            $lateStart=$asset -eq 'AnimatedBackVisualSource' -and $track.Groups[2].Value -eq 't0ScalarAnimation_0_to_1'
+            if($t -le $previous -or $t -gt 1 -or ($count -eq 0 -and $t -ne 0 -and !$lateStart)){throw "Invalid timeline order in $asset"}
             $previous=$t; $count++
             if($kind -ceq 'Scalar'){$value="[$(F $argsList[1]), 0.0]"}else{
                 $xy=@($argsList[1].Trim('{}').Split(',') | ForEach-Object {F $_})

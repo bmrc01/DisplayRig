@@ -5,22 +5,15 @@ use gpui::{App, Bounds, Rgba, Window, canvas, fill, point, prelude::*, px, size}
 use super::{Action, NavigationTheme};
 use crate::generated::animated_tracks::ANIMATED_GLOBAL_NAVIGATION_BUTTON_VISUAL_SOURCE as SOURCE;
 use crate::primitives::interaction::InteractionVisualState as State;
-use crate::{Button, ButtonTheme, ButtonVariant};
+use crate::{Button, ButtonVariant};
 
 // WinUI Gallery v3.0.4 (71b5f04d), MainWindow.xaml and MainWindow.xaml.cs:
 // PaneToggleRequested only flips IsPaneOpen. TitleBar_themeresources.xaml
 // drives AnimatedGlobalNavigationButtonVisualSource from Button.CommonStates.
 pub(super) fn button(theme: NavigationTheme, action: Option<Action>, height: f32) -> Button {
-    let mut colors = if theme.pane.r > 0.5 {
-        ButtonTheme::light()
-    } else {
-        ButtonTheme::dark()
-    };
-    colors.subtle.foreground = theme.text;
-    colors.subtle.hover = theme.hover;
     Button::new("pane-toggle", "")
         .variant(ButtonVariant::Subtle)
-        .theme(colors)
+        .theme(super::command_theme(theme))
         .enabled(action.is_some())
         .state_icon(|state, color| PaneIcon { state, color }.into_any_element())
         .customize(move |el| {
