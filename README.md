@@ -8,6 +8,8 @@ DisplayRig is a Windows system tray app for **switching between saved display pr
 
 ![DisplayRig shows brightness controls for two monitors and the active Desk profile. The profile switcher highlights TV.](assets/displayrig-screens.png)
 
+[Privacy policy](PRIVACY.md) · Analytics and diagnostics sharing is optional and off by default.
+
 ## Download
 
 Download the latest Windows x64 installer from the [Releases page](https://github.com/bmrc01/DisplayRig/releases/latest) or get DisplayRig from the Microsoft Store:
@@ -68,6 +70,12 @@ DisplayRig is built in Rust with [Fluent GPUI](crates/fluent-gpui). Small and bl
 ### Build from source
 
 On Windows, install [Rust](https://rustup.rs/), the MSVC C++ build tools, and the Windows SDK. Run `cargo build --release --locked`, then open `target/release/displayrig.exe`.
+
+### Test diagnostics locally
+
+Run `cargo run --locked -- --settings-preview` and open **Diagnostics & feedback**. Turn on **Diagnostic data** and look for `[local only] analytics_enabled` in the terminal. Reopen the preview to verify that `app_started` uses the same random ID. Turn sharing off and back on to get a new ID. Use **Save** or **Create package** to check the local report.
+
+Run `cargo run --locked -- --welcome-preview` to test onboarding or add `--consent-only` after `--welcome-preview` to see the shorter prompt for existing installations. The debug previews share a separate consent file in `%LOCALAPPDATA%\DisplayRig\preview`. They print events locally without starting PostHog or the remote log exporter.
 
 ### Check the interface
 
