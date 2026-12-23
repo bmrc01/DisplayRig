@@ -9,6 +9,10 @@ on:
         description: Successful Windows Release run ID to retry
         required: true
         type: string
+      verify_only:
+        description: Check the existing draft without uploading
+        type: boolean
+        default: true
   workflow_run:
     workflows: [Windows Release]
     types: [completed]
@@ -75,8 +79,9 @@ jobs:
         with:
           version: v0.4.5
 
-      - name: Upload for review without submitting for certification
+      - name: Verify Store draft (upload only when requested)
         env:
+          VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only }}
           PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
           TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
           SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
