@@ -1,18 +1,24 @@
-name: Microsoft Store draft
-run-name: Store draft for ${{ github.event.workflow_run.head_branch || format('release run {0}', inputs.release_run_id) }}
+name: Microsoft Store Release
+run-name: Store ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'publish' }} for ${{ github.event.workflow_run.head_branch || format('release run {0}', inputs.release_run_id) }}
 
 # Run on main, the only ref allowed by the protected microsoft-store environment.
 on:
   workflow_dispatch:
     inputs:
       release_run_id:
-        description: Successful Windows Release run ID to retry
+        description: Successful Windows Release run ID
         required: true
         type: string
-      verify_only:
-        description: Check the existing draft without uploading
-        type: boolean
-        default: true
+      action:
+        description: Store operation to perform
+        required: true
+        type: choice
+        default: publish
+        options:
+          - publish
+          - commit_draft
+          - draft_only
+          - verify_only
   workflow_run:
     workflows: [Windows Release]
     types: [completed]
@@ -22,8 +28,8 @@ permissions:
   contents: read
 
 jobs:
-  upload:
-    name: Verify MSIX and draft Store submission
+  publish:
+    name: Verify MSIX and publish to Microsoft Store
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success' &&
@@ -35,7 +41,7 @@ jobs:
     environment: microsoft-store
     concurrency: microsoft-store-submission
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       RELEASE_RUN_ID: ${{ github.event.workflow_run.id || inputs.release_run_id }}
     steps:
@@ -79,12 +85,12 @@ jobs:
         with:
           version: v0.4.5
 
-      - name: Verify Store draft (upload only when requested)
+      - name: Publish MSIX to Microsoft Store
         env:
-          VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only }}
+          STORE_ACTION: ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'publish' }}
           PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
           TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
           SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
           CLIENT_ID: ${{ secrets.MSSTORE_RELEASE_CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.MSSTORE_RELEASE_CLIENT_SECRET }}
-        run: ./tools/upload-store-draft.ps1
+        run: ./tools/publish-store.ps1
