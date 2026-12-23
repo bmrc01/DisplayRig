@@ -269,6 +269,17 @@ impl DisplayPanel {
         }
         self.profiles = Some(profiles);
         self.sync_shortcuts();
+        // A profile action carries the user's profile name, so send only the kind.
+        let kind = match action {
+            Action::Decrease => "brightness_decrease",
+            Action::Increase => "brightness_increase",
+            Action::ProfilePicker => "profile_picker",
+            Action::Profile(_) => "profile",
+        };
+        crate::analytics::capture(
+            "shortcut_saved",
+            [("action", kind.into()), ("cleared", chord.is_none().into())],
+        );
         Ok(())
     }
 

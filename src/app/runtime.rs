@@ -26,6 +26,11 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
         .with_windowing(WindowingRequest::Headless)
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
+            cx.on_app_quit(|cx| {
+                cx.background_executor()
+                    .spawn(async { crate::analytics::shutdown() })
+            })
+            .detach();
             fluent_gpui::bind_text_box_keys(cx);
             cx.bind_keys([
                 KeyBinding::new("tab", NextControl, None),
@@ -173,10 +178,11 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                 if let Err(error) = &warmed {
                     eprintln!("Could not pre-warm DisplayRig renderer: {error:#}");
                 }
-                if first_run || (packaged && welcome::should_show_packaged()) {
+                let onboarding = first_run || (packaged && welcome::should_show_packaged());
+                if onboarding || crate::analytics::needs_choice() {
                     let result = warmed.and_then(|_| {
                         cx.update(|cx| {
-                            welcome::open(packaged, cx)?;
+                            welcome::open(packaged, onboarding, cx)?;
                             ui.borrow_mut().renderer_needs_recycle = true;
                             Ok(())
                         })
@@ -198,6 +204,20 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                             }) else {
                                 continue;
                             };
+                            crate::analytics::capture(
+                                "shortcut_used",
+                                [(
+                                    "action",
+                                    match &action {
+                                        ShortcutAction::Decrease | ShortcutAction::Increase => {
+                                            "brightness"
+                                        }
+                                        ShortcutAction::ProfilePicker => "picker",
+                                        ShortcutAction::Profile(_) => "profile",
+                                    }
+                                    .into(),
+                                )],
+                            );
                             match action {
                                 ShortcutAction::Decrease => Command::AdjustBrightness(-1),
                                 ShortcutAction::Increase => Command::AdjustBrightness(1),
@@ -315,6 +335,9 @@ impl WindowManager {
     ) -> Result<()> {
         if self.quitting {
             return Ok(());
+        }
+        if !matches!(command, Command::Quit | Command::PreviewShortcut(..)) {
+            crate::analytics::active();
         }
         match command {
             Command::Quit => {

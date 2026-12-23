@@ -149,10 +149,16 @@ impl DisplayPanel {
                 let result = displays::set_hdr(&id, enabled);
                 Ok((result, displays::scan()))
             },
-            |panel, (result, snapshot), _| {
+            move |panel, (result, snapshot), _| {
                 panel.update_displays(snapshot);
-                if let Err(error) = result {
-                    panel.report_error(error);
+                match result {
+                    Ok(_) => {
+                        crate::analytics::capture("hdr_toggled", [("enabled", enabled.into())])
+                    }
+                    Err(error) => {
+                        crate::analytics::failure("hdr_failed", "switch", &error);
+                        panel.report_error(error)
+                    }
                 }
             },
             cx,
@@ -232,6 +238,13 @@ impl DisplayPanel {
             let _ = panel.update(cx, |panel, cx| {
                 panel.brightness_retry = None;
                 panel.refresh_in_flight = false;
+                if let Err(error) = &result {
+                    crate::logs::error_with(
+                        "Brightness recovery scan failed",
+                        crate::analytics::diagnostics::classify_anyhow(error)
+                            .log_attributes("recovery"),
+                    );
+                }
                 if !panel.refresh_pending
                     && let Ok(scanned) = result
                     && !merge_brightness(&mut panel.displays, scanned)
@@ -320,6 +333,20 @@ impl DisplayPanel {
             self.power_probe_paused
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
+        // Once per burst of input: drags, wheel ticks and repeated keys share a session.
+        if self.brightness_updates.is_empty() {
+            let control = match id {
+                BrightnessTarget::Hardware(_) => "hardware",
+                BrightnessTarget::Sdr(_) => "sdr",
+            };
+            crate::analytics::capture(
+                "brightness_adjusted",
+                [
+                    ("control", control.into()),
+                    ("display_count", self.active_displays().count().into()),
+                ],
+            );
+        }
         let update = self
             .brightness_updates
             .entry(id.to_owned())
@@ -346,10 +373,10 @@ impl DisplayPanel {
         request: BrightnessRequest,
         cx: &mut Context<Self>,
     ) {
-        let update = self
-            .brightness_updates
-            .get_mut(id)
-            .expect("brightness update exists");
+        let Some(update) = self.brightness_updates.get_mut(id) else {
+            debug_assert!(false, "brightness update missing");
+            return;
+        };
         let requested = update.desired;
         update.in_flight = true;
         let worker = match id {
@@ -422,6 +449,15 @@ impl DisplayPanel {
             match (request, result) {
                 (BrightnessRequest::Write, Ok(_)) => self.schedule_brightness_readback(&id, cx),
                 (_, Err(error)) => {
+                    let stage = match (&id, request) {
+                        (BrightnessTarget::Hardware(_), BrightnessRequest::Write) => {
+                            "hardware_write"
+                        }
+                        (BrightnessTarget::Hardware(_), BrightnessRequest::Read) => "hardware_read",
+                        (BrightnessTarget::Sdr(_), BrightnessRequest::Write) => "sdr_write",
+                        (BrightnessTarget::Sdr(_), BrightnessRequest::Read) => "sdr_read",
+                    };
+                    crate::analytics::failure("brightness_failed", stage, &error);
                     self.brightness_updates.remove(&id);
                     if matches!(id, BrightnessTarget::Sdr(_)) {
                         self.report_error(error);

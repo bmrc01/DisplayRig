@@ -166,6 +166,7 @@ impl DisplayPanel {
             return;
         }
         self.switching = true;
+        let display_count = layout.len();
         self.work(
             "Applying profile…",
             move || Ok(mode.run(&layout)),
@@ -173,11 +174,27 @@ impl DisplayPanel {
                 Ok((Some(preview), _)) => {
                     panel.start_confirmation(preview, confirmation_window_id, cx)
                 }
-                Ok((None, true)) => panel.refresh_completed_profile("Profile applied.", false, cx),
+                Ok((None, true)) => {
+                    crate::analytics::capture(
+                        "profile_applied",
+                        [
+                            ("apply_mode", "immediate".into()),
+                            ("display_count", display_count.into()),
+                        ],
+                    );
+                    panel.refresh_completed_profile("Profile applied.", false, cx)
+                }
                 Ok((None, false)) => {
                     panel.finish_profile_noop(confirmation_window_id);
                 }
                 Err(error) => {
+                    let info = crate::analytics::diagnostics::classify_anyhow(&error);
+                    let mut event_props = info.event_properties("apply");
+                    event_props.push(("display_count", display_count.into()));
+                    crate::analytics::capture_vec("profile_apply_failed", event_props);
+                    let mut log_attrs = info.log_attributes("apply");
+                    log_attrs.push(("display_count", display_count.into()));
+                    crate::logs::error_with("Display profile apply failed", log_attrs);
                     panel.report_error(error);
                     panel.finish_confirmation_window(
                         confirmation_window_id,
@@ -313,6 +330,8 @@ impl DisplayPanel {
             return;
         };
         let keep = keep && Instant::now() < deadline;
+        let timed_out = Instant::now() >= deadline;
+        let display_count = preview.layout.len();
         let progress = if keep {
             "Keeping changes…"
         } else {
@@ -338,6 +357,14 @@ impl DisplayPanel {
             },
             move |panel, result, cx| match result {
                 Err((error, snapshot)) => {
+                    let stage = if keep { "keep" } else { "revert" };
+                    let info = crate::analytics::diagnostics::classify_anyhow(&error);
+                    let mut event_props = info.event_properties(stage);
+                    event_props.push(("display_count", display_count.into()));
+                    crate::analytics::capture_vec("profile_apply_failed", event_props);
+                    let mut log_attrs = info.log_attributes(stage);
+                    log_attrs.push(("display_count", display_count.into()));
+                    crate::logs::error_with("Display profile apply failed", log_attrs);
                     panel.switching = false;
                     panel.update_displays(snapshot);
                     panel.report_error(error);
@@ -347,6 +374,23 @@ impl DisplayPanel {
                     );
                 }
                 Ok(()) => {
+                    if keep {
+                        crate::analytics::capture(
+                            "profile_applied",
+                            [
+                                ("apply_mode", "confirmed".into()),
+                                ("display_count", display_count.into()),
+                            ],
+                        );
+                    } else {
+                        crate::analytics::capture(
+                            "profile_reverted",
+                            [
+                                ("timed_out", timed_out.into()),
+                                ("display_count", display_count.into()),
+                            ],
+                        );
+                    }
                     panel.finish_confirmation_window(confirmation_window_id, None);
                     let message = if keep {
                         "Changes kept."

@@ -1331,9 +1331,12 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tray-icon",
+ "ureq",
+ "uuid",
  "velopack",
  "windows 0.62.2",
  "winreg",
+ "zip",
 ]
 
 [[package]]

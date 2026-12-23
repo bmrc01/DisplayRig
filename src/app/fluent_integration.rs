@@ -349,7 +349,17 @@ pub(crate) fn smoke() {
                             .await;
                         cx.update(|cx| {
                             window
-                                .update(cx, |_, w, cx| capture_fixture(w, cx, name, "regular"))
+                                .update(cx, |_, w, cx| {
+                                    capture_fixture(w, cx, name, "regular");
+                                    if page == Page::Settings {
+                                        let scroll = panel.read(cx).settings_scroll.scroll.clone();
+                                        scroll.set_offset(gpui::point(
+                                            px(0.),
+                                            -scroll.max_offset().y,
+                                        ));
+                                        capture_fixture(w, cx, "Diagnostics", "regular");
+                                    }
+                                })
                                 .unwrap()
                         });
                     }
@@ -367,6 +377,8 @@ pub(crate) fn smoke() {
                     check_settings_expander(cx);
                 });
                 #[cfg(feature = "visual-tests")]
+                welcome::capture_fixtures(cx).await;
+                #[cfg(feature = "visual-tests")]
                 capture_popovers(cx).await;
                 // Keep both hidden windows alive until GPUI shuts down.
                 cx.background_executor()
@@ -379,7 +391,7 @@ pub(crate) fn smoke() {
 }
 
 #[cfg(feature = "visual-tests")]
-fn capture_fixture(w: &mut Window, cx: &mut App, name: &str, size: &str) {
+pub(super) fn capture_fixture(w: &mut Window, cx: &mut App, name: &str, size: &str) {
     w.draw(cx).clear(cx);
     let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target")

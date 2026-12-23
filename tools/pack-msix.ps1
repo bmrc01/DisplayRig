@@ -1,7 +1,10 @@
 [CmdletBinding()]
 param(
     [string]$Executable = "$PSScriptRoot\..\target\x86_64-pc-windows-msvc\release\displayrig.exe",
-    [string]$OutputDirectory = "$PSScriptRoot\..\target\msix"
+    [string]$OutputDirectory = "$PSScriptRoot\..\target\msix",
+    [string]$ExpectedSha256 = '',
+    [string]$ExpectedTelemetryHost = 'https://us.i.posthog.com',
+    [switch]$RequireTelemetry
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,6 +13,27 @@ $exe = Get-Item -LiteralPath $Executable
 $version = $exe.VersionInfo.ProductVersion
 if ($exe.Name -ne 'displayrig.exe' -or $version -notmatch '^\d+\.\d+\.\d+$') {
     throw 'Pass a DisplayRig release executable with a stable three-part version.'
+}
+$cargoVersion = (Select-String -LiteralPath (Join-Path $repo 'Cargo.toml') -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+if ($cargoVersion -and $version -ne $cargoVersion) {
+    throw "Executable version '$version' does not match Cargo.toml version '$cargoVersion'."
+}
+$sha256 = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash
+if ($ExpectedSha256 -and ($sha256 -ine $ExpectedSha256.Trim())) {
+    throw "Executable SHA256 '$sha256' does not match expected '$ExpectedSha256'."
+}
+$bytes = [System.IO.File]::ReadAllBytes($exe.FullName)
+$ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
+$expectedToken = if ($env:POSTHOG_PROJECT_TOKEN) { $env:POSTHOG_PROJECT_TOKEN.Trim() } else { '' }
+$hasToken = if ($expectedToken) {
+    $ascii.Contains($expectedToken)
+} else {
+    $ascii -match 'phc_[A-Za-z0-9_-]{10,}'
+}
+$hasHost = if ($ExpectedTelemetryHost) { $ascii.Contains($ExpectedTelemetryHost.Trim()) } else { $true }
+Write-Host "Packaging DisplayRig $version (SHA256=$sha256, TelemetryToken=$hasToken, TelemetryHost=$hasHost)"
+if ($RequireTelemetry -and (-not $hasToken -or -not $hasHost)) {
+    throw 'Release executable failed telemetry provenance verification (expected configured PostHog project token and ingestion host).'
 }
 
 $sdkBins = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'

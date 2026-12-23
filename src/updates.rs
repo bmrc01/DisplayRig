@@ -87,6 +87,7 @@ impl Updates {
             let state = match worker.await {
                 Ok(state) => state,
                 Err(error) => {
+                    crate::analytics::failure_velopack("update_failed", "check", &error);
                     eprintln!("Could not check for a DisplayRig update: {error}");
                     State::CheckFailed
                 }
@@ -109,6 +110,15 @@ impl Updates {
             percent: None,
         };
         cx.notify();
+        crate::analytics::capture(
+            "update_download_started",
+            [(
+                "target_version",
+                crate::analytics::diagnostics::sanitize_version(&update.TargetFullRelease.Version)
+                    .into_owned()
+                    .into(),
+            )],
+        );
 
         let (progress, reports) = mpsc::channel();
         let manager = self.manager.clone();
@@ -149,6 +159,7 @@ impl Updates {
                     failed: false,
                 },
                 Err(error) => {
+                    crate::analytics::failure_velopack("update_failed", "download", &error);
                     eprintln!("Could not download a DisplayRig update: {error}");
                     State::Available {
                         update,
@@ -175,11 +186,21 @@ impl Updates {
             std::iter::empty::<&str>(),
         ) {
             Ok(()) => {
+                crate::analytics::capture(
+                    "update_restart_requested",
+                    [(
+                        "target_version",
+                        crate::analytics::diagnostics::sanitize_version(&asset.Version)
+                            .into_owned()
+                            .into(),
+                    )],
+                );
                 self.state = State::Restarting;
                 cx.notify();
                 cx.quit();
             }
             Err(error) => {
+                crate::analytics::failure_velopack("update_failed", "apply", &error);
                 eprintln!("Could not apply a DisplayRig update: {error}");
                 *failed = true;
                 cx.notify();

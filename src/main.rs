@@ -9,9 +9,13 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod analytics;
+#[cfg(windows)]
 mod app;
 #[cfg(windows)]
 mod displays;
+#[cfg(windows)]
+mod logs;
 #[cfg(windows)]
 mod package;
 #[cfg(windows)]
@@ -49,7 +53,16 @@ fn run(first_run: bool, packaged: bool) {
 
     // SAFETY: This requests physical coordinates before creating any UI windows.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    analytics::init(first_run, packaged);
+    logs::info(
+        "DisplayRig started",
+        [
+            ("first_run", first_run.into()),
+            ("packaged", packaged.into()),
+        ],
+    );
     app::run(first_run, packaged);
+    analytics::shutdown();
 }
 
 #[cfg(windows)]
@@ -86,11 +99,14 @@ fn main() {
         }
         arg.strip_prefix("--welcome-preview=").map(str::to_owned)
     }) {
-        app::preview_welcome(&theme);
+        let onboarding = !std::env::args().any(|arg| arg == "--consent-only");
+        analytics::preview(onboarding);
+        app::preview_welcome(&theme, onboarding);
         return;
     }
     #[cfg(debug_assertions)]
     if std::env::args().any(|arg| arg == "--settings-preview") {
+        analytics::preview(false);
         app::preview_settings();
         return;
     }

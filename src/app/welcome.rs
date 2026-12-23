@@ -5,7 +5,8 @@ use gpui::{
 };
 use std::sync::{Arc, LazyLock};
 
-use super::{APP_ICON, BODY_FONT, ButtonStyle, Theme, ThemeChoice, WINDOW_BACKDROP};
+use super::theme::ButtonStyle;
+use super::{APP_ICON, BODY_FONT, Theme, ThemeChoice, WINDOW_BACKDROP};
 
 // A cropped Windows 11 capture of the tray overflow, bundled with the executable.
 static TRAY_IMAGE: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -25,26 +26,71 @@ pub(super) fn should_show_packaged() -> bool {
     }
 }
 
-pub(super) fn open(packaged: bool, cx: &mut App) -> Result<()> {
-    open_window(ThemeChoice::load(), packaged, cx)
+#[derive(Clone, Copy)]
+struct Presentation {
+    onboarding: bool,
+    ask: bool,
+    packaged: bool,
+    preview: bool,
+}
+
+impl Presentation {
+    fn height(self) -> f32 {
+        match (self.onboarding, self.ask) {
+            (true, true) => 550.,
+            (false, true) => 282.,
+            _ => 366.,
+        }
+    }
+}
+
+pub(super) fn open(packaged: bool, onboarding: bool, cx: &mut App) -> Result<()> {
+    open_window(
+        ThemeChoice::load(),
+        Presentation {
+            packaged,
+            onboarding,
+            ask: crate::analytics::needs_choice(),
+            preview: false,
+        },
+        true,
+        cx,
+    )
+    .map(|_| ())
 }
 
 #[cfg(debug_assertions)]
-pub(super) fn open_with_theme(choice: ThemeChoice, cx: &mut App) -> Result<()> {
-    open_window(choice, false, cx)
+pub(super) fn open_with_theme(choice: ThemeChoice, onboarding: bool, cx: &mut App) -> Result<()> {
+    open_window(
+        choice,
+        Presentation {
+            packaged: false,
+            onboarding,
+            ask: true,
+            preview: true,
+        },
+        true,
+        cx,
+    )
+    .map(|_| ())
 }
 
-fn open_window(choice: ThemeChoice, packaged: bool, cx: &mut App) -> Result<()> {
-    cx.open_window(
+fn open_window(
+    choice: ThemeChoice,
+    presentation: Presentation,
+    show: bool,
+    cx: &mut App,
+) -> Result<gpui::AnyWindowHandle> {
+    let handle = cx.open_window(
         WindowOptions {
+            show,
+            focus: show,
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(450.), px(366.)),
+                size(px(466.), px(presentation.height())),
                 cx,
             ))),
-            titlebar: Some(fluent_gpui::TitleBar::window_options(
-                "Welcome to DisplayRig",
-            )),
+            titlebar: Some(fluent_gpui::TitleBar::window_options("DisplayRig")),
             window_background: WINDOW_BACKDROP,
             is_resizable: false,
             is_minimizable: false,
@@ -56,76 +102,206 @@ fn open_window(choice: ThemeChoice, packaged: bool, cx: &mut App) -> Result<()> 
                 focus.focus(window, cx);
                 cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                     .detach();
+                let opened_revision = crate::analytics::consent_revision();
+                // Covers the title bar, Alt+F4, Escape and app shutdown. A choice
+                // made in Settings while this window was open takes precedence.
+                cx.on_release(move |_, _| {
+                    if show
+                        && presentation.ask
+                        && !presentation.preview
+                        && crate::analytics::needs_choice()
+                        && crate::analytics::consent_revision() == opened_revision
+                        && let Err(error) = crate::analytics::set_enabled(false)
+                    {
+                        crate::tray::show_error(&error.to_string());
+                    }
+                    if presentation.packaged
+                        && presentation.onboarding
+                        && let Err(error) = crate::package::mark_welcome_seen()
+                    {
+                        eprintln!("Could not save DisplayRig welcome state: {error}");
+                    }
+                })
+                .detach();
                 Welcome {
+                    privacy: cx.focus_handle().tab_stop(true),
                     focus,
                     choice,
-                    packaged,
+                    presentation,
+                    opened_revision,
                 }
             })
         },
     )?;
-    Ok(())
+    Ok(handle.into())
 }
 
 struct Welcome {
+    privacy: FocusHandle,
     focus: FocusHandle,
     choice: ThemeChoice,
-    packaged: bool,
+    presentation: Presentation,
+    opened_revision: u64,
 }
 
-fn acknowledge(packaged: bool, window: &mut Window) {
-    if packaged && let Err(error) = crate::package::mark_welcome_seen() {
-        eprintln!("Could not save DisplayRig welcome state: {error}");
+impl Welcome {
+    fn finish(&self, allow: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(on) = allow
+            && (self.presentation.preview
+                || (crate::analytics::needs_choice()
+                    && crate::analytics::consent_revision() == self.opened_revision))
+        {
+            if let Err(error) = crate::analytics::set_enabled(on) {
+                crate::tray::show_error(&error.to_string());
+                return;
+            }
+            cx.refresh_windows();
+        }
+        if self.presentation.onboarding {
+            crate::analytics::capture(
+                "welcome_acknowledged",
+                [("packaged", self.presentation.packaged.into())],
+            );
+        }
+        window.remove_window();
     }
-    window.remove_window();
 }
 
 impl Render for Welcome {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_window(window, self.choice);
-        let packaged = self.packaged;
-        let ok = theme
-            .styled_button(
-                "welcome-ok",
-                ButtonStyle::Accent,
-                true,
-                move |_, window, _| {
-                    acknowledge(packaged, window);
-                },
-            )
-            .label("OK")
-            .customize(|button| button.min_w(px(84.)));
-        div().id("welcome").track_focus(&self.focus)
-            .on_key_down(move |event: &KeyDownEvent, window, cx| match event.keystroke.key.as_str() {
-                "enter" => {
-                    cx.stop_propagation();
-                    acknowledge(packaged, window);
-                }
-                "escape" => {
+        let onboarding = self.presentation.onboarding;
+        let ask = self.presentation.ask
+            && (self.presentation.preview
+                || (crate::analytics::needs_choice()
+                    && crate::analytics::consent_revision() == self.opened_revision));
+        if !onboarding && self.presentation.ask && !ask {
+            window.defer(cx, |window, _| window.remove_window());
+        }
+        let heading = |text: &'static str| {
+            div()
+                .font_family("Segoe UI Variable Display")
+                .text_size(px(20.))
+                .line_height(px(28.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(text)
+        };
+        let description = |text: &'static str| {
+            div()
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .text_color(theme.secondary)
+                .child(text)
+        };
+        let action = |id: &'static str, label: &'static str, allow: Option<bool>| {
+            let style = if allow == Some(true) {
+                ButtonStyle::Accent
+            } else {
+                ButtonStyle::Standard
+            };
+            theme
+                .styled_button(
+                    id,
+                    style,
+                    true,
+                    cx.listener(move |view, _, window, cx| {
+                        view.finish(allow, window, cx);
+                    }),
+                )
+                .label(label)
+                .customize(|button| button.w(px(120.)))
+        };
+        let mut body = div().flex().flex_col().flex_1().gap_3().p_6();
+        if onboarding {
+            body = body.child(heading("DisplayRig is in your system tray"))
+                .child(description("Click the DisplayRig icon to adjust brightness. If you don't see it, click the arrow to show hidden icons."))
+                .child(div().flex().justify_center().items_center().h(px(150.)).flex_shrink_0().rounded(px(8.))
+                    .border_1().border_color(theme.stroke).bg(theme.content_layer)
+                    .child(img(TRAY_IMAGE.clone()).w(px(340.)).h(px(140.))));
+        }
+        let mut buttons = div().mt_auto().flex().justify_end().gap_2();
+        if ask {
+            body = body.child(heading("Help improve DisplayRig"))
+                .child(description("Share optional usage and crash diagnostics to help improve DisplayRig and fix problems."))
+                .child(description("Sharing is off by default. You can change this anytime in Settings."))
+                .child(div().flex().child(div().id("welcome-privacy").cursor_pointer()
+                    .track_focus(&self.privacy).tab_stop(true).role(gpui::Role::Link)
+                    .focus_visible(|style| style.bg(theme.selection))
+                    .on_key_down(|event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.key == "enter" {
+                            cx.stop_propagation();
+                            cx.open_url(crate::analytics::POLICY);
+                        }
+                    })
+                    .text_size(px(14.)).text_color(theme.accent).underline()
+                    .child("Privacy policy").on_click(|_, _, cx| cx.open_url(crate::analytics::POLICY))));
+            buttons = buttons
+                .child(action("decline-diagnostics", "No thanks", Some(false)))
+                .child(action("allow-diagnostics", "Allow", Some(true)));
+        } else {
+            buttons = buttons.child(action("welcome-ok", "OK", None));
+        }
+        div()
+            .id("welcome")
+            .track_focus(&self.focus)
+            .on_action(|_: &super::NextControl, window, cx| window.focus_next(cx))
+            .on_action(|_: &super::PreviousControl, window, cx| window.focus_prev(cx))
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
                     cx.stop_propagation();
                     window.remove_window();
                 }
-                _ => {}
             })
-            .size_full().flex().flex_col().bg(theme.backdrop).text_color(theme.text).font_family(BODY_FONT)
-            .child(div().h(px(32.)).flex_shrink_0().child(
-                fluent_gpui::TitleBar::new("DisplayRig")
-                    .theme(theme.navigation_theme())
-                    .icon(img(APP_ICON.clone()).size(px(16.)))
-                    .custom_caption_glyphs(true),
-            ))
-            .child(div().flex().flex_col().flex_1().gap_3().p_6()
-                .child(div()
-                    .font_family("Segoe UI Variable Display")
-                    .text_size(px(20.))
-                    .line_height(px(28.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("DisplayRig is in your system tray"))
-                .child(div().text_size(px(14.)).line_height(px(20.)).text_color(theme.secondary)
-                    .child("Click the DisplayRig icon to adjust brightness. If you don't see it, click the arrow to show hidden icons."))
-                .child(div().flex().justify_center().items_center().h(px(150.)).rounded(px(8.))
-                    .border_1().border_color(theme.stroke).bg(theme.content_layer)
-                    .child(img(TRAY_IMAGE.clone()).w(px(340.)).h(px(140.))))
-                .child(div().mt_auto().flex().justify_end().child(ok)))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.backdrop)
+            .text_color(theme.text)
+            .font_family(BODY_FONT)
+            .child(
+                div().h(px(32.)).flex_shrink_0().child(
+                    fluent_gpui::TitleBar::new("DisplayRig")
+                        .theme(theme.navigation_theme())
+                        .icon(img(APP_ICON.clone()).size(px(16.)))
+                        .custom_caption_glyphs(true),
+                ),
+            )
+            .child(body.child(buttons))
+    }
+}
+
+#[cfg(all(debug_assertions, feature = "visual-tests"))]
+pub(super) async fn capture_fixtures(cx: &mut gpui::AsyncApp) {
+    for (onboarding, choice, name) in [
+        (true, ThemeChoice::Dark, "Welcome"),
+        (false, ThemeChoice::Light, "Consent"),
+    ] {
+        let presentation = Presentation {
+            onboarding,
+            ask: true,
+            packaged: false,
+            preview: true,
+        };
+        let handle = cx.update(|cx| {
+            let handle = open_window(choice, presentation, false, cx).unwrap();
+            handle
+                .update(cx, |_, w, cx| {
+                    w.resize(size(px(466.), px(presentation.height())));
+                    w.draw(cx).clear(cx);
+                })
+                .unwrap();
+            handle
+        });
+        cx.background_executor()
+            .timer(std::time::Duration::from_millis(220))
+            .await;
+        cx.update(|cx| {
+            handle
+                .update(cx, |_, w, cx| {
+                    super::fluent_integration::capture_fixture(w, cx, name, "regular");
+                    w.remove_window();
+                })
+                .unwrap()
+        });
     }
 }

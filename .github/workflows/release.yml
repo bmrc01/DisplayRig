@@ -16,7 +16,10 @@ jobs:
     env:
       VELOPACK_VERSION: '1.2.161'
       VPK_OUTPUT_DIR: target/velopack-output
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static --remap-path-prefix=${{ github.workspace }}=.'
+      # Public PostHog project token, compiled into released builds (US Cloud, the SDK default).
+      POSTHOG_PROJECT_TOKEN: phc_woxtrPkmWSmWpsXiWL4ANnUqS3NKHmFlVOT1zSmrjeA
+      POSTHOG_HOST: https://us.i.posthog.com
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6

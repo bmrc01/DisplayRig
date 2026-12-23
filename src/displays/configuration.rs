@@ -336,24 +336,33 @@ fn restore(
     hdr_changes: &[HdrChange],
 ) -> Result<()> {
     let mut errors = Vec::new();
+    let mut primary_cause: Option<anyhow::Error> = None;
+    let mut record = |label: &str, error: anyhow::Error| {
+        errors.push(format!("{label} {error:#}"));
+        if primary_cause.is_none() {
+            primary_cause = Some(error);
+        }
+    };
     // The old topology may disable a newly activated TV.
     for change in hdr_changes.iter().rev() {
         if let Err(error) = change.restore() {
-            errors.push(format!("Could not restore HDR. {error:#}"));
+            record("Could not restore HDR.", error);
         }
     }
     // Undo DPI changes while their sources still refer to the previewed displays.
     for change in scaling_changes.iter().rev() {
         if let Err(error) = scaling::set(change.source, change.previous) {
-            errors.push(format!("Could not restore display scaling. {error:#}"));
+            record("Could not restore display scaling.", error);
         }
     }
     if let Some(previous) = previous
         && let Err(error) = previous.apply(false)
     {
-        errors.push(format!("Could not restore the previous layout. {error:#}"));
+        record("Could not restore the previous layout.", error);
     }
-    ensure!(errors.is_empty(), "{}", errors.join(" "));
+    if let Some(cause) = primary_cause {
+        return Err(cause.context(errors.join(" ")));
+    }
     Ok(())
 }
 

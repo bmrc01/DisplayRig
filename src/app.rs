@@ -65,7 +65,7 @@ use profile_switch::{
     profile_picker::{self, ProfilePicker},
 };
 pub(crate) use runtime::run;
-use theme::{BODY_FONT, ButtonStyle, Theme, ThemeChoice, WINDOW_BACKDROP};
+use theme::{BODY_FONT, Theme, ThemeChoice, WINDOW_BACKDROP};
 #[cfg(debug_assertions)]
 pub(crate) use tray_brightness::frame_benchmark as tray_brightness_benchmark;
 #[cfg(debug_assertions)]
@@ -385,13 +385,17 @@ impl DisplayPanel {
 pub(crate) use fluent_integration::smoke as fluent_smoke;
 
 #[cfg(debug_assertions)]
-pub(crate) fn preview_welcome(theme: &str) {
+pub(crate) fn preview_welcome(theme: &str, onboarding: bool) {
     let choice = match theme {
         "light" => ThemeChoice::Light,
         "dark" => ThemeChoice::Dark,
         _ => ThemeChoice::System,
     };
     gpui_platform::application().run(move |cx| {
-        welcome::open_with_theme(choice, cx).expect("open welcome preview");
+        cx.bind_keys([
+            gpui::KeyBinding::new("tab", NextControl, None),
+            gpui::KeyBinding::new("shift-tab", PreviousControl, None),
+        ]);
+        welcome::open_with_theme(choice, onboarding, cx).expect("open welcome preview");
     });
 }

@@ -7,6 +7,7 @@ impl DisplayPanel {
     fn change_profiles(
         &mut self,
         change: impl FnOnce(&mut Profiles) -> anyhow::Result<String> + Send + 'static,
+        event: Option<&'static str>,
         cx: &mut Context<Self>,
     ) {
         self.work(
@@ -17,7 +18,13 @@ impl DisplayPanel {
                 profiles.save()?;
                 Ok((profiles, message))
             },
-            |panel, (profiles, message), _| {
+            move |panel, (profiles, message), _| {
+                if let Some(event) = event {
+                    crate::analytics::capture(
+                        event,
+                        [("profile_count", profiles.entries.len().into())],
+                    );
+                }
                 panel.profiles = Some(profiles);
                 panel.sync_shortcuts();
                 panel.status = message;
@@ -62,12 +69,20 @@ impl DisplayPanel {
                                 format!("Imported {count} layouts.")
                             })
                         },
+                        Some("profiles_imported"),
                         cx,
                     ),
                     Ok(Some(path)) => panel.work(
                         "Exporting layouts…",
                         move || Profiles::load()?.export(&path),
-                        |panel, _, _| panel.status = "Layouts exported.".into(),
+                        |panel, _, _| {
+                            let count = panel.profiles.as_ref().map_or(0, |p| p.entries.len());
+                            crate::analytics::capture(
+                                "profiles_exported",
+                                [("profile_count", count.into())],
+                            );
+                            panel.status = "Layouts exported.".into()
+                        },
                         cx,
                     ),
                 }
@@ -145,6 +160,7 @@ impl DisplayPanel {
                                 p.add_copy(&name, layout)?;
                                 Ok("Profile duplicated without a shortcut.".into())
                             },
+                            None,
                             cx,
                         ),
                         2 | 3 => panel.change_profiles(
@@ -152,6 +168,7 @@ impl DisplayPanel {
                                 p.move_by(&name, if action == 2 { -1 } else { 1 })?;
                                 Ok(String::new())
                             },
+                            None,
                             cx,
                         ),
                         4 => {
@@ -224,6 +241,7 @@ impl DisplayPanel {
                                         p.delete(&name)?;
                                         Ok("Profile deleted.".into())
                                     },
+                                    Some("profile_deleted"),
                                     cx,
                                 );
                             } else if let Some(close) = discard {

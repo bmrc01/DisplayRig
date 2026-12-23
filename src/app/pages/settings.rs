@@ -71,7 +71,9 @@ impl DisplayPanel {
         cx: &Context<Self>,
     ) -> Div {
         page("Settings")
-            .child(section_title("Appearance & behavior").mb_1())
+            .child(section_title("About").mb_1())
+            .child(self.version_card(theme, cx))
+            .child(section_title("Appearance & behavior").mt_5().mb_1())
             .child(
                 theme.control_card(
                     theme
@@ -90,14 +92,14 @@ impl DisplayPanel {
                                     .into(),
                             ),
                         )
-                        .child(self.brightness_flyout_switch(theme, cx)),
+                        .toggle_switch(self.brightness_flyout_switch(theme, cx)),
                 ),
             )
             .child(
                 theme.control_card(
                     theme
                         .control_row(icon("\u{e7e8}", 20.), "Start with Windows", None)
-                        .child(self.startup_switch(theme, cx)),
+                        .toggle_switch(self.startup_switch(theme, cx)),
                 ),
             )
             .when_some(self.startup_error.as_ref(), |el, error| {
@@ -142,8 +144,29 @@ impl DisplayPanel {
                         ),
                 ),
             )
-            .child(section_title("About").mt_5().mb_1())
-            .child(self.version_card(theme, cx))
+            .child(section_title("Diagnostics & feedback").mt_5().mb_1())
+            .child(fluent_gpui::SettingsExpander::new("diagnostics", "Diagnostic data")
+                .header_icon(icon("\u{e9d9}", 20.))
+                .description(if crate::analytics::is_preview() {
+                    "Preview only. No data is sent."
+                } else if crate::analytics::available() {
+                    "Help improve DisplayRig by sharing how you use the app and what goes wrong."
+                } else { "Sharing is unavailable in this version." })
+                .toggle_switch(self.analytics_switch(theme, cx))
+                .item(fluent_gpui::SettingsCard::new("session-log", "Save diagnostics")
+                    .description("Save a copy on this device, even when sharing is off.")
+                    .content(theme.button("export-diagnostics", "Save…", !self.busy,
+                        cx.listener(|_, _, _, cx| Self::export_diagnostics(false, cx)))))
+                .light_theme(theme.light)
+                .default_expanded(true))
+            .child(theme.control_card(theme.control_row(icon("\u{ebe8}", 20.), "Report a problem",
+                Some("Create a package you can attach to a bug report.".into()))
+                .child(theme.button("export-package", "Create package…", !self.busy,
+                    cx.listener(|_, _, _, cx| Self::export_diagnostics(true, cx))))))
+            .child(section_title("Related information").mt_5().mb_1())
+            .child(gpui::div().flex().child(gpui::div().id("privacy-policy")
+                .cursor_pointer().text_color(theme.accent).hover(|style| style.underline())
+                .child("Privacy policy").on_click(|_, _, cx| cx.open_url(crate::analytics::POLICY))))
     }
 
     fn theme_picker(&self, theme: Theme, _window: &Window, cx: &Context<Self>) -> Div {
@@ -186,7 +209,15 @@ impl DisplayPanel {
             let _ = panel.update(cx, |panel, cx| {
                 panel.startup_pending = false;
                 match result {
-                    Ok(enabled) => panel.startup_enabled = Some(enabled),
+                    Ok(enabled) => {
+                        if desired.is_some() {
+                            crate::analytics::capture(
+                                "startup_setting_changed",
+                                [("enabled", enabled.into())],
+                            );
+                        }
+                        panel.startup_enabled = Some(enabled);
+                    }
                     Err(error) if desired.is_some() => {
                         panel.startup_error =
                             Some(format!("Could not change the startup setting. {error:#}"));
@@ -235,6 +266,60 @@ impl DisplayPanel {
                 }
             });
         })
+    }
+
+    fn export_diagnostics(package: bool, cx: &mut Context<Self>) {
+        let dir = std::env::var_os("USERPROFILE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default();
+        let path = cx.prompt_for_new_path(
+            &dir,
+            Some(if package {
+                "DisplayRig report.zip"
+            } else {
+                "DisplayRig diagnostics.txt"
+            }),
+        );
+        cx.spawn(async move |panel, cx| {
+            let result = path.await;
+            let _ = panel.update(cx, |panel, cx| {
+                match result {
+                    Ok(Ok(Some(path))) => panel.work(
+                        "Saving diagnostics…",
+                        move || crate::logs::export(&path, package),
+                        |panel, _, _| panel.status = "Diagnostics saved.".into(),
+                        cx,
+                    ),
+                    Ok(Ok(None)) => return,
+                    Ok(Err(error)) => panel.report_error(error),
+                    Err(error) => panel.report_error(error.into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn analytics_switch(&self, theme: Theme, cx: &Context<Self>) -> fluent_gpui::ToggleSwitch {
+        let owner = cx.entity().downgrade();
+        fluent_gpui::ToggleSwitch::new("analytics", "Diagnostic data")
+            .state_labels("Off", "On")
+            .on(crate::analytics::enabled())
+            .enabled(
+                crate::analytics::available()
+                    && (!self.preview_mock || crate::analytics::is_preview()),
+            )
+            .light_theme(theme.light)
+            .with_accent(theme.accent)
+            .on_changed(move |enabled, _, cx| {
+                let _ = owner.update(cx, |panel, cx| {
+                    if let Err(error) = crate::analytics::set_enabled(enabled) {
+                        panel.report_error(error);
+                    }
+                    cx.refresh_windows();
+                    cx.notify();
+                });
+            })
     }
 
     fn startup_switch(&self, theme: Theme, cx: &Context<Self>) -> fluent_gpui::ToggleSwitch {

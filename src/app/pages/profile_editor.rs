@@ -434,6 +434,8 @@ impl DisplayPanel {
         let registration_action =
             ShortcutAction::Profile(original.clone().unwrap_or_else(|| name.clone()));
         let message = format!("{name} saved.");
+        let is_new = original.is_none();
+        let display_count = layout.len();
         self.work(
             "Saving profile…",
             move || {
@@ -472,6 +474,14 @@ impl DisplayPanel {
                     panel.report_error(error);
                     return;
                 }
+                crate::analytics::capture(
+                    "profile_saved",
+                    [
+                        ("is_new", is_new.into()),
+                        ("display_count", display_count.into()),
+                        ("shortcut_changed", shortcut_change.is_some().into()),
+                    ],
+                );
                 panel.profiles = Some(profiles);
                 panel.sync_shortcuts();
                 panel.editor = None;
