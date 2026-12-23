@@ -4,13 +4,23 @@
 
 DisplayRig is a Windows system tray app for **switching between saved display profiles** and **adjusting monitor brightness**. Save one layout for your desk monitors and another for your TV, then switch between them with a keyboard shortcut.
 
-[Download the Windows x64 installer](https://github.com/bmrc01/DisplayRig/releases/latest) · [Watch the 15-second demo](assets/displayrig-demo.mp4)
+[Download from Microsoft Store](https://apps.microsoft.com/detail/9p0vgmpcnxvk) · [Windows x64 installer](https://github.com/bmrc01/DisplayRig/releases/latest) · [Watch the 15-second demo](assets/displayrig-demo.mp4)
 
 ![DisplayRig shows brightness controls for two monitors and the active Desk profile. The profile switcher highlights TV.](assets/displayrig-screens.png)
 
-## Install
+## Download
 
-Run the x64 installer from [GitHub Releases](https://github.com/bmrc01/DisplayRig/releases/latest). The GitHub installer is unsigned, so Windows may show a SmartScreen warning.
+Download the latest Windows x64 installer from the [Releases page](https://github.com/bmrc01/DisplayRig/releases/latest) or get DisplayRig from the Microsoft Store:
+
+<a href="https://apps.microsoft.com/detail/9p0vgmpcnxvk">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://get.microsoft.com/images/en-us%20light.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://get.microsoft.com/images/en-us%20dark.svg" />
+    <img src="https://get.microsoft.com/images/en-us%20dark.svg" width="161" alt="Get it from Microsoft" />
+  </picture>
+</a>
+
+The GitHub installer is unsigned, so Windows may show a SmartScreen warning.
 
 ## How to switch display profiles on Windows
 
