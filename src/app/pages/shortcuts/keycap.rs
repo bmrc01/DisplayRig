@@ -3,7 +3,37 @@ use crate::app::theme::Theme;
 use gpui::{Context, Window};
 use gpui::{Div, FontWeight, Role, div, prelude::*, px};
 
-pub(super) fn shortcut_keycap(label: String, theme: Theme, invalid: bool, large: bool) -> Div {
+pub(in crate::app) fn micro_keycap(label: impl Into<String>, theme: Theme) -> Div {
+    let label = label.into();
+    div()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .h(px(20.))
+        .min_w(px(20.))
+        .px(px(5.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(theme.stroke)
+        .bg(theme.inset)
+        .text_color(theme.text)
+        .text_size(px(11.))
+        .line_height(px(14.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(match label.as_str() {
+            "Win" => div().child(windows_key_mark(10., theme.text)),
+            "Shift" => div().text_size(px(13.)).child("⇧"),
+            _ => div().child(label),
+        })
+}
+
+pub(in crate::app) fn shortcut_keycap(
+    label: String,
+    theme: Theme,
+    invalid: bool,
+    large: bool,
+) -> Div {
     div()
         .flex()
         .items_center()

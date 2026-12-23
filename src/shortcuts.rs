@@ -63,6 +63,10 @@ impl Chord {
         native::modifier_state() & self.modifiers == self.modifiers
     }
 
+    pub(crate) fn trigger_key_label(self) -> Option<String> {
+        (self.key != 0).then(|| self.key_label())
+    }
+
     pub(crate) fn key_labels(self) -> impl Iterator<Item = String> {
         let key = (self.key != 0).then(|| self.key_label());
         [

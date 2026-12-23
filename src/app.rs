@@ -39,6 +39,7 @@ mod power;
 mod profile_switch;
 mod runtime;
 mod theme;
+mod tray_menu;
 mod welcome;
 
 use brightness::{
@@ -73,10 +74,11 @@ pub(crate) use tray_brightness::preview as preview_tray_brightness;
 /// Inputs from the tray, profile picker and global keyboard shortcuts.
 pub(crate) enum Command {
     ToggleTrayBrightness(tray_icon::Rect),
+    ToggleTrayMenu(tray_icon::Rect),
     OpenHome,
     PreviewProfile(String),
     ApplyProfileImmediately(String),
-    OpenProfilePicker(Chord),
+    OpenProfilePicker(Option<Chord>),
     AdjustBrightness(i32),
     ShortcutPressed(i32, Chord),
     PreviewShortcut(u64, Option<Chord>),
@@ -101,11 +103,16 @@ struct WindowManager {
     tray_brightness: Option<WindowHandle<TrayBrightness>>,
     tray_brightness_key: Option<tray_brightness::PlacementKey>,
     tray_brightness_visible: Rc<Cell<bool>>,
+    tray_menu: Option<WindowHandle<tray_menu::TrayMenu>>,
+    tray_menu_key: Option<tray_menu::PlacementKey>,
+    tray_menu_visible: Rc<Cell<bool>>,
     brightness_hud: Option<WindowHandle<BrightnessHud>>,
     brightness_hud_visible: Rc<Cell<bool>>,
     profile_picker: Option<WindowHandle<ProfilePicker>>,
     profile_confirmation: Option<WindowHandle<ProfileConfirmation>>,
-    // Reopening shortly after close reuses D3D; release it when the tray is idle.
+    // Keeps D3D warm for fast popover opens; recycles once after large windows
+    // (main / welcome) close so their larger GPU buffers are released.
+    renderer_needs_recycle: bool,
     _renderer_idle: Option<gpui::Task<()>>,
     quitting: bool,
 }
@@ -241,6 +248,15 @@ impl DisplayPanel {
 
     fn active_displays(&self) -> impl Iterator<Item = &Display> {
         self.displays.iter().filter(|display| display.active)
+    }
+
+    fn profile_state_snapshot(&self) -> Option<crate::displays::ProfileState> {
+        if !self.snapshot_loaded {
+            return None;
+        }
+        let active = self.active.clone()?;
+        let connected = self.displays.iter().map(|d| d.id.clone()).collect();
+        Some(crate::displays::ProfileState { active, connected })
     }
 
     fn tray_brightness_message(&self) -> Option<&str> {

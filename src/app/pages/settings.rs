@@ -6,7 +6,9 @@ use std::path::Path;
 
 use crate::app::DisplayPanel;
 use crate::app::components::dropdown::Dropdown;
-use crate::app::theme::{Theme, ThemeChoice, icon, page, section_title};
+use crate::app::theme::{
+    ICON_BRIGHTNESS, ICON_THEME, Theme, ThemeChoice, icon, page, section_title,
+};
 use crate::startup;
 use anyhow::{Context as _, Result};
 use gpui::{Context, Div, Window, prelude::*};
@@ -73,7 +75,7 @@ impl DisplayPanel {
             .child(
                 theme.control_card(
                     theme
-                        .control_row(icon("\u{e790}", 20.), "App theme", None)
+                        .control_row(icon(ICON_THEME, 20.), "App theme", None)
                         .child(self.theme_picker(theme, window, cx)),
                 ),
             )
@@ -81,7 +83,7 @@ impl DisplayPanel {
                 theme.control_card(
                     theme
                         .control_row(
-                            icon("\u{e706}", 20.),
+                            icon(ICON_BRIGHTNESS, 20.),
                             "Show flyout while adjusting brightness",
                             Some(
                                 "Display a compact indicator when using brightness shortcuts."

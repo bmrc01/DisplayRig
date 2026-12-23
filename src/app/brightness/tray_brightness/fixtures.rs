@@ -1,6 +1,42 @@
 //! Hidden rendering fixtures and cold versus warm timing.
 use super::*;
 
+#[cfg(feature = "visual-tests")]
+pub(in crate::app) fn open_hidden_fixture(
+    controls: Entity<DisplayPanel>,
+    cx: &mut App,
+) -> WindowHandle<TrayBrightness> {
+    let (send, _) = async_channel::unbounded();
+    let desired = controls.read(cx).tray_height();
+    let bounds = Bounds::centered(None, size(px(WIDTH), desired), cx);
+    cx.open_window(
+        WindowOptions {
+            show: false,
+            titlebar: None,
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_background: WindowBackgroundAppearance::Transparent,
+            ..Default::default()
+        },
+        |window, cx| {
+            popover::apply_dwm_corners(window);
+            cx.new(|cx| TrayBrightness {
+                controls,
+                focus: cx.focus_handle(),
+                scrollbar: Scrollbar::default(),
+                chrome: PopoverChrome::new(PopoverBackdrop::Acrylic),
+                send,
+                mock: true,
+                mock_message: None,
+                visible: Rc::new(Cell::new(false)),
+                live_placement: None,
+                entrance: (0, (0, 0)),
+                eviction: None,
+            })
+        },
+    )
+    .expect("create hidden popover capture window")
+}
+
 #[cfg(debug_assertions)]
 pub(crate) fn draw_hidden_fixture(cx: &mut App) {
     let panel = cx.new(|_| DisplayPanel::preview_panel());
@@ -20,6 +56,7 @@ pub(crate) fn draw_hidden_fixture(cx: &mut App) {
                     controls: panel,
                     focus: cx.focus_handle(),
                     scrollbar: Scrollbar::default(),
+                    chrome: PopoverChrome::new(PopoverBackdrop::Acrylic),
                     send,
                     mock: true,
                     mock_message: None,

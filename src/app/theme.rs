@@ -1,6 +1,8 @@
+use std::cell::RefCell;
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use gpui::{
@@ -19,6 +21,14 @@ use windows::Win32::Graphics::Dwm::{
 pub(crate) const BODY_FONT: &str = "Segoe UI Variable Text";
 pub(crate) const WINDOW_BACKDROP: WindowBackgroundAppearance =
     WindowBackgroundAppearance::MicaBackdrop;
+
+pub(crate) const ICON_BRIGHTNESS: &str = "\u{e706}";
+pub(crate) const ICON_HDR: &str = "\u{e7a1}";
+pub(crate) const ICON_THEME: &str = "\u{e790}";
+pub(crate) const ICON_DISPLAY: &str = "\u{e7f4}";
+pub(crate) const ICON_PROFILES: &str = "\u{e8fd}";
+pub(crate) const ICON_CHECK: &str = "\u{e73e}";
+pub(crate) const ICON_SETTINGS: &str = "\u{e713}";
 
 static ICON_FONT: LazyLock<Font> = LazyLock::new(|| Font {
     fallbacks: Some(FontFallbacks::from_fonts(vec!["Segoe MDL2 Assets".into()])),
@@ -106,17 +116,7 @@ impl Theme {
             fluent_gpui::SystemMaterial::Mica
                 .fallback(fluent_gpui::MaterialTokens::for_theme(!dark))
         };
-        // Drop the WinRT object while the Windows UI thread still owns its
-        // COM apartment; a TLS destructor can run after GPUI shuts it down.
-        let which = if dark {
-            UIColorType::AccentLight2
-        } else {
-            UIColorType::AccentDark1
-        };
-        let accent = UISettings::new()
-            .and_then(|settings| settings.GetColorValue(which))
-            .ok()
-            .map(|color| rgb(u32::from_be_bytes([0, color.R, color.G, color.B])));
+        let accent = cached_system_accent(dark);
         if dark {
             let accent = accent.unwrap_or_else(|| rgb(0x60cdff));
             Self {
@@ -250,6 +250,35 @@ impl Theme {
     }
 }
 
+fn cached_system_accent(dark: bool) -> Option<Rgba> {
+    const ACCENT_TTL: Duration = Duration::from_secs(2);
+    thread_local! {
+        static CACHE: RefCell<Option<(bool, Instant, Option<Rgba>)>> = const { RefCell::new(None) };
+    }
+    let now = Instant::now();
+    CACHE.with(|cache| {
+        if let Some((cached_dark, at, color)) = *cache.borrow()
+            && cached_dark == dark
+            && now.saturating_duration_since(at) < ACCENT_TTL
+        {
+            return color;
+        }
+        // Drop the WinRT object while the Windows UI thread still owns its
+        // COM apartment; a TLS destructor can run after GPUI shuts it down.
+        let which = if dark {
+            UIColorType::AccentLight2
+        } else {
+            UIColorType::AccentDark1
+        };
+        let color = UISettings::new()
+            .and_then(|settings| settings.GetColorValue(which))
+            .ok()
+            .map(|color| rgb(u32::from_be_bytes([0, color.R, color.G, color.B])));
+        *cache.borrow_mut() = Some((dark, now, color));
+        color
+    })
+}
+
 fn has_mica_backdrop(window: &Window) -> bool {
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
         return false;
@@ -278,6 +307,20 @@ pub(crate) fn icon(glyph: &'static str, size: f32) -> Div {
         .text_size(px(size))
         .line_height(px(size))
         .child(glyph)
+}
+
+pub(crate) fn in_use_badge(theme: Theme, font_size: f32) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .gap_1()
+        .items_center()
+        .text_size(px(font_size))
+        .line_height(px(font_size + 4.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.accent)
+        .child(icon(ICON_CHECK, font_size.min(14.)))
+        .child("In use")
 }
 
 pub(crate) fn page_title(title: &str) -> Div {

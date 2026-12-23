@@ -326,7 +326,7 @@ impl DisplayPanel {
         let on_open = id.clone();
         let owner = cx.entity().downgrade();
         let opener = owner.clone();
-        MenuFlyout::new(
+        let menu = MenuFlyout::new(
             (ElementId::from(id.clone()), "actions"),
             format!("{} display actions", self.display_name(&id)),
             items,
@@ -362,14 +362,18 @@ impl DisplayPanel {
                 });
             },
         )
-        .command_icon(0, '\u{e73e}')
         .command_icon(1, '\u{e738}')
         .context_trigger(tile)
         .light_theme(theme.light)
         .on_context_requested(move |_, cx| {
             let _ = opener.update(cx, |panel, cx| panel.select_display(&on_open, cx));
-        })
-        .into_any_element()
+        });
+        let menu = if primary {
+            menu.command_icon(0, '\u{e73e}')
+        } else {
+            menu
+        };
+        menu.into_any_element()
     }
 
     pub(super) fn disabled_displays(

@@ -11,9 +11,13 @@ mod tests;
 use crate::app::Command;
 use crate::app::components::{
     monitor_power::{POWER_WARNING, monitor_off_button, monitor_off_icon, monitor_off_label},
+    popover::{
+        self, FLUENT_ENTRANCE_DURATION, PopoverBackdrop, PopoverChrome, PopoverTokens,
+        fluent_decelerate, move_native_by, wait_for_frame,
+    },
     scrollbar::Scrollbar,
 };
-use crate::app::theme::{BODY_FONT, ButtonStyle, Theme, WINDOW_BACKDROP, icon};
+use crate::app::theme::{ButtonStyle, ICON_BRIGHTNESS, ICON_SETTINGS, Theme, icon};
 use crate::app::{BrightnessTarget, DisplayPanel};
 use crate::displays::Display;
 use async_channel::Sender;
@@ -21,9 +25,12 @@ use async_channel::Sender;
 pub(in crate::app) use fixtures::draw_hidden_fixture;
 #[cfg(debug_assertions)]
 pub(crate) use fixtures::frame_benchmark;
+#[cfg(feature = "visual-tests")]
+pub(in crate::app) use fixtures::open_hidden_fixture;
 use gpui::{
-    App, Bounds, Context, DisplayId, Entity, FocusHandle, KeyDownEvent, Pixels, Window,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::*, px, size,
+    AnyWindowHandle, App, Bounds, Context, DisplayId, Entity, FocusHandle, FontWeight,
+    KeyDownEvent, Pixels, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
 use std::{
     cell::Cell,
@@ -31,18 +38,17 @@ use std::{
     time::{Duration, Instant},
 };
 use tray_icon::Rect;
-use windows::Win32::Foundation::RECT;
 
-const WIDTH: f32 = 356.;
-const ROW_HEIGHT: f32 = 62.;
-const ROW_GAP: f32 = 4.;
-const BODY_PADDING: f32 = 8.;
+const WIDTH: f32 = 360.;
+const ROW_HEIGHT: f32 = 86.;
+const ROW_GAP: f32 = 8.;
+const BODY_PADDING: f32 = 10.;
 const FOOTER_HEIGHT: f32 = 48.;
 const MARGIN: f32 = 8.;
 const TRAY_GAP: f32 = 4.;
-const HIDDEN_TRAY_BRIGHTNESS_GRACE: Duration = Duration::from_secs(10);
+const HIDDEN_TRAY_BRIGHTNESS_GRACE: Duration = Duration::from_secs(60);
 
-const SDR_HEIGHT: f32 = 34.;
+const SDR_HEIGHT: f32 = 36.;
 
 fn row_height(display: &Display) -> f32 {
     if display.settings.hdr_enabled == Some(true) && display.brightness.is_some() {
@@ -66,6 +72,7 @@ pub(in crate::app) struct TrayBrightness {
     controls: Entity<DisplayPanel>,
     focus: FocusHandle,
     scrollbar: Scrollbar,
+    chrome: PopoverChrome,
     send: Sender<Command>,
     mock: bool,
     mock_message: Option<String>,
@@ -165,7 +172,7 @@ fn open_at(
             show: reveal || show_without_activation,
             focus: reveal,
             display_id,
-            window_background: WINDOW_BACKDROP,
+            window_background: WindowBackgroundAppearance::Transparent,
             is_resizable: false,
             is_minimizable: false,
             is_movable: false,
@@ -173,6 +180,7 @@ fn open_at(
         },
         |window, cx| {
             window.set_window_title("DisplayRig brightness");
+            popover::apply_dwm_corners(window);
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 if reveal {
@@ -188,8 +196,11 @@ fn open_at(
                     },
                 )
                 .detach();
-                cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-                    .detach();
+                cx.observe_window_appearance(window, |popover: &mut TrayBrightness, _, cx| {
+                    popover.chrome.invalidate();
+                    cx.notify();
+                })
+                .detach();
                 cx.observe_window_activation(window, |popover: &mut TrayBrightness, window, cx| {
                     if !popover.mock && !window.is_window_active() {
                         let _ = popover.hide_and_retire(window, cx);
@@ -200,6 +211,7 @@ fn open_at(
                     controls,
                     focus,
                     scrollbar: Scrollbar::default(),
+                    chrome: PopoverChrome::new(PopoverBackdrop::Acrylic),
                     send,
                     mock,
                     mock_message: None,
@@ -411,17 +423,8 @@ impl TrayBrightness {
     }
 }
 
-// Fluent direct entrance, shortest timing from the Windows motion guidance.
-const ENTRANCE_DURATION: Duration = Duration::from_millis(167);
-
 fn entrance_at(start: (i32, i32), progress: f32) -> (i32, i32) {
-    // cubic-bezier(0, 0, 0, 1): x = t^3, y = 3t^2 - 2t^3.
-    let t = progress.clamp(0., 1.).cbrt();
-    let remaining = (1. - t).powi(2) * (1. + 2. * t);
-    (
-        (start.0 as f32 * remaining).round() as i32,
-        (start.1 as f32 * remaining).round() as i32,
-    )
+    fluent_decelerate(start, progress)
 }
 
 fn animate_entrance(
@@ -430,13 +433,14 @@ fn animate_entrance(
     offset: (i32, i32),
     cx: &mut App,
 ) {
+    let any_handle = AnyWindowHandle::from(handle);
     let started = Instant::now();
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(8))
-                .await;
-            let progress = started.elapsed().as_secs_f32() / ENTRANCE_DURATION.as_secs_f32();
+            if !wait_for_frame(any_handle, cx).await {
+                break;
+            }
+            let progress = started.elapsed().as_secs_f32() / FLUENT_ENTRANCE_DURATION.as_secs_f32();
             let next = entrance_at(offset, progress);
             let keep_going = handle.update(cx, |popover, window, _| {
                 if !popover.visible.get() || popover.entrance.0 != generation {
@@ -448,7 +452,7 @@ fn animate_entrance(
                     return false;
                 }
                 popover.entrance.1 = next;
-                next != (0, 0)
+                progress < 1. && next != (0, 0)
             });
             if !keep_going.unwrap_or(false) {
                 break;
@@ -456,31 +460,6 @@ fn animate_entrance(
         }
     })
     .detach();
-}
-
-fn move_native_by(window: &Window, delta: (i32, i32)) -> anyhow::Result<()> {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
-    };
-    if delta == (0, 0) {
-        return Ok(());
-    }
-    let hwnd = native_hwnd(window)?;
-    let mut rect = RECT::default();
-    // SAFETY: This HWND belongs to the live GPUI window; move without activation or resize.
-    unsafe {
-        GetWindowRect(hwnd, &mut rect)?;
-        SetWindowPos(
-            hwnd,
-            None,
-            rect.left + delta.0,
-            rect.top + delta.1,
-            0,
-            0,
-            SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
-        )?;
-    }
-    Ok(())
 }
 
 fn native_hwnd(window: &Window) -> anyhow::Result<windows::Win32::Foundation::HWND> {
@@ -527,13 +506,18 @@ pub(in crate::app) fn hide(
 impl Render for TrayBrightness {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_window(window, self.controls.read(cx).theme_choice);
+        self.chrome.sync(window, theme.light);
+        let tokens = PopoverTokens::for_theme(theme.light);
+        let surface = self.chrome.surface_color(theme.light);
         let send = self.send.clone();
         let mock = self.mock;
         let mock_view = cx.entity().downgrade();
         let mock_message = self.mock_message.clone();
         let panel_view = self.controls.downgrade();
-        let ready = self.controls.read(cx).power_ready();
-        let total = self.controls.read(cx).active_displays().count();
+        let (ready, total) = {
+            let panel = self.controls.read(cx);
+            (panel.power_ready(), panel.active_displays().count())
+        };
         let global_enabled = ready && total > 0;
         let global_label = if !ready {
             "Turn off monitors is temporarily unavailable".into()
@@ -549,8 +533,7 @@ impl Render for TrayBrightness {
                 .id("active-displays")
                 .flex()
                 .flex_col()
-                .py(px(BODY_PADDING))
-                .px_4()
+                .p(px(BODY_PADDING))
                 .gap(px(ROW_GAP))
                 .children(panel.active_displays().map(|display| {
                     let view = mock_view.clone();
@@ -558,23 +541,24 @@ impl Render for TrayBrightness {
                     let id = display.id.clone();
                     let enabled = ready;
                     let label = monitor_off_label(display, ready);
-                    let row = div()
-                        .flex()
-                        .flex_col()
-                        .flex_shrink_0()
+                    let row = popover::card(tokens)
                         .h(px(row_height(display)))
+                        .px_3()
+                        .py_2()
                         .justify_center()
                         .gap_1()
                         .child(
                             div()
+                                .h(px(32.))
                                 .flex()
                                 .items_center()
-                                .gap_2()
+                                .gap_1()
                                 .child(
                                     div()
+                                        .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .child(display.name.clone()),
                                 )
                                 .when_some(display.settings.hdr_enabled, |header, active| {
@@ -588,7 +572,7 @@ impl Render for TrayBrightness {
                                     let style = if active {
                                         ButtonStyle::Accent
                                     } else {
-                                        ButtonStyle::Subtle
+                                        ButtonStyle::Standard
                                     };
                                     header.child(
                                         theme
@@ -605,8 +589,8 @@ impl Render for TrayBrightness {
                                                 el.h(px(24.))
                                                     .px_2()
                                                     .py_0()
-                                                    .text_size(px(12.))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_size(px(11.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
                                                     .aria_label(label)
                                                     .tooltip(move |_, cx| {
                                                         cx.new(|_| {
@@ -620,7 +604,6 @@ impl Render for TrayBrightness {
                                             }),
                                     )
                                 })
-                                .child(div().flex_1())
                                 .child(monitor_off_button(
                                     gpui::SharedString::from(format!("monitor-off-{}", display.id)),
                                     theme,
@@ -641,33 +624,69 @@ impl Render for TrayBrightness {
                                     },
                                 )),
                         );
-                    let row = if let Some(level) = display.brightness {
-                        row.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .child(icon("\u{e706}", 16.))
-                                .child(panel.brightness_control(display, level, theme, cx)),
-                        )
-                    } else if display.settings.hdr_enabled != Some(true) {
-                        row.child(theme.muted().child(panel.brightness_hint(display, true)))
-                    } else {
-                        row
-                    };
+                    let row =
+                        if let Some(level) = display.brightness {
+                            row.child(
+                                div()
+                                    .h(px(32.))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .w(px(28.))
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_color(theme.secondary)
+                                            .child(icon(ICON_BRIGHTNESS, 16.)),
+                                    )
+                                    .child(panel.brightness_control(display, level, theme, cx)),
+                            )
+                        } else if display.settings.hdr_enabled != Some(true) {
+                            row.child(
+                                div().h(px(32.)).flex().items_center().child(
+                                    theme.muted().child(panel.brightness_hint(display, true)),
+                                ),
+                            )
+                        } else {
+                            row
+                        };
                     if display.settings.hdr_enabled != Some(true) {
                         return row;
                     }
                     let Some(level) = display.sdr_brightness else {
-                        return row
-                            .child(theme.muted().child("SDR content brightness unavailable"));
+                        return row.child(
+                            div()
+                                .h(px(32.))
+                                .flex()
+                                .items_center()
+                                .child(theme.muted().child("SDR content brightness unavailable")),
+                        );
                     };
                     row.child(
                         div()
+                            .h(px(32.))
                             .flex()
                             .items_center()
-                            .gap_3()
-                            .child(theme.muted().child("SDR"))
+                            .gap_2()
+                            .child(
+                                div()
+                                    .w(px(28.))
+                                    .h(px(18.))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(4.))
+                                    .bg(tokens.badge_bg)
+                                    .text_size(px(10.))
+                                    .line_height(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.secondary)
+                                    .child("SDR"),
+                            )
                             .child(panel.level_control(
                                 BrightnessTarget::Sdr(display.id.clone()),
                                 format!("{} SDR content brightness", display.name),
@@ -678,28 +697,21 @@ impl Render for TrayBrightness {
                     )
                 }))
                 .when_some(mock_message, |el, message| {
-                    el.child(theme.muted().child(message))
+                    el.child(theme.muted().px_1().child(message))
                 })
                 .when_some(panel.tray_brightness_message(), |el, message| {
-                    el.child(theme.muted().child(message.to_owned()))
+                    el.child(
+                        popover::card(tokens)
+                            .when(total == 0, |el| el.h(px(ROW_HEIGHT)).justify_center())
+                            .px_3()
+                            .py_2()
+                            .child(theme.muted().child(message.to_owned())),
+                    )
                 })
         });
 
-        div()
-            .id("brightness-popover")
+        popover::shell("brightness-popover", theme, surface, tokens)
             .track_focus(&self.focus)
-            .size_full()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme.stroke)
-            .bg(theme.backdrop)
-            .font_family(BODY_FONT)
-            .text_size(px(14.))
-            .line_height(px(20.))
-            .text_color(theme.text)
             .on_key_down(cx.listener(|popover, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     let _ = popover.hide_and_retire(window, cx);
@@ -709,16 +721,10 @@ impl Render for TrayBrightness {
             .on_action(|_: &crate::app::PreviousControl, window, cx| window.focus_prev(cx))
             .child(self.scrollbar.wrap(rows, theme))
             .child(
-                div()
-                    .h(px(FOOTER_HEIGHT))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
+                popover::footer(FOOTER_HEIGHT, tokens)
                     .justify_between()
-                    .px_2()
-                    .border_t_1()
-                    .border_color(theme.stroke)
-                    .bg(theme.surface)
+                    .px(px(BODY_PADDING))
+                    .gap_2()
                     .child(
                         theme
                             .styled_button(
@@ -738,9 +744,13 @@ impl Render for TrayBrightness {
                                     }
                                 },
                             )
+                            .icon(monitor_off_icon())
+                            .label("Turn off all")
                             .customize(move |el| {
-                                el.w(px(32.)).px_0().aria_label(global_label).tooltip(
-                                    move |_, cx| {
+                                el.px_2()
+                                    .text_size(px(12.))
+                                    .aria_label(global_label)
+                                    .tooltip(move |_, cx| {
                                         cx.new(|_| {
                                             fluent_gpui::FluentTooltip::new(
                                                 global_tooltip.clone(),
@@ -748,10 +758,8 @@ impl Render for TrayBrightness {
                                             )
                                         })
                                         .into()
-                                    },
-                                )
-                            })
-                            .icon(monitor_off_icon()),
+                                    })
+                            }),
                     )
                     .child(
                         theme
@@ -771,7 +779,7 @@ impl Render for TrayBrightness {
                                     },
                                 )
                             })
-                            .icon(icon("\u{e713}", 16.)),
+                            .icon(icon(ICON_SETTINGS, 16.)),
                     ),
             )
     }

@@ -165,7 +165,6 @@ impl DisplayPanel {
         )
         .context_with_button(button, build)
         .light_theme(theme.light)
-        .native_acrylic(true)
         .command_icon(0, '\u{e70f}')
         .command_icon(1, '\u{e8c8}')
         .command_icon(2, '\u{e74a}')

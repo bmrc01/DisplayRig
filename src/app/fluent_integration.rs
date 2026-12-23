@@ -355,6 +355,8 @@ pub(crate) fn smoke() {
                     tray_brightness::draw_hidden_fixture(cx);
                     check_settings_expander(cx);
                 });
+                #[cfg(feature = "visual-tests")]
+                capture_popovers(cx).await;
                 // Keep both hidden windows alive until GPUI shuts down.
                 cx.background_executor()
                     .timer(Duration::from_millis(150))
@@ -378,4 +380,149 @@ fn capture_fixture(w: &mut Window, cx: &mut App, name: &str, size: &str) {
         .expect("capture hidden GPUI fixture")
         .save(output)
         .expect("save fixture");
+}
+
+#[cfg(feature = "visual-tests")]
+async fn capture_popovers(cx: &mut gpui::AsyncApp) {
+    let active: Layout = displays::preview_displays()
+        .into_iter()
+        .enumerate()
+        .map(|(i, d)| {
+            (
+                d.id,
+                crate::profiles::DisplaySettings {
+                    mode: Some(crate::profiles::DesktopMode {
+                        width: 1920,
+                        height: 1080,
+                        x: 1920 * i as i32,
+                        y: 0,
+                    }),
+                    ..d.settings
+                },
+            )
+        })
+        .collect();
+    let tv: Layout = active
+        .iter()
+        .take(1)
+        .map(|(k, v)| (k.clone(), *v))
+        .collect();
+    for (suffix, choice) in [("dark", ThemeChoice::Dark), ("light", ThemeChoice::Light)] {
+        let panel = cx.update(|cx| {
+            cx.new(|_| {
+                let mut panel = DisplayPanel::preview_panel();
+                panel.theme_choice = choice;
+                panel.power_controls_fresh = true;
+                panel.snapshot_loaded = true;
+                panel.displays[0].settings.hdr_enabled = Some(true);
+                panel.displays[0].sdr_brightness = Some(45);
+                panel.displays[1].settings.hdr_enabled = Some(false);
+                panel.active = Some(active.clone());
+                panel.profiles = Some(Profiles {
+                    entries: BTreeMap::from([
+                        ("Desk".into(), active.clone()),
+                        ("TV".into(), tv.clone()),
+                    ]),
+                    ..Default::default()
+                });
+                panel
+            })
+        });
+
+        type PopoverFactory = (
+            &'static str,
+            gpui::Size<Pixels>,
+            Box<dyn FnOnce(&mut App) -> AnyWindowHandle>,
+        );
+        let factories: Vec<PopoverFactory> = vec![
+            (
+                "Popover-TrayBrightness",
+                size(px(360.), px(286.)),
+                Box::new({
+                    let panel = panel.clone();
+                    move |cx| AnyWindowHandle::from(tray_brightness::open_hidden_fixture(panel, cx))
+                }),
+            ),
+            (
+                "Popover-BrightnessHud",
+                size(px(276.), px(104.)),
+                Box::new({
+                    let panel = panel.clone();
+                    move |cx| AnyWindowHandle::from(brightness_hud::open_hidden_fixture(panel, cx))
+                }),
+            ),
+            (
+                "Popover-ProfilePicker",
+                size(px(360.), px(174.)),
+                Box::new({
+                    let active = active.clone();
+                    let tv = tv.clone();
+                    move |cx| {
+                        let (send, _) = async_channel::unbounded();
+                        AnyWindowHandle::from(
+                            profile_picker::open_with_visibility(
+                                [("Desk".to_string(), active.clone()), ("TV".to_string(), tv)],
+                                Some(&displays::ProfileState {
+                                    connected: active.keys().cloned().collect(),
+                                    active,
+                                }),
+                                crate::shortcuts::ShortcutSettings::default()
+                                    .chord(&ShortcutAction::ProfilePicker),
+                                choice,
+                                send,
+                                false,
+                                cx,
+                            )
+                            .expect("open hidden profile picker"),
+                        )
+                    }
+                }),
+            ),
+            (
+                "Popover-ProfileConfirmation",
+                size(px(400.), px(240.)),
+                Box::new({
+                    let panel = panel.clone();
+                    let tv = tv.clone();
+                    move |cx| {
+                        let confirm_handle = profile_confirmation::open_with_visibility(
+                            "TV".into(),
+                            panel.clone(),
+                            false,
+                            cx,
+                        )
+                        .expect("open hidden profile confirmation");
+                        let confirm = AnyWindowHandle::from(confirm_handle);
+                        let confirm_id = confirm.window_id();
+                        let preview = displays::fixture_preview(&tv)
+                            .expect("fixture preview")
+                            .expect("some preview");
+                        panel.update(cx, |p, cx| {
+                            p.pending = Some(PendingPreview::for_fixture(preview, confirm_id, cx));
+                            cx.notify();
+                        });
+                        confirm
+                    }
+                }),
+            ),
+        ];
+        for (name, window_size, open) in factories {
+            let handle = cx.update(|cx| {
+                let handle = open(cx);
+                let _ = handle.update(cx, |_, w, _| w.resize(window_size));
+                handle
+            });
+            cx.background_executor()
+                .timer(Duration::from_millis(80))
+                .await;
+            cx.update(|cx| {
+                handle
+                    .update(cx, |_, w, cx| {
+                        capture_fixture(w, cx, name, suffix);
+                        w.remove_window();
+                    })
+                    .unwrap_or_else(|error| panic!("capture {name}-{suffix}: {error}"));
+            });
+        }
+    }
 }

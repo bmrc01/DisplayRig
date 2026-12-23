@@ -4,7 +4,6 @@ pub(super) mod profile_picker;
 
 #[cfg(test)]
 use super::performance::switch_io;
-use crate::app::theme::WINDOW_BACKDROP;
 use crate::app::{ConfirmationStatus, DisplayPanel, brightness, native_window, show_hidden_window};
 #[cfg(not(test))]
 use crate::displays as switch_io;
@@ -14,7 +13,7 @@ use crate::tray::show_error;
 use anyhow::{Context as _, Result};
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, DisplayId, FocusHandle, Pixels, Size, Window,
-    WindowBounds, WindowId, WindowKind, WindowOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions,
 };
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
@@ -36,7 +35,7 @@ fn profile_popup_options(size: Size<Pixels>, cx: &App) -> WindowOptions {
         display_id,
         kind: WindowKind::PopUp,
         titlebar: None,
-        window_background: WINDOW_BACKDROP,
+        window_background: WindowBackgroundAppearance::Transparent,
         is_resizable: false,
         is_minimizable: false,
         is_movable: false,
@@ -89,6 +88,25 @@ impl ApplyMode {
 }
 
 impl PendingPreview {
+    #[cfg(feature = "visual-tests")]
+    pub(super) fn for_fixture(
+        preview: displays::Preview,
+        confirmation_window_id: WindowId,
+        cx: &mut Context<DisplayPanel>,
+    ) -> Self {
+        Self {
+            preview,
+            deadline: Instant::now() + CONFIRMATION,
+            focus: cx.focus_handle(),
+            focus_on_render: false,
+            confirmation_window_id: Some(confirmation_window_id),
+        }
+    }
+
+    pub(super) fn layout(&self) -> &Layout {
+        &self.preview.layout
+    }
+
     pub(super) fn seconds_remaining(&self) -> u32 {
         self.deadline
             .saturating_duration_since(Instant::now())

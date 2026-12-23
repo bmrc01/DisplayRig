@@ -9,7 +9,7 @@ mod topology;
 mod video_modes;
 
 pub(crate) use brightness_control::{BrightnessControl, PowerControl};
-#[cfg(test)]
+#[cfg(any(test, feature = "visual-tests"))]
 pub(crate) use configuration::fixture_preview;
 pub(crate) use configuration::{Preview, preview, set_hdr};
 pub(crate) use scaling::SCALE_PERCENTAGES;

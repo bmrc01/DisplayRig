@@ -2,7 +2,7 @@
 use super::{Change, Editor};
 use crate::app::DisplayPanel;
 use crate::app::components::dropdown::Dropdown;
-use crate::app::theme::{Theme, icon};
+use crate::app::theme::{ICON_DISPLAY, ICON_HDR, Theme, icon};
 use crate::displays::SCALE_PERCENTAGES;
 use crate::profiles::{DisplaySettings, Orientation, RefreshRate};
 use gpui::{Context, Div, ElementId, Window, div, prelude::*};
@@ -108,7 +108,7 @@ impl DisplayPanel {
                 orientation,
             ),
             (
-                "\u{e7f4}",
+                ICON_DISPLAY,
                 "Resolution",
                 settings
                     .resolution()
@@ -156,7 +156,7 @@ impl DisplayPanel {
                 Some(false) => "Off",
             };
             controls.push((
-                "\u{e790}",
+                ICON_HDR,
                 "HDR",
                 value.into(),
                 choices

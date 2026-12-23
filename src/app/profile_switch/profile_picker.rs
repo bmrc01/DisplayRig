@@ -2,24 +2,32 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use gpui::{
-    App, Context, FocusHandle, FontWeight, KeyDownEvent, Window, WindowHandle, div, prelude::*, px,
-    size,
+    AnyWindowHandle, App, Context, FocusHandle, FontWeight, KeyDownEvent, Window, WindowHandle,
+    div, prelude::*, px, size,
 };
 
 use crate::app::Command;
+use crate::app::components::popover::{
+    self, PopoverBackdrop, PopoverChrome, PopoverTokens, animate_from_offset, move_native_by,
+};
+use crate::app::pages::shortcuts::keycap::micro_keycap;
 use crate::profiles::{Layout, layout_matches};
 use crate::shortcuts::Chord;
 
 use super::{activate_profile_popup, profile_popup_options};
-use crate::app::theme::{BODY_FONT, Theme, ThemeChoice};
+use crate::app::theme::{ICON_PROFILES, Theme, ThemeChoice, icon, in_use_badge};
 
-const ROW_HEIGHT: f32 = 36.;
-const HEADER_HEIGHT: f32 = 54.;
-const FOOTER_HEIGHT: f32 = 36.;
+const WIDTH: f32 = 360.;
+const ROW_HEIGHT: f32 = fluent_gpui::ListView::ROW_HEIGHT;
+const HEADER_HEIGHT: f32 = 44.;
+const FOOTER_HEIGHT: f32 = 40.;
+const BODY_PADDING_BOTTOM: f32 = 8.;
 const RELEASE_POLL_INTERVAL: Duration = Duration::from_millis(15);
 
 pub(in crate::app) struct ProfilePicker {
     choices: Choices,
+    chord: Option<Chord>,
+    chrome: PopoverChrome,
     focus: FocusHandle,
     theme: ThemeChoice,
     send: Sender<Command>,
@@ -109,7 +117,7 @@ impl Choices {
 pub(in crate::app) fn open(
     profiles: impl IntoIterator<Item = (String, Layout)>,
     state: Option<&crate::displays::ProfileState>,
-    chord: Chord,
+    chord: Option<Chord>,
     theme: ThemeChoice,
     send: Sender<Command>,
     cx: &mut App,
@@ -120,7 +128,7 @@ pub(in crate::app) fn open(
 pub(in crate::app) fn open_with_visibility(
     profiles: impl IntoIterator<Item = (String, Layout)>,
     state: Option<&crate::displays::ProfileState>,
-    chord: Chord,
+    chord: Option<Chord>,
     theme: ThemeChoice,
     send: Sender<Command>,
     show: bool,
@@ -132,29 +140,45 @@ pub(in crate::app) fn open_with_visibility(
     }
     let has_profiles = !choices.rows.is_empty();
     let footer = if has_profiles { FOOTER_HEIGHT } else { 0. };
-    let height = HEADER_HEIGHT + ROW_HEIGHT * choices.rows.len().clamp(1, 7) as f32 + 18. + footer;
+    let height = HEADER_HEIGHT
+        + ROW_HEIGHT * choices.rows.len().clamp(1, 7) as f32
+        + BODY_PADDING_BOTTOM
+        + 2.
+        + footer;
     let handle = cx.open_window(
         gpui::WindowOptions {
             focus: show,
             show,
-            ..profile_popup_options(size(px(360.), px(height)), cx)
+            ..profile_popup_options(size(px(WIDTH), px(height)), cx)
         },
         |window, cx| {
             window.set_window_title("DisplayRig profile picker");
+            popover::apply_dwm_corners(window);
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
-                cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-                    .detach();
-                cx.observe_window_activation(window, |picker: &mut ProfilePicker, window, _| {
-                    if !window.is_window_active() {
-                        picker.choices.finished = true;
-                        window.remove_window();
-                    }
+                cx.observe_window_appearance(window, |picker: &mut ProfilePicker, _, cx| {
+                    picker.chrome.invalidate();
+                    cx.notify();
                 })
+                .detach();
+                let mut activated = window.is_window_active();
+                cx.observe_window_activation(
+                    window,
+                    move |picker: &mut ProfilePicker, window, _| {
+                        if window.is_window_active() {
+                            activated = true;
+                        } else if activated {
+                            picker.choices.finished = true;
+                            window.remove_window();
+                        }
+                    },
+                )
                 .detach();
                 ProfilePicker {
                     choices,
+                    chord,
+                    chrome: PopoverChrome::new(PopoverBackdrop::Acrylic),
                     focus,
                     theme,
                     send,
@@ -163,9 +187,20 @@ pub(in crate::app) fn open_with_visibility(
         },
     )?;
     if show {
-        handle.update(cx, |_, window, _| activate_profile_popup(window))??;
+        let offset = if cx.reduce_motion() { (0, 0) } else { (0, 25) };
+        let shifted = handle.update(cx, |_, window, _| -> anyhow::Result<bool> {
+            let shifted = offset != (0, 0) && move_native_by(window, offset).is_ok();
+            activate_profile_popup(window)?;
+            Ok(shifted)
+        })??;
+        if shifted {
+            animate_from_offset(AnyWindowHandle::from(handle), offset, cx);
+        }
     }
-    if show && has_profiles {
+    if show
+        && has_profiles
+        && let Some(chord) = chord
+    {
         cx.spawn(async move |cx| {
             while chord.modifiers_held() {
                 cx.background_executor().timer(RELEASE_POLL_INTERVAL).await;
@@ -200,6 +235,9 @@ impl ProfilePicker {
 impl Render for ProfilePicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_window(window, self.theme);
+        self.chrome.sync(window, theme.light);
+        let tokens = PopoverTokens::for_theme(theme.light);
+        let surface = self.chrome.surface_color(theme.light);
         let weak = cx.entity().downgrade();
         let mut list = fluent_gpui::ListView::new(
             "profile-picker-list",
@@ -219,27 +257,51 @@ impl Render for ProfilePicker {
         for (index, row) in self.choices.rows.iter().enumerate() {
             list = list.leading(
                 index,
-                crate::app::layout_thumbnail(&row.layout, theme, 40., 22.),
+                crate::app::layout_thumbnail(&row.layout, theme, 44., 24.),
             );
             if let Some(status) = row.status() {
                 list = list.trailing_label(index, status);
+                if row.available && row.in_use {
+                    list = list.trailing(index, in_use_badge(theme, 12.));
+                }
             }
         }
-        div()
-            .id("profile-picker")
+        let key_hint = |key: String, action: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(micro_keycap(key, theme))
+                .child(theme.muted().child(action))
+        };
+        let footer = self.chord.map_or_else(
+            || {
+                popover::footer(FOOTER_HEIGHT, tokens)
+                    .px_4()
+                    .justify_between()
+                    .gap_3()
+                    .child(key_hint("Enter".into(), "Apply"))
+                    .child(key_hint("Esc".into(), "Cancel"))
+            },
+            |chord| {
+                let cycle_key = chord.trigger_key_label().unwrap_or_else(|| "Key".into());
+                popover::footer(FOOTER_HEIGHT, tokens)
+                    .px_4()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(key_hint(cycle_key, "Cycle"))
+                            .child(theme.muted().child("Release to apply")),
+                    )
+                    .child(key_hint("Esc".into(), "Cancel"))
+            },
+        );
+        popover::shell("profile-picker", theme, surface, tokens)
             .track_focus(&self.focus)
-            .size_full()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme.stroke)
-            .bg(theme.backdrop)
-            .font_family(BODY_FONT)
-            .text_size(px(14.))
-            .line_height(px(20.))
-            .text_color(theme.text)
             .on_key_down(cx.listener(|picker, event: &KeyDownEvent, window, cx| {
                 let last = picker.choices.rows.len().saturating_sub(1);
                 let selected = match event.keystroke.key.as_str() {
@@ -285,38 +347,34 @@ impl Render for ProfilePicker {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
+                    .gap_2()
                     .px_4()
-                    .text_size(px(20.))
-                    .line_height(px(28.))
-                    .font_family("Segoe UI Variable Display")
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Switch profile"),
+                    .child(
+                        div()
+                            .text_color(theme.secondary)
+                            .child(icon(ICON_PROFILES, 16.)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .line_height(px(20.))
+                            .font_family("Segoe UI Variable Display")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Switch profile"),
+                    ),
             )
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .px_2()
-                    .pb_2()
+                    .pb(px(BODY_PADDING_BOTTOM))
                     .when(self.choices.rows.is_empty(), |el| {
                         el.child(theme.muted().px_2().py_2().child("No saved profiles"))
                     })
                     .when(!self.choices.rows.is_empty(), |el| el.child(list)),
             )
-            .when(!self.choices.rows.is_empty(), |el| {
-                el.child(
-                    theme
-                        .muted()
-                        .h(px(FOOTER_HEIGHT))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .px_4()
-                        .border_t_1()
-                        .border_color(theme.stroke)
-                        .child("Press again to cycle. Release to apply. Esc cancels."),
-                )
-            })
+            .when(!self.choices.rows.is_empty(), |el| el.child(footer))
     }
 }
 

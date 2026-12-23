@@ -4,7 +4,7 @@ use crate::app::theme::ThemeChoice;
 use crate::app::{
     AppSettings, ApplyMode, DisplayPanel, Hotkeys, NextControl, Page, PreviousControl, Scrollbar,
     ShortcutAction, Updates, WindowManager, brightness_hud, native_window, open_panel,
-    profile_confirmation, profile_picker, show_hidden_window, tray_brightness, welcome,
+    profile_confirmation, profile_picker, show_hidden_window, tray_brightness, tray_menu, welcome,
 };
 use crate::displays;
 use crate::profiles::Profiles;
@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-const RENDERER_IDLE_GRACE: Duration = Duration::from_secs(10);
+const RENDERER_IDLE_GRACE: Duration = Duration::from_secs(60);
 
 pub(crate) fn run(first_run: bool, packaged: bool) {
     gpui_platform::application()
@@ -116,6 +116,15 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                         ui.brightness_hud = None;
                         ui.brightness_hud_visible.set(false);
                     }
+                    let closed_tray_menu = ui
+                        .tray_menu
+                        .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed);
+                    let expired_tray_menu = closed_tray_menu && !ui.tray_menu_visible.get();
+                    if closed_tray_menu {
+                        ui.tray_menu = None;
+                        ui.tray_menu_key = None;
+                        ui.tray_menu_visible.set(false);
+                    }
                     if ui
                         .profile_picker
                         .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed)
@@ -136,14 +145,17 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                             if let Some(panel) = &ui.panel {
                                 panel.update(cx, DisplayPanel::quit_when_idle);
                             }
-                        } else if expired_tray_brightness || expired_brightness_hud {
-                            // The hidden popover or HUD already kept D3D warm for one grace period.
-                            if cx.graphical_environment().is_some() {
-                                cx.request_windowing(WindowingRequest::Headless).detach();
-                            }
-                        } else {
+                        } else if ui.renderer_needs_recycle {
+                            let delay = if expired_tray_brightness
+                                || expired_brightness_hud
+                                || expired_tray_menu
+                            {
+                                Duration::ZERO
+                            } else {
+                                RENDERER_IDLE_GRACE
+                            };
                             ui._renderer_idle =
-                                Some(release_idle_renderer(RENDERER_IDLE_GRACE, cx));
+                                Some(recycle_idle_renderer(delay, Rc::clone(&on_close), cx));
                         }
                     }
                 });
@@ -151,22 +163,26 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
             .detach();
             cx.spawn(async move |cx| {
                 let _icon = icon;
+                let warmed = cx
+                    .update(|cx| {
+                        cx.request_windowing(WindowingRequest::Windowed(
+                            GraphicalEnvironment::detect(),
+                        ))
+                    })
+                    .await;
+                if let Err(error) = &warmed {
+                    eprintln!("Could not pre-warm DisplayRig renderer: {error:#}");
+                }
                 if first_run || (packaged && welcome::should_show_packaged()) {
-                    let awakened = cx
-                        .update(|cx| {
-                            cx.request_windowing(WindowingRequest::Windowed(
-                                GraphicalEnvironment::detect(),
-                            ))
+                    let result = warmed.and_then(|_| {
+                        cx.update(|cx| {
+                            welcome::open(packaged, cx)?;
+                            ui.borrow_mut().renderer_needs_recycle = true;
+                            Ok(())
                         })
-                        .await;
-                    let result = awakened.and_then(|_| cx.update(|cx| welcome::open(packaged, cx)));
+                    });
                     if let Err(error) = result {
                         eprintln!("Could not open DisplayRig welcome window: {error:#}");
-                        cx.update(|cx| {
-                            if cx.windows().is_empty() {
-                                cx.request_windowing(WindowingRequest::Headless).detach();
-                            }
-                        });
                     }
                 }
                 while let Ok(command) = commands.recv().await {
@@ -185,7 +201,9 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                             match action {
                                 ShortcutAction::Decrease => Command::AdjustBrightness(-1),
                                 ShortcutAction::Increase => Command::AdjustBrightness(1),
-                                ShortcutAction::ProfilePicker => Command::OpenProfilePicker(chord),
+                                ShortcutAction::ProfilePicker => {
+                                    Command::OpenProfilePicker(Some(chord))
+                                }
                                 ShortcutAction::Profile(name) => {
                                     Command::ApplyProfileImmediately(name)
                                 }
@@ -202,28 +220,29 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                                 command,
                                 Command::OpenHome
                                     | Command::ToggleTrayBrightness(_)
+                                    | Command::ToggleTrayMenu(..)
                                     | Command::PreviewProfile(_)
                                     | Command::OpenProfilePicker(_)
                             ) || (matches!(command, Command::AdjustBrightness(_))
                                 && cx.update(|cx| ui.borrow().should_show_brightness_hud(cx)));
-                        if needs_windowing && cx.update(|cx| cx.graphical_environment().is_none()) {
-                            cx.update(|cx| {
-                                cx.request_windowing(WindowingRequest::Windowed(
-                                    GraphicalEnvironment::detect(),
-                                ))
-                            })
-                            .await?;
+                        if needs_windowing {
+                            cx.update(|_| {
+                                ui.borrow_mut()._renderer_idle = None;
+                            });
+                            if cx.update(|cx| cx.graphical_environment().is_none()) {
+                                cx.update(|cx| {
+                                    cx.request_windowing(WindowingRequest::Windowed(
+                                        GraphicalEnvironment::detect(),
+                                    ))
+                                })
+                                .await?;
+                            }
                         }
                         cx.update(|cx| ui.borrow_mut().handle(command, &send, cx))
                     }
                     .await;
                     if let Err(error) = result {
                         show_error(&format!("Could not complete the tray action.\n\n{error:#}"));
-                        cx.update(|cx| {
-                            if cx.windows().is_empty() && cx.graphical_environment().is_some() {
-                                cx.request_windowing(WindowingRequest::Headless).detach();
-                            }
-                        });
                     }
                 }
             })
@@ -231,14 +250,51 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
         });
 }
 
-fn release_idle_renderer(delay: Duration, cx: &mut App) -> gpui::Task<()> {
+fn recycle_idle_renderer(
+    delay: Duration,
+    ui: Rc<RefCell<WindowManager>>,
+    cx: &mut App,
+) -> gpui::Task<()> {
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(delay).await;
-        cx.update(|cx| {
-            if cx.windows().is_empty() && cx.graphical_environment().is_some() {
-                cx.request_windowing(WindowingRequest::Headless).detach();
-            }
+        if !delay.is_zero() {
+            cx.background_executor().timer(delay).await;
+        }
+        let should_recycle = cx.update(|cx| {
+            let ui = ui.borrow();
+            !ui.quitting
+                && ui.renderer_needs_recycle
+                && cx.windows().is_empty()
+                && cx.graphical_environment().is_some()
         });
+        if !should_recycle {
+            return;
+        }
+        if cx
+            .update(|cx| cx.request_windowing(WindowingRequest::Headless))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        cx.update(|_| {
+            ui.borrow_mut().renderer_needs_recycle = false;
+        });
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+        let should_rewarm = cx.update(|cx| {
+            let ui = ui.borrow();
+            !ui.quitting && cx.windows().is_empty() && cx.graphical_environment().is_none()
+        });
+        if should_rewarm
+            && let Err(error) = cx
+                .update(|cx| {
+                    cx.request_windowing(WindowingRequest::Windowed(GraphicalEnvironment::detect()))
+                })
+                .await
+        {
+            eprintln!("Could not re-warm DisplayRig renderer: {error:#}");
+        }
     })
 }
 
@@ -282,7 +338,9 @@ impl WindowManager {
                     return Ok(());
                 }
                 self.quitting = true;
+                self._renderer_idle = None;
                 self.destroy_tray_brightness(cx);
+                self.destroy_tray_menu(cx);
                 self.destroy_brightness_hud(cx);
                 self.close_profile_picker(cx);
                 self.close_profile_confirmation(cx);
@@ -305,7 +363,9 @@ impl WindowManager {
                 if self.tray_brightness_visible.get() {
                     self.close_tray_brightness(cx);
                 } else {
-                    self.close_brightness_hud(cx);
+                    self.destroy_tray_menu(cx);
+                    self.destroy_brightness_hud(cx);
+                    self.close_profile_picker(cx);
                     let controls = self.panel(cx);
                     controls.update(cx, DisplayPanel::prepare_tray_scan);
                     let cached = self.tray_brightness.zip(self.tray_brightness_key.clone());
@@ -322,9 +382,46 @@ impl WindowManager {
                     controls.update(cx, DisplayPanel::watch_colors);
                 }
             }
+            Command::ToggleTrayMenu(anchor) => {
+                if self.tray_menu_visible.get() {
+                    self.close_tray_menu(cx);
+                } else {
+                    self.destroy_tray_brightness(cx);
+                    self.destroy_brightness_hud(cx);
+                    self.close_profile_picker(cx);
+                    let controls = self.panel(cx);
+                    let (profiles, state, theme, needs_scan) = {
+                        let panel = controls.read(cx);
+                        (
+                            panel.profiles.clone(),
+                            panel.profile_state_snapshot(),
+                            panel.theme_choice,
+                            !panel.snapshot_loaded,
+                        )
+                    };
+                    if needs_scan {
+                        controls.update(cx, DisplayPanel::prepare_tray_scan);
+                    }
+                    let cached = self.tray_menu.zip(self.tray_menu_key.clone());
+                    let (window, key) = tray_menu::open(
+                        anchor,
+                        profiles.as_ref(),
+                        state.as_ref(),
+                        theme,
+                        send.clone(),
+                        cached,
+                        self.tray_menu_visible.clone(),
+                        cx,
+                    )?;
+                    self.tray_menu = Some(window);
+                    self.tray_menu_key = Some(key);
+                }
+            }
             Command::OpenHome => {
+                self.destroy_tray_menu(cx);
+                self.destroy_tray_brightness(cx);
+                self.destroy_brightness_hud(cx);
                 self.open_main(Page::Home, cx)?;
-                self.close_tray_brightness(cx);
             }
             Command::PreviewProfile(name) => {
                 let controls = self.panel(cx);
@@ -338,12 +435,13 @@ impl WindowManager {
                     .remove(&name)
                     .with_context(|| format!("The profile {name:?} could not be found."))?;
                 self.close_profile_confirmation(cx);
+                self.destroy_tray_brightness(cx);
+                self.destroy_tray_menu(cx);
+                self.destroy_brightness_hud(cx);
+                self.close_profile_picker(cx);
                 let confirmation = profile_confirmation::open(name, controls.clone(), cx)?;
                 let id = AnyWindowHandle::from(confirmation).window_id();
                 self.profile_confirmation = Some(confirmation);
-                self.close_tray_brightness(cx);
-                self.close_brightness_hud(cx);
-                self.close_profile_picker(cx);
                 controls.update(cx, |panel, cx| {
                     panel.apply_profile(layout, ApplyMode::Confirm(Some(id)), cx);
                 });
@@ -374,15 +472,30 @@ impl WindowManager {
                 if let Some(window) = self.profile_picker {
                     window.update(cx, |picker, _, cx| picker.advance(cx))?;
                 } else {
-                    let saved = Profiles::load()?;
+                    let (saved, snapshot, theme, needs_scan) = {
+                        let panel = controls.read(cx);
+                        (
+                            panel.profiles.clone(),
+                            panel.profile_state_snapshot(),
+                            panel.theme_choice,
+                            !panel.snapshot_loaded,
+                        )
+                    };
+                    let saved = match saved {
+                        Some(saved) => saved,
+                        None => Profiles::load()?,
+                    };
+                    let state = snapshot.or_else(|| displays::profile_state().ok());
+                    if needs_scan {
+                        controls.update(cx, DisplayPanel::prepare_tray_scan);
+                    }
                     let profiles = saved
                         .ordered()
                         .into_iter()
                         .map(|(name, layout)| (name.clone(), layout.clone()));
-                    let state = displays::profile_state().ok();
-                    let theme = panel.theme_choice;
-                    self.close_tray_brightness(cx);
-                    self.close_brightness_hud(cx);
+                    self.destroy_tray_brightness(cx);
+                    self.destroy_tray_menu(cx);
+                    self.destroy_brightness_hud(cx);
                     self.profile_picker = Some(profile_picker::open(
                         profiles,
                         state.as_ref(),
@@ -400,6 +513,11 @@ impl WindowManager {
                     panel.shortcut_brightness(direction, headless, cx)
                 });
                 if self.should_show_brightness_hud(cx) {
+                    // Keep at most one cached popover swapchain alive at a time.
+                    self.destroy_tray_brightness(cx);
+                    if !self.tray_menu_visible.get() {
+                        self.destroy_tray_menu(cx);
+                    }
                     let hud = brightness_hud::show(
                         controls,
                         self.brightness_hud,
@@ -450,7 +568,7 @@ impl WindowManager {
     }
 
     fn open_main(&mut self, page: Page, cx: &mut App) -> Result<()> {
-        self.close_tray_brightness(cx);
+        self.destroy_tray_brightness(cx);
         if let Some(window) = self.main_window {
             return window.update(cx, |panel, window, cx| {
                 panel.navigate(page, cx);
@@ -466,6 +584,7 @@ impl WindowManager {
             panel.request_refresh(cx);
         });
         self.main_window = Some(open_panel(controls.clone(), cx)?);
+        self.renderer_needs_recycle = true;
         controls.update(cx, DisplayPanel::watch_colors);
         Ok(())
     }
@@ -511,6 +630,22 @@ impl WindowManager {
             let _ = window.update(cx, |_, window, _| window.remove_window());
         }
         self.tray_brightness_key = None;
+    }
+
+    fn close_tray_menu(&mut self, cx: &mut App) {
+        if let Some(window) = self.tray_menu {
+            let _ = tray_menu::hide(window, cx);
+        } else {
+            self.tray_menu_visible.set(false);
+        }
+    }
+
+    fn destroy_tray_menu(&mut self, cx: &mut App) {
+        self.close_tray_menu(cx);
+        if let Some(window) = self.tray_menu.take() {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+        self.tray_menu_key = None;
     }
 
     fn close_profile_picker(&mut self, cx: &mut App) {

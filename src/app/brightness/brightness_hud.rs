@@ -5,29 +5,30 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use gpui::{
-    App, Bounds, Context, DisplayId, Div, Entity, FontWeight, Pixels, Rgba, Role, Size, Task,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div,
-    point, prelude::*, px, rgba, size,
+    AnyWindowHandle, App, Bounds, Context, DisplayId, Div, Entity, FontWeight, Pixels, Role, Size,
+    Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
+    WindowOptions, div, point, prelude::*, px, size,
 };
-use windows::UI::ViewManagement::{AccessibilitySettings, UISettings};
-use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Dwm::{
-    DWM_WINDOW_CORNER_PREFERENCE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-    DWMWCP_ROUND, DwmIsCompositionEnabled, DwmSetWindowAttribute,
-};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
     MonitorFromWindow,
 };
+#[cfg(debug_assertions)]
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, SW_HIDE,
-    SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 
 use super::stepped_level;
-use crate::app::theme::{BODY_FONT, Theme, icon};
+use crate::app::components::popover::{
+    self, FLUENT_ENTRANCE_DURATION, FLUENT_EXIT_DURATION, PopoverBackdrop, PopoverChrome,
+    PopoverTokens, apply_dwm_corners, fluent_accelerate, fluent_decelerate, move_native_by,
+    notify_nc_active, wait_for_frame,
+};
+use crate::app::theme::{ICON_BRIGHTNESS, Theme, icon};
 use crate::app::{BrightnessTarget, DisplayPanel, native_window};
 
 const SINGLE_WIDTH: f32 = 236.;
@@ -40,12 +41,11 @@ const MAX_MULTI_ROWS: usize = 6;
 const BOTTOM_MARGIN: f32 = 24.;
 const SIDE_MARGIN: f32 = 8.;
 const BAR_HEIGHT: f32 = 4.;
-const SLIDE_DISTANCE: f32 = 48.;
-const ENTRANCE_DURATION: Duration = Duration::from_millis(200);
-const EXIT_DURATION: Duration = Duration::from_millis(167);
-const SLIDE_FALLBACK_STEP: Duration = Duration::from_millis(16);
+const SLIDE_DISTANCE: f32 = 32.;
+const ENTRANCE_DURATION: Duration = FLUENT_ENTRANCE_DURATION;
+const EXIT_DURATION: Duration = FLUENT_EXIT_DURATION;
 const HUD_VISIBLE_DURATION: Duration = Duration::from_millis(1600);
-const HIDDEN_HUD_GRACE: Duration = Duration::from_secs(10);
+const HIDDEN_HUD_GRACE: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq)]
 struct HudPlacement {
@@ -63,14 +63,13 @@ impl HudPlacement {
 
 pub(in crate::app) struct BrightnessHud {
     controls: Entity<DisplayPanel>,
+    chrome: PopoverChrome,
     mock: bool,
     visible: Rc<Cell<bool>>,
     placement: Option<HudPlacement>,
     motion_gen: u64,
     slide_offset: (i32, i32),
     exiting: bool,
-    acrylic_enabled: bool,
-    last_light_theme: Option<bool>,
     auto_hide: Option<Task<()>>,
     eviction: Option<Task<()>>,
     was_loading: bool,
@@ -187,28 +186,9 @@ fn is_loading(panel: &DisplayPanel, entries_empty: bool) -> bool {
     entries_empty && (panel.busy || panel.refresh_in_flight || !panel.snapshot_loaded)
 }
 
-fn acrylic_allowed() -> bool {
-    // Drop WinRT objects on the UI thread before shutdown; queries are read-only.
-    let high_contrast = AccessibilitySettings::new().and_then(|a| a.HighContrast());
-    let effects = UISettings::new().and_then(|s| s.AdvancedEffectsEnabled());
-    // SAFETY: DwmIsCompositionEnabled is a read-only system query.
-    matches!(high_contrast, Ok(false))
-        && matches!(effects, Ok(true))
-        && unsafe { DwmIsCompositionEnabled() }.is_ok_and(|enabled| enabled.as_bool())
-}
-
-fn hud_surface_color(light: bool, acrylic: bool) -> Rgba {
-    if acrylic {
-        // Frosted Desktop Acrylic tint layered over Windows' inactive-capable blur.
-        if light {
-            rgba(0xf9f9f9cc)
-        } else {
-            rgba(0x2c2c2cc8)
-        }
-    } else {
-        fluent_gpui::SystemMaterial::DesktopAcrylic
-            .fallback(fluent_gpui::MaterialTokens::for_theme(light))
-    }
+#[cfg(test)]
+fn hud_surface_color(light: bool, acrylic: bool) -> gpui::Rgba {
+    popover::surface_color(PopoverBackdrop::InactiveAcrylic, light, acrylic)
 }
 
 fn slide_offset_for_scale(scale: f32, reduce_motion: bool) -> (i32, i32) {
@@ -243,7 +223,7 @@ pub(in crate::app) fn show(
         if can_reuse {
             let entrance = handle.update(cx, |hud, window, cx| -> Result<_> {
                 hud.was_loading = loading;
-                hud.sync_acrylic(window);
+                hud.chrome.invalidate();
                 let was_visible = hud.visible.get();
                 let was_exiting = hud.exiting;
                 hud.exiting = false;
@@ -291,7 +271,6 @@ pub(in crate::app) fn show(
         ),
         target.bounds.size,
     );
-    let acrylic = acrylic_allowed();
     let handle = open_window(
         entering,
         target.clone(),
@@ -299,18 +278,18 @@ pub(in crate::app) fn show(
         false,
         visible,
         loading,
-        acrylic,
         true,
         cx,
     )?;
     let generation = handle.update(cx, |hud, window, cx| -> Result<u64> {
         apply_hud_styles(window)?;
+        notify_nc_active(window);
         hud.slide_offset = offset;
         hud.kept_visible(window, cx);
         Ok(hud.motion_gen)
     })??;
     if offset != (0, 0) {
-        animate_slide_in(handle, generation, offset, true, cx);
+        animate_slide_in(handle, generation, offset, false, cx);
     }
     Ok(handle)
 }
@@ -331,16 +310,10 @@ fn open_window(
     mock: bool,
     visible: Rc<Cell<bool>>,
     was_loading: bool,
-    acrylic_enabled: bool,
     show: bool,
     cx: &mut App,
 ) -> Result<WindowHandle<BrightnessHud>> {
     let display_id = placement.display;
-    let window_background = if acrylic_enabled {
-        WindowBackgroundAppearance::Blurred
-    } else {
-        WindowBackgroundAppearance::Opaque
-    };
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(initial_bounds)),
@@ -353,7 +326,7 @@ fn open_window(
             show,
             focus: mock,
             display_id,
-            window_background,
+            window_background: WindowBackgroundAppearance::Transparent,
             is_resizable: false,
             is_minimizable: false,
             is_movable: false,
@@ -393,22 +366,20 @@ fn open_window(
                     },
                 )
                 .detach();
-                cx.observe_window_appearance(window, |hud: &mut BrightnessHud, window, cx| {
-                    hud.sync_acrylic(window);
-                    hud.last_light_theme = None;
+                cx.observe_window_appearance(window, |hud: &mut BrightnessHud, _, cx| {
+                    hud.chrome.invalidate();
                     cx.notify();
                 })
                 .detach();
                 BrightnessHud {
                     controls,
+                    chrome: PopoverChrome::new(PopoverBackdrop::InactiveAcrylic),
                     mock,
                     visible,
                     placement: Some(placement),
                     motion_gen: 0,
                     slide_offset: (0, 0),
                     exiting: false,
-                    acrylic_enabled,
-                    last_light_theme: None,
                     auto_hide: None,
                     eviction: None,
                     was_loading,
@@ -416,6 +387,27 @@ fn open_window(
             })
         },
     )
+}
+
+#[cfg(feature = "visual-tests")]
+pub(in crate::app) fn open_hidden_fixture(
+    controls: Entity<DisplayPanel>,
+    cx: &mut App,
+) -> WindowHandle<BrightnessHud> {
+    let entries = hud_entries(controls.read(cx));
+    let desired = hud_size(entries.len());
+    let placement = placement_for_display(active_monitor_id(), desired, cx);
+    open_window(
+        placement.bounds,
+        placement,
+        controls,
+        true,
+        Rc::new(Cell::new(false)),
+        false,
+        false,
+        cx,
+    )
+    .expect("create hidden brightness HUD capture window")
 }
 
 #[cfg(debug_assertions)]
@@ -431,7 +423,6 @@ pub(crate) fn preview(monitors: Option<usize>) {
         let entries = hud_entries(controls.read(cx));
         let desired = hud_size(entries.len());
         let placement = placement_for_display(active_monitor_id(), desired, cx);
-        let acrylic = acrylic_allowed();
         let handle = open_window(
             placement.bounds,
             placement,
@@ -439,7 +430,6 @@ pub(crate) fn preview(monitors: Option<usize>) {
             true,
             Rc::new(Cell::new(true)),
             false,
-            acrylic,
             true,
             cx,
         )
@@ -456,19 +446,6 @@ pub(crate) fn preview(monitors: Option<usize>) {
 }
 
 impl BrightnessHud {
-    fn sync_acrylic(&mut self, window: &Window) {
-        let allowed = acrylic_allowed();
-        if self.acrylic_enabled != allowed {
-            self.acrylic_enabled = allowed;
-            window.set_background_appearance(if allowed {
-                WindowBackgroundAppearance::Blurred
-            } else {
-                WindowBackgroundAppearance::Opaque
-            });
-            apply_dwm_corners(window);
-        }
-    }
-
     fn kept_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.eviction.take();
         self.visible.set(true);
@@ -578,46 +555,11 @@ impl BrightnessHud {
 }
 
 fn entrance_at(start: (i32, i32), progress: f32) -> (i32, i32) {
-    // Smooth cubic ease-out: glides cleanly upward to rest.
-    let remaining = (1. - progress.clamp(0., 1.)).powi(3);
-    (
-        (start.0 as f32 * remaining).round() as i32,
-        (start.1 as f32 * remaining).round() as i32,
-    )
+    fluent_decelerate(start, progress)
 }
 
 fn exit_at(start: (i32, i32), target: (i32, i32), progress: f32) -> (i32, i32) {
-    // Smooth cubic ease-in: gently accelerates downward behind the taskbar.
-    let eased = progress.clamp(0., 1.).powi(3);
-    (
-        start.0 + ((target.0 - start.0) as f32 * eased).round() as i32,
-        start.1 + ((target.1 - start.1) as f32 * eased).round() as i32,
-    )
-}
-
-async fn wait_for_frame(handle: WindowHandle<BrightnessHud>, cx: &mut gpui::AsyncApp) -> bool {
-    let (tx, rx) = async_channel::bounded(1);
-    let frame_tx = tx.clone();
-    let queued = handle
-        .update(cx, |_, window, _| {
-            window.refresh();
-            window.on_next_frame(move |_, _| {
-                let _ = frame_tx.try_send(());
-            });
-        })
-        .is_ok();
-    if !queued {
-        return false;
-    }
-    let timer = cx.background_executor().timer(SLIDE_FALLBACK_STEP);
-    cx.background_executor()
-        .spawn(async move {
-            timer.await;
-            let _ = tx.try_send(());
-        })
-        .detach();
-    let _ = rx.recv().await;
-    true
+    fluent_accelerate(start, target, progress)
 }
 
 fn animate_slide_in(
@@ -627,13 +569,14 @@ fn animate_slide_in(
     wait_first_frame: bool,
     cx: &mut App,
 ) {
+    let any_handle = AnyWindowHandle::from(handle);
     cx.spawn(async move |cx| {
-        if wait_first_frame && !wait_for_frame(handle, cx).await {
+        if wait_first_frame && !wait_for_frame(any_handle, cx).await {
             return;
         }
         let started = Instant::now();
         loop {
-            if !wait_for_frame(handle, cx).await {
+            if !wait_for_frame(any_handle, cx).await {
                 break;
             }
             let progress = started.elapsed().as_secs_f32() / ENTRANCE_DURATION.as_secs_f32();
@@ -665,10 +608,11 @@ fn animate_slide_out(
     target_offset: (i32, i32),
     cx: &mut Context<BrightnessHud>,
 ) {
+    let any_handle = AnyWindowHandle::from(handle);
     cx.spawn(async move |_, cx| {
         let started = Instant::now();
         loop {
-            if !wait_for_frame(handle, cx).await {
+            if !wait_for_frame(any_handle, cx).await {
                 break;
             }
             let progress = started.elapsed().as_secs_f32() / EXIT_DURATION.as_secs_f32();
@@ -695,38 +639,6 @@ fn animate_slide_out(
         }
     })
     .detach();
-}
-
-fn apply_dwm_corners(window: &Window) {
-    let Ok(hwnd) = native_window(window) else {
-        return;
-    };
-    let preference = DWMWCP_ROUND;
-    // SAFETY: The HWND belongs to the live GPUI window and the attribute matches the type.
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&preference as *const DWM_WINDOW_CORNER_PREFERENCE).cast(),
-            size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
-        );
-    }
-}
-
-fn apply_dwm_theme(window: &Window, light: bool) {
-    let Ok(hwnd) = native_window(window) else {
-        return;
-    };
-    let dark = i32::from(!light);
-    // SAFETY: The HWND belongs to the live GPUI window and DWM reads the i32 synchronously.
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            (&dark as *const i32).cast(),
-            size_of::<i32>() as u32,
-        );
-    }
 }
 
 fn apply_hud_styles(window: &Window) -> Result<()> {
@@ -765,6 +677,7 @@ fn show_no_activate(window: &Window) -> Result<()> {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
         )?;
     }
+    notify_nc_active(window);
     Ok(())
 }
 
@@ -777,41 +690,14 @@ fn hide_native(window: &Window) -> Result<()> {
     Ok(())
 }
 
-fn move_native_by(window: &Window, delta: (i32, i32)) -> Result<()> {
-    if delta == (0, 0) {
-        return Ok(());
-    }
-    let hwnd = native_window(window)?;
-    let mut rect = RECT::default();
-    // SAFETY: This HWND belongs to the live GPUI window; move without activation or resize.
-    unsafe {
-        GetWindowRect(hwnd, &mut rect)?;
-        SetWindowPos(
-            hwnd,
-            None,
-            rect.left + delta.0,
-            rect.top + delta.1,
-            0,
-            0,
-            SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
-        )?;
-    }
-    Ok(())
-}
-
-fn level_bar(level: u32, theme: Theme) -> Div {
+fn level_bar(level: u32, theme: Theme, tokens: PopoverTokens) -> Div {
     let fraction = (level.min(100) as f32) / 100.;
-    let track = if theme.light {
-        rgba(0x00000024)
-    } else {
-        rgba(0xffffff26)
-    };
     div()
         .relative()
         .w_full()
         .h(px(BAR_HEIGHT))
         .rounded_full()
-        .bg(track)
+        .bg(tokens.track_bg)
         .overflow_hidden()
         .child(
             div()
@@ -829,30 +715,15 @@ impl Render for BrightnessHud {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = self.controls.read(cx);
         let theme = Theme::for_window(window, panel.theme_choice);
-        if self.last_light_theme != Some(theme.light) {
-            self.last_light_theme = Some(theme.light);
-            apply_dwm_theme(window, theme.light);
-        }
-        let surface = hud_surface_color(theme.light, self.acrylic_enabled);
+        self.chrome.sync(window, theme.light);
+        let tokens = PopoverTokens::for_theme(theme.light);
+        let surface = self.chrome.surface_color(theme.light);
         let entries = hud_entries(panel);
         let loading = is_loading(panel, entries.is_empty());
 
-        let container = div()
-            .id("brightness-hud")
+        let container = popover::shell("brightness-hud", theme, surface, tokens)
             .role(Role::Status)
-            .size_full()
-            .flex()
-            .flex_col()
-            .justify_center()
-            .overflow_hidden()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme.stroke)
-            .bg(surface)
-            .font_family(BODY_FONT)
-            .text_size(px(14.))
-            .line_height(px(20.))
-            .text_color(theme.text);
+            .justify_center();
 
         match entries.as_slice() {
             [(_, name, level)] => container
@@ -863,8 +734,17 @@ impl Render for BrightnessHud {
                         .flex()
                         .items_center()
                         .gap_3()
-                        .child(icon("\u{e706}", 16.))
-                        .child(div().flex_1().min_w_0().child(level_bar(*level, theme)))
+                        .child(
+                            div()
+                                .text_color(theme.secondary)
+                                .child(icon(ICON_BRIGHTNESS, 16.)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(level_bar(*level, theme, tokens)),
+                        )
                         .child(
                             div()
                                 .w(px(34.))
@@ -879,7 +759,11 @@ impl Render for BrightnessHud {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(icon("\u{e706}", 16.))
+                    .child(
+                        div()
+                            .text_color(theme.secondary)
+                            .child(icon(ICON_BRIGHTNESS, 16.)),
+                    )
                     .child(
                         div().flex_1().min_w_0().child(
                             fluent_gpui::ProgressBar::indeterminate(
@@ -896,7 +780,11 @@ impl Render for BrightnessHud {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(icon("\u{e706}", 16.))
+                    .child(
+                        div()
+                            .text_color(theme.secondary)
+                            .child(icon(ICON_BRIGHTNESS, 16.)),
+                    )
                     .child(theme.muted().truncate().child("Brightness unavailable")),
             ),
             many => {
@@ -919,7 +807,11 @@ impl Render for BrightnessHud {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(icon("\u{e706}", 14.))
+                                    .child(
+                                        div()
+                                            .text_color(theme.secondary)
+                                            .child(icon(ICON_BRIGHTNESS, 14.)),
+                                    )
                                     .child(
                                         div()
                                             .flex_1()
@@ -932,16 +824,17 @@ impl Render for BrightnessHud {
                                     )
                                     .child(
                                         div()
-                                            .w(px(32.))
+                                            .w(px(34.))
                                             .flex_shrink_0()
                                             .text_right()
                                             .text_size(px(12.))
                                             .line_height(px(16.))
+                                            .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.secondary)
                                             .child(format!("{level}%")),
                                     ),
                             )
-                            .child(level_bar(*level, theme))
+                            .child(level_bar(*level, theme, tokens))
                     }))
             }
         }

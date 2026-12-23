@@ -1,5 +1,5 @@
 //! Shortcut list and interactive key recording.
-mod keycap;
+pub(in crate::app) mod keycap;
 use anyhow::{Context as _, Result, ensure};
 use gpui::{Context, Div, FocusHandle, KeyDownEvent, Role, Window, div, prelude::*, px};
 use keycap::shortcut_keycap;

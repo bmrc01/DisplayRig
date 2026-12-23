@@ -190,7 +190,7 @@ impl Render for DisplayPanel {
                             div().flex_1().min_w(px(220.)).child(
                                 fluent_gpui::InfoBar::new(
                                     "profile-countdown",
-                                    "Keep changes?",
+                                    "Keep display changes?",
                                     format!("Reverting in {seconds}s"),
                                 )
                                 .severity(fluent_gpui::InfoSeverity::Warning)
@@ -201,12 +201,6 @@ impl Render for DisplayPanel {
                             div()
                                 .flex()
                                 .gap_2()
-                                .child(theme.button(
-                                    "revert",
-                                    "Revert",
-                                    true,
-                                    cx.listener(|panel, _, _, cx| panel.finish_preview(false, cx)),
-                                ))
                                 .child(
                                     theme
                                         .styled_button(
@@ -218,7 +212,13 @@ impl Render for DisplayPanel {
                                             }),
                                         )
                                         .label("Keep changes"),
-                                ),
+                                )
+                                .child(theme.button(
+                                    "revert",
+                                    "Revert",
+                                    true,
+                                    cx.listener(|panel, _, _, cx| panel.finish_preview(false, cx)),
+                                )),
                         ),
                 )
             })

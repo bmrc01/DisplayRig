@@ -10,16 +10,20 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use gpui::{
-    App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Role, Window, WindowHandle,
-    WindowId, div, prelude::*, px, size,
+    AnyWindowHandle, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Role, Window,
+    WindowHandle, WindowId, div, prelude::*, px, size,
 };
 
 use super::{activate_profile_popup, profile_popup_options};
-use crate::app::theme::{BODY_FONT, Theme};
+use crate::app::components::popover::{
+    self, PopoverBackdrop, PopoverChrome, PopoverTokens, animate_from_offset, move_native_by,
+};
+use crate::app::theme::{ButtonStyle, ICON_DISPLAY, Theme, icon};
 use crate::app::{DisplayPanel, NextControl, PreviousControl};
 
 const WIDTH: i32 = 400;
 const HEIGHT: i32 = 240;
+const FOOTER_HEIGHT: f32 = 64.;
 
 pub(in crate::app) enum ConfirmationStatus {
     Working(&'static str),
@@ -29,7 +33,10 @@ pub(in crate::app) enum ConfirmationStatus {
 pub(in crate::app) struct ProfileConfirmation {
     panel: Entity<DisplayPanel>,
     name: String,
+    chrome: PopoverChrome,
     focus: FocusHandle,
+    keep_focus: FocusHandle,
+    revert_focus: FocusHandle,
     id: WindowId,
 }
 
@@ -56,6 +63,7 @@ pub(in crate::app) fn open_with_visibility(
         |window, cx| {
             let id = window.window_handle().window_id();
             window.set_window_title("DisplayRig profile confirmation");
+            popover::apply_dwm_corners(window);
             panel.update(cx, |panel, cx| {
                 panel.confirmation_status =
                     Some((id, ConfirmationStatus::Working("Applying profile…")));
@@ -68,27 +76,40 @@ pub(in crate::app) fn open_with_visibility(
             });
             cx.new(|cx| {
                 let focus = cx.focus_handle();
+                let keep_focus = cx.focus_handle();
+                let revert_focus = cx.focus_handle();
                 focus.focus(window, cx);
                 cx.observe(&panel, |_, _, cx| cx.notify()).detach();
-                cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-                    .detach();
+                cx.observe_window_appearance(window, |popup: &mut ProfileConfirmation, _, cx| {
+                    popup.chrome.invalidate();
+                    cx.notify();
+                })
+                .detach();
                 ProfileConfirmation {
                     panel,
                     name,
+                    chrome: PopoverChrome::new(PopoverBackdrop::Acrylic),
                     focus,
+                    keep_focus,
+                    revert_focus,
                     id,
                 }
             })
         },
     )?;
     if show {
-        handle.update(cx, |popup, window, cx| {
+        let offset = if cx.reduce_motion() { (0, 0) } else { (0, 25) };
+        let shifted = handle.update(cx, |popup, window, cx| -> anyhow::Result<bool> {
+            let shifted = offset != (0, 0) && move_native_by(window, offset).is_ok();
             if let Err(error) = activate_profile_popup(window) {
                 popup.dismiss(window, cx);
                 return Err(error);
             }
-            Ok(())
+            Ok(shifted)
         })??;
+        if shifted {
+            animate_from_offset(AnyWindowHandle::from(handle), offset, cx);
+        }
     }
     Ok(handle)
 }
@@ -192,133 +213,249 @@ impl Render for ProfileConfirmation {
             return div().into_any_element();
         };
         let theme = Theme::for_window(window, panel.theme_choice);
-        let seconds = panel
+        self.chrome.sync(window, theme.light);
+        let tokens = PopoverTokens::for_theme(theme.light);
+        let surface = self.chrome.surface_color(theme.light);
+        let pending = panel
             .pending
             .as_ref()
-            .filter(|pending| pending.confirmation_window_id == Some(self.id))
-            .map(|pending| pending.seconds_remaining());
+            .filter(|pending| pending.confirmation_window_id == Some(self.id));
+        let seconds = pending.map(|pending| pending.seconds_remaining());
+        let layout = pending
+            .map(|pending| pending.layout())
+            .or_else(|| {
+                panel
+                    .profiles
+                    .as_ref()
+                    .and_then(|profiles| profiles.entries.get(&self.name))
+            })
+            .cloned();
         let (description, failed) = match status {
             ConfirmationStatus::Working(progress) => (
                 seconds.map_or_else(
                     || (*progress).to_owned(),
-                    |seconds| format!("Reverting in {seconds}s."),
+                    |seconds| format!("Reverting to previous layout in {seconds}s"),
                 ),
                 false,
             ),
             ConfirmationStatus::Failed(error) => (error.clone(), true),
         };
         let ready = seconds.is_some();
-        let weak = cx.entity().downgrade();
-        let detail = div()
-            .w_full()
-            .child(div().truncate().child(self.name.clone()))
+        let title = if ready {
+            "Keep display changes?"
+        } else if failed {
+            "Could not switch profile"
+        } else if description.starts_with("Restoring") {
+            "Restoring layout"
+        } else {
+            "Switching profile"
+        };
+        let revert_focused = self.revert_focus.is_focused(window);
+        let keep_style = if ready && !revert_focused {
+            ButtonStyle::Accent
+        } else {
+            ButtonStyle::Standard
+        };
+        let thumbnail = layout.as_ref().map_or_else(
+            || {
+                div()
+                    .w(px(44.))
+                    .h(px(24.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(theme.secondary)
+                    .child(icon(ICON_DISPLAY, 18.))
+            },
+            |layout| crate::app::layout_thumbnail(layout, theme, 44., 24.),
+        );
+        let profile_pill = popover::card(tokens)
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .child(thumbnail)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.name.clone()),
+            )
             .when_some(seconds, |el, remaining| {
                 el.child(
-                    div().my_2().child(
-                        fluent_gpui::ProgressBar::new(
-                            "revert-progress",
-                            "Time remaining before restoring displays",
-                            remaining as f32 * 100. / super::CONFIRMATION.as_secs_f32(),
-                        )
-                        .light_theme(theme.light)
-                        .with_accent(theme.accent),
+                    div()
+                        .flex_shrink_0()
+                        .px_2()
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .bg(tokens.badge_bg)
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.accent)
+                        .child(format!("{remaining}s")),
+                )
+            });
+
+        let footer = if ready {
+            popover::footer(FOOTER_HEIGHT, tokens)
+                .px_5()
+                .gap_2()
+                .child(
+                    div().flex_1().min_w_0().flex().flex_col().child(
+                        theme
+                            .styled_button(
+                                "confirm-keep",
+                                keep_style,
+                                true,
+                                cx.listener(|popup, _, _, cx| popup.resolve(true, cx)),
+                            )
+                            .focus(&self.keep_focus)
+                            .label("Keep changes"),
                     ),
                 )
-            })
-            .child(
-                fluent_gpui::InfoBar::new("confirmation-status", "", description.clone())
-                    .severity(if failed {
-                        fluent_gpui::InfoSeverity::Error
-                    } else {
-                        fluent_gpui::InfoSeverity::Informational
-                    })
-                    .light_theme(theme.light),
-            );
-        let confirm = fluent_gpui::ContentDialog::new(
-            "profile-confirmation-dialog",
-            if ready {
-                "Keep changes?"
-            } else {
-                "Could not switch profile"
-            },
-            detail,
-            move |action, window, cx| {
-                let _ = weak.update(cx, |popup, cx| {
-                    if ready {
-                        popup.resolve(action == fluent_gpui::DialogAction::Primary, cx);
-                    } else {
-                        popup.dismiss(window, cx);
-                    }
-                });
-            },
-        )
-        .standalone()
-        .labels(
-            if ready { "Keep changes" } else { "" },
-            if ready { "Revert" } else { "Close" },
-        )
-        .button_theme(theme.button_theme())
-        .light_theme(theme.light);
-        if ready || failed {
-            let dialog = if ready {
-                confirm.default_button(fluent_gpui::DialogAction::Primary)
-            } else {
-                confirm
-            };
-            return div()
-                .size_full()
-                .font_family(BODY_FONT)
-                .child(dialog)
-                .into_any_element();
-        }
-        div()
-            .id("tray-profile-confirmation")
+                .child(
+                    div().flex_1().min_w_0().flex().flex_col().child(
+                        theme
+                            .styled_button(
+                                "confirm-revert",
+                                ButtonStyle::Standard,
+                                true,
+                                cx.listener(|popup, _, _, cx| popup.resolve(false, cx)),
+                            )
+                            .focus(&self.revert_focus)
+                            .label("Revert"),
+                    ),
+                )
+        } else {
+            let close_label = if failed { "Close" } else { "Cancel" };
+            popover::footer(FOOTER_HEIGHT, tokens)
+                .px_5()
+                .gap_2()
+                .child(div().flex_1())
+                .child(
+                    div().flex_1().min_w_0().flex().flex_col().child(
+                        theme
+                            .styled_button(
+                                "confirm-dismiss",
+                                ButtonStyle::Standard,
+                                true,
+                                cx.listener(|popup, _, window, cx| popup.dismiss(window, cx)),
+                            )
+                            .focus(&self.revert_focus)
+                            .label(close_label),
+                    ),
+                )
+        };
+
+        popover::shell("tray-profile-confirmation", theme, surface, tokens)
+            .role(Role::Dialog)
+            .aria_label(title)
             .track_focus(&self.focus)
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_4()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme.stroke)
-            .bg(theme.backdrop)
-            .font_family(BODY_FONT)
-            .text_size(px(14.))
-            .line_height(px(20.))
-            .text_color(theme.text)
             .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
             .on_action(|_: &PreviousControl, window, cx| window.focus_prev(cx))
-            .on_key_down(cx.listener(|popup, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    popup.dismiss(window, cx);
-                    cx.stop_propagation();
+            .on_key_down(cx.listener(move |popup, event: &KeyDownEvent, window, cx| {
+                match event.keystroke.key.as_str() {
+                    "escape" => {
+                        if ready {
+                            popup.resolve(false, cx);
+                        } else {
+                            popup.dismiss(window, cx);
+                        }
+                        cx.stop_propagation();
+                    }
+                    "enter"
+                        if ready
+                            && !event.is_held
+                            && !event.keystroke.modifiers.modified()
+                            && !popup.revert_focus.is_focused(window) =>
+                    {
+                        popup.resolve(true, cx);
+                        cx.stop_propagation();
+                    }
+                    _ => {}
                 }
             }))
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(20.))
-                    .line_height(px(28.))
-                    .font_family("Segoe UI Variable Display")
-                    .child("Switch profile"),
-            )
-            .child(div().truncate().child(self.name.clone()))
-            .child(
-                fluent_gpui::ProgressBar::indeterminate("switch-progress", description.clone())
-                    .light_theme(theme.light)
-                    .with_accent(theme.accent),
-            )
-            .child(
-                theme
-                    .muted()
-                    .id("profile-popup-status")
-                    .role(Role::Status)
-                    .aria_label(description.clone())
-                    .overflow_y_scroll()
                     .flex_1()
-                    .child(description),
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .px_5()
+                    .pt_5()
+                    .pb_4()
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(20.))
+                            .line_height(px(28.))
+                            .font_family("Segoe UI Variable Display")
+                            .child(title),
+                    )
+                    .child(profile_pill)
+                    .when(failed, |el| {
+                        el.child(
+                            div()
+                                .id("profile-popup-error")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .child(
+                                    fluent_gpui::InfoBar::new(
+                                        "confirmation-status",
+                                        "",
+                                        description.clone(),
+                                    )
+                                    .severity(fluent_gpui::InfoSeverity::Error)
+                                    .light_theme(theme.light),
+                                ),
+                        )
+                    })
+                    .when(!failed, |el| {
+                        let status_text = description.clone();
+                        el.child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .justify_center()
+                                .gap_2()
+                                .child(
+                                    theme
+                                        .muted()
+                                        .id("profile-popup-status")
+                                        .role(Role::Status)
+                                        .aria_label(status_text.clone())
+                                        .truncate()
+                                        .child(status_text),
+                                )
+                                .child(if let Some(remaining) = seconds {
+                                    fluent_gpui::ProgressBar::new(
+                                        "revert-progress",
+                                        "Time remaining before restoring displays",
+                                        remaining as f32 * 100. / super::CONFIRMATION.as_secs_f32(),
+                                    )
+                                    .light_theme(theme.light)
+                                    .with_accent(theme.accent)
+                                } else {
+                                    fluent_gpui::ProgressBar::indeterminate(
+                                        "switch-progress",
+                                        description.clone(),
+                                    )
+                                    .light_theme(theme.light)
+                                    .with_accent(theme.accent)
+                                }),
+                        )
+                    }),
             )
+            .child(footer)
             .into_any_element()
     }
 }

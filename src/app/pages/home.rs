@@ -1,5 +1,7 @@
 use crate::app::components::monitor_power;
-use crate::app::theme::{ButtonStyle, Theme, icon, page, section_title};
+use crate::app::theme::{
+    ButtonStyle, ICON_DISPLAY, ICON_HDR, Theme, icon, in_use_badge, page, section_title,
+};
 use crate::app::{BrightnessTarget, DisplayPanel};
 use crate::displays::Display;
 use crate::profiles::layout_matches;
@@ -41,7 +43,7 @@ impl DisplayPanel {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(icon("\u{e790}", 20.))
+                    .child(icon(ICON_HDR, 20.))
                     .child(div().flex_1().child("Use HDR"))
                     .child(switch),
             );
@@ -80,7 +82,7 @@ impl DisplayPanel {
             SharedString::from(format!("brightness-card-{}", display.id)),
             display.name.clone(),
         )
-        .header_icon(icon("\u{e7f4}", 20.))
+        .header_icon(icon(ICON_DISPLAY, 20.))
         .light_theme(theme.light);
         let ready = self.power_ready();
         let id = display.id.clone();
@@ -324,17 +326,7 @@ impl DisplayPanel {
                                             .flex()
                                             .items_center()
                                             .gap_2()
-                                            .when(active, |el| {
-                                                el.child(
-                                                    div()
-                                                        .flex()
-                                                        .gap_1()
-                                                        .items_center()
-                                                        .text_color(theme.accent)
-                                                        .child(icon("\u{e73e}", 14.))
-                                                        .child("In use"),
-                                                )
-                                            })
+                                            .when(active, |el| el.child(in_use_badge(theme, 14.)))
                                             .when(wide || active || missing, |el| el.child(edit))
                                             .when(!active && !missing, |el| el.child(apply))
                                             .child(more),

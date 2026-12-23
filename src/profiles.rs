@@ -17,7 +17,7 @@ use tempfile::NamedTempFile;
 
 use crate::shortcuts::ShortcutSettings;
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Profiles {
     #[serde(deserialize_with = "read_entries")]

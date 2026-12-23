@@ -366,7 +366,7 @@ fn windows_and_pages() {
                                 connected: active.keys().cloned().collect(),
                                 active: active.clone(),
                             }),
-                            crate::shortcuts::Chord::space(),
+                            Some(crate::shortcuts::Chord::space()),
                             ThemeChoice::System,
                             send,
                             false,

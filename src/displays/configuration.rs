@@ -1,5 +1,5 @@
 //! Apply and verify a temporary display layout, then commit or restore it.
-#[cfg(test)]
+#[cfg(any(test, feature = "visual-tests"))]
 use super::preview_displays;
 use super::{
     DisplayPaths, Endpoint, PATH_ACTIVE, PATH_MODE_IDX_INVALID, check, enumerate, hdr, scaling,
@@ -545,7 +545,7 @@ fn assign_sources(choices: &[Vec<Endpoint>]) -> Option<Vec<Endpoint>> {
     Some(assignment)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "visual-tests"))]
 pub(crate) fn fixture_preview(enabled: &Layout) -> Result<Option<Preview>> {
     let mut topology = DisplayPaths::default();
     for (index, display) in preview_displays().into_iter().enumerate() {
