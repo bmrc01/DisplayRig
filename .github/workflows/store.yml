@@ -1,8 +1,14 @@
 name: Microsoft Store draft
-run-name: Store draft for ${{ github.event.workflow_run.head_branch }}
+run-name: Store draft for ${{ github.event.workflow_run.head_branch || format('release run {0}', inputs.release_run_id) }}
 
 # Run on main, the only ref allowed by the protected microsoft-store environment.
 on:
+  workflow_dispatch:
+    inputs:
+      release_run_id:
+        description: Successful Windows Release run ID to retry
+        required: true
+        type: string
   workflow_run:
     workflows: [Windows Release]
     types: [completed]
@@ -15,33 +21,42 @@ jobs:
   upload:
     name: Verify MSIX and draft Store submission
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       startsWith(github.event.workflow_run.head_branch, 'v') &&
       !contains(github.event.workflow_run.head_branch, '-') &&
-      !contains(github.event.workflow_run.head_branch, '+')
+      !contains(github.event.workflow_run.head_branch, '+'))
     environment: microsoft-store
     concurrency: microsoft-store-submission
     runs-on: windows-2025
     timeout-minutes: 15
     env:
-      RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+      RELEASE_RUN_ID: ${{ github.event.workflow_run.id || inputs.release_run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify stable tag from main
+      - name: Verify release run and stable tag from main
         env:
-          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid release tag.' }
-          $commit = git rev-parse --verify "refs/tags/$($env:RELEASE_TAG)^{commit}"
-          if ($commit -ne $env:RELEASE_SHA) { throw 'Release tag changed.' }
+          if ($env:RELEASE_RUN_ID -cnotmatch '\A[0-9]+\z') { throw 'Invalid run ID.' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RELEASE_RUN_ID" | ConvertFrom-Json
+          if ($run.path -cne '.github/workflows/release.yml' -or $run.event -ne 'push' -or
+              $run.conclusion -ne 'success' -or $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY) {
+            throw 'Expected a successful Windows Release run from this repository.'
+          }
+          $tag = $run.head_branch
+          if ($tag -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Invalid release tag.' }
+          $commit = git rev-parse --verify "refs/tags/$tag^{commit}"
+          if ($commit -ne $run.head_sha) { throw 'Release tag changed.' }
           git merge-base --is-ancestor $commit HEAD
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
 
       - name: Download MSIX from the triggering release
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -49,7 +64,7 @@ jobs:
           name: DisplayRig-${{ env.RELEASE_TAG }}-x64
           path: submission
           github-token: ${{ github.token }}
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ env.RELEASE_RUN_ID }}
           digest-mismatch: error
 
       - name: Verify package identity, version and architecture

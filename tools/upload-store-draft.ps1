@@ -7,28 +7,22 @@ if ($env:PRODUCT_ID -cne '9P0VGMPCNXVK' -or !$env:SELLER_ID -or
     throw 'Invalid Store configuration or release tag.'
 }
 $file = Get-Item -LiteralPath "submission/DisplayRig-$($env:RELEASE_TAG.Substring(1))-x64.msix"
-$api = 'https://manage.devcenter.microsoft.com'
-try {
-    $auth = Invoke-RestMethod -Method Post -MaximumRedirection 0 -Uri "https://login.microsoftonline.com/$env:TENANT_ID/oauth2/v2.0/token" -Body @{
-        grant_type = 'client_credentials'
-        client_id = $env:CLIENT_ID
-        client_secret = $env:CLIENT_SECRET
-        scope = "$api/.default"
-    }
-    if (!$auth.access_token) { throw }
-} catch { throw 'Store authentication failed.' }
 
 msstore reconfigure --tenantId $env:TENANT_ID --sellerId $env:SELLER_ID --clientId $env:CLIENT_ID --clientSecret $env:CLIENT_SECRET
 
 # CLI 0.4.5 can delete an existing submission even with --noCommit.
 # Check immediately before publish. Avoid concurrent edits in Partner Center.
+$outputLines = @(msstore apps get $env:PRODUCT_ID)
+# v0.4.5 writes indented JSON to stdout, possibly preceded by progress text.
+$start = [Array]::IndexOf($outputLines, '{')
+$end = [Array]::LastIndexOf($outputLines, '}')
+if ($start -lt 0 -or $end -le $start) { throw 'Expected application JSON from msstore apps get.' }
 try {
-    $app = Invoke-RestMethod -MaximumRedirection 0 -Uri "$api/v1.0/my/applications/$env:PRODUCT_ID" -Headers @{
-        Authorization = "Bearer $($auth.access_token)"
-    }
-} catch { throw 'Store application lookup failed.' }
+    $app = ConvertFrom-Json -InputObject ($outputLines[$start..$end] -join "`n")
+} catch { throw 'Invalid application JSON from msstore apps get.' }
 if ($app.id -ne $env:PRODUCT_ID -or $app.packageIdentityName -cne 'bmrc.DisplayRig' -or
-    !$app.lastPublishedApplicationSubmission.id) {
+    !$app.lastPublishedApplicationSubmission.id -or
+    !$app.PSObject.Properties['PendingApplicationSubmission']) {
     throw 'Expected the published DisplayRig product.'
 }
 if ($null -ne $app.pendingApplicationSubmission) {
