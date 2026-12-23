@@ -1,6 +1,6 @@
 use super::super::{Invoked, MenuFlyoutItem, next_row};
 use super::{MenuIcons, menu_bounds, menu_row};
-use crate::generated::control_resources::{MENU_INSET, menu_paint};
+use crate::generated::control_resources::MENU_INSET;
 use gpui::{
     App, FocusHandle, IntoElement, Pixels, Point, Role, ScrollHandle, SharedString, Window, div,
     prelude::*, px, rgba,
@@ -135,9 +135,17 @@ impl NativeMenuView {
 
 impl Render for NativeMenuView {
     fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let [_, _, border, _, _] = menu_paint(self.request.light);
+        let border = if self.request.light {
+            rgba(0x00000018)
+        } else {
+            rgba(0xffffff1a)
+        };
         let background = if self.native {
-            rgba(0)
+            if self.request.light {
+                rgba(0xf6f6f6a8)
+            } else {
+                rgba(0x202020a4)
+            }
         } else {
             crate::MaterialTokens::for_theme(self.request.light)
                 .desktop_fallback
@@ -156,6 +164,7 @@ impl Render for NativeMenuView {
             .border_color(border)
             .rounded(px(8.))
             .bg(background)
+            .font_family("Segoe UI Variable Text")
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, w, cx| {

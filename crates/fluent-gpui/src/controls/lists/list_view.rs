@@ -14,6 +14,7 @@ pub struct ListView {
     items: Vec<MenuFlyoutItem>,
     selected: Option<usize>,
     leading: BTreeMap<usize, gpui::AnyElement>,
+    trailing: BTreeMap<usize, gpui::AnyElement>,
     trailing_labels: BTreeMap<usize, SharedString>,
     light: bool,
     accent: Rgba,
@@ -23,6 +24,8 @@ pub struct ListView {
 }
 
 impl ListView {
+    pub const ROW_HEIGHT: f32 = LIST_H;
+
     pub fn new(
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
@@ -35,6 +38,7 @@ impl ListView {
             items: items.into_iter().collect(),
             selected: None,
             leading: BTreeMap::new(),
+            trailing: BTreeMap::new(),
             trailing_labels: BTreeMap::new(),
             light: false,
             accent: rgba(0x60cdffff),
@@ -52,6 +56,12 @@ impl ListView {
     /// Add a leading visual to a command row.
     pub fn leading(mut self, id: usize, element: impl IntoElement) -> Self {
         self.leading.insert(id, element.into_any_element());
+        self
+    }
+
+    /// Add a custom trailing visual to a command row (falls back to `trailing_label` if unset).
+    pub fn trailing(mut self, id: usize, element: impl IntoElement) -> Self {
+        self.trailing.insert(id, element.into_any_element());
         self
     }
 
@@ -102,6 +112,7 @@ impl RenderOnce for ListView {
         let secondary = rgba(if self.light { 0x0000009e } else { 0xffffffc5 });
         let trailing_labels = self.trailing_labels;
         let mut leading = self.leading;
+        let mut trailing_elements = self.trailing;
         let key_scroll = scroll.clone();
         let invoke_key = self.invoked.clone();
         let items = Rc::new(self.items);
@@ -227,15 +238,27 @@ impl RenderOnce for ListView {
                                     el.child(div().mr_2().child(visual))
                                 })
                                 .child(div().flex_1().min_w_0().truncate().child(label))
-                                .children(trailing.map(|status| {
-                                    div()
-                                        .ml(px(12.))
-                                        .flex_shrink_0()
-                                        .text_size(px(12.))
-                                        .line_height(px(16.))
-                                        .text_color(if enabled { secondary } else { disabled })
-                                        .child(status)
-                                }));
+                                .map(|el| {
+                                    if let Some(custom) = trailing_elements.remove(&id) {
+                                        el.child(div().ml(px(12.)).flex_shrink_0().child(custom))
+                                    } else if let Some(status) = trailing {
+                                        el.child(
+                                            div()
+                                                .ml(px(12.))
+                                                .flex_shrink_0()
+                                                .text_size(px(12.))
+                                                .line_height(px(16.))
+                                                .text_color(if enabled {
+                                                    secondary
+                                                } else {
+                                                    disabled
+                                                })
+                                                .child(status),
+                                        )
+                                    } else {
+                                        el
+                                    }
+                                });
                         } else {
                             row = row.mx(px(4.)).my(px(2.)).h(px(1.)).bg(divider);
                         }

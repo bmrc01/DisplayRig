@@ -216,6 +216,11 @@ impl RenderOnce for MenuFlyout {
         };
         let colors = menu_paint(self.light);
         let [hover, _, border, _, _] = colors;
+        let flyout_border = if self.light {
+            gpui::rgba(0x00000018)
+        } else {
+            gpui::rgba(0xffffff1a)
+        };
         let bg = crate::MaterialTokens::for_theme(self.light)
             .desktop_fallback
             .fallback;
@@ -416,10 +421,10 @@ impl RenderOnce for MenuFlyout {
                     .flex_col()
                     .py(px(MENU_INSET))
                     .border_1()
-                    .border_color(border)
+                    .border_color(flyout_border)
                     .rounded(px(8.))
                     .bg(bg)
-                    .shadow_md()
+                    .shadow_lg()
                     .occlude()
                     .on_mouse_down_out(move |event, window, cx| {
                         let mut st = dismiss_state.borrow_mut();
@@ -428,7 +433,7 @@ impl RenderOnce for MenuFlyout {
                                 .bounds
                                 .is_some_and(|bounds| bounds.contains(&event.position))
                         {
-                            st.close(window, cx, true);
+                            st.close(window, cx, false);
                         }
                     })
                     .on_key_down(move |event, window, cx| {
