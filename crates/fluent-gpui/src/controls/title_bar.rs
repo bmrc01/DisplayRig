@@ -241,18 +241,22 @@ fn captions(
     } else {
         ("Maximize", "\u{e922}")
     };
-    bar.child(button(
-        "minimize",
-        "Minimize",
-        WindowControlArea::Min,
-        "\u{e921}",
-    ))
-    .child(button(
-        "maximize",
-        max_label,
-        WindowControlArea::Max,
-        max_icon,
-    ))
+    bar.when(window.is_minimizable(), |bar| {
+        bar.child(button(
+            "minimize",
+            "Minimize",
+            WindowControlArea::Min,
+            "\u{e921}",
+        ))
+    })
+    .when(window.is_resizable(), |bar| {
+        bar.child(button(
+            "maximize",
+            max_label,
+            WindowControlArea::Max,
+            max_icon,
+        ))
+    })
     .child(button(
         "close",
         "Close",

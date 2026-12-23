@@ -9,12 +9,12 @@ use gpui::{
 };
 
 use super::expander::{EXPANDER_ASSET, expander_chevron, expander_segment};
-use crate::FluentTooltip;
 use crate::generated::toolkit_settings::*;
 use crate::primitives::brush_transition::BrushTransition;
 use crate::primitives::control_chrome::{control_chrome_edges, focus_outline};
 use crate::primitives::interaction::InteractionVisualState as V;
 use crate::primitives::motion::Motion;
+use crate::{FluentTooltip, ToggleSwitch};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettingsContentAlignment {
@@ -236,6 +236,11 @@ impl SettingsCard {
         self.action_tooltip = Some(text.into());
         self
     }
+    /// Keep the switch aligned with the trailing edge as the state label changes.
+    pub fn toggle_switch(self, switch: ToggleSwitch) -> Self {
+        self.content(switch.label_first())
+    }
+
     /// Alias for the card's single content slot.
     pub fn child(self, element: impl IntoElement) -> Self {
         self.content(element)
@@ -694,6 +699,10 @@ impl SettingsExpander {
     }
     pub fn content(mut self, content: impl IntoElement) -> Self {
         self.header = self.header.content(content);
+        self
+    }
+    pub fn toggle_switch(mut self, switch: ToggleSwitch) -> Self {
+        self.header = self.header.toggle_switch(switch);
         self
     }
     pub fn item(mut self, item: SettingsCard) -> Self {

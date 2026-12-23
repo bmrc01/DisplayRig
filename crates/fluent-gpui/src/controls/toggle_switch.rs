@@ -30,6 +30,7 @@ type OnToggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub struct ToggleSwitch {
     id: ElementId,
     label: SharedString,
+    label_first: bool,
     state_labels: Option<[SharedString; 2]>,
     on: bool,
     enabled: bool,
@@ -43,6 +44,7 @@ impl ToggleSwitch {
         Self {
             id: id.into(),
             label: label.into(),
+            label_first: false,
             state_labels: None,
             on: false,
             enabled: true,
@@ -50,6 +52,10 @@ impl ToggleSwitch {
             accent: None,
             changed: None,
         }
+    }
+    pub(super) fn label_first(mut self) -> Self {
+        self.label_first = true;
+        self
     }
     pub fn state_labels(
         mut self,
@@ -143,6 +149,7 @@ impl RenderOnce for ToggleSwitch {
             .relative()
             .flex()
             .items_center()
+            .when(self.label_first, |row| row.flex_row_reverse())
             .gap(px(SWITCH_GAP))
             .min_h(px(32.))
             .text_size(px(14.))
