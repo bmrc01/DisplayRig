@@ -15,6 +15,7 @@ jobs:
   build:
     name: Build, package & GitHub release
     runs-on: windows-2025
+    timeout-minutes: 25
     permissions:
       contents: write
     env:

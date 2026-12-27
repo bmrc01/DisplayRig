@@ -2,24 +2,45 @@ name: CI
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'store/**'
+      - '.claude/**'
+      - 'posthog.json'
+      - 'prek.toml'
+      - '.github/dependabot.yml'
+      - '.github/workflows/release.yml'
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'store/**'
+      - '.claude/**'
+      - 'posthog.json'
+      - 'prek.toml'
+      - '.github/dependabot.yml'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     name: Format, lint & test
-    runs-on: windows-latest
+    runs-on: windows-2025
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Rust components
-        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
-
       - name: Check formatting
         run: cargo fmt --check
+
+      - uses: Swatinem/rust-cache@v2
 
       - name: Lint
         run: cargo clippy --locked --all-targets -- -D warnings
