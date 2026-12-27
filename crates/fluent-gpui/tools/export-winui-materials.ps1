@@ -46,12 +46,13 @@ foreach($theme in 'Default','Light'){
     $tooltipInk=Acrylic (@((Dict $tooltip $theme))+$dictionary) 'ToolTipBackgroundBrush'
     $menuInk=LiteralPaint (@((Dict $menu $theme))+$dictionary) 'MenuFlyoutPresenterBackground'
     if($menuInk -cne 'rgba(0x00000000)'){throw 'MenuFlyout no longer requests a transparent desktop backdrop surface'}
+    $flyoutStroke=LiteralPaint $dictionary 'SurfaceStrokeColorFlyoutBrush'
     $baseInk=LiteralPaint $dictionary 'SolidBackgroundFillColorBaseBrush'
     $altInk=LiteralPaint $dictionary 'SolidBackgroundFillColorBaseAltBrush'
     $layer=LiteralPaint $dictionary 'LayerFillColorDefaultBrush'
     $smoke=LiteralPaint (@((Dict $dialog $theme))+$dictionary) 'ContentDialogSmokeFill'
     $dialogTop=LiteralPaint (@((Dict $dialog $theme))+$dictionary) 'ContentDialogTopOverlay'
-    $lines.Add("        $light => MaterialTokens { combo: $comboInk, tooltip: $tooltipInk, desktop_fallback: $(Acrylic $dictionary 'AcrylicBackgroundFillColorDefaultBrush'), base: $baseInk, base_alt: $altInk, layer: $layer, smoke: $smoke, dialog_top: $dialogTop },")
+    $lines.Add("        $light => MaterialTokens { combo: $comboInk, tooltip: $tooltipInk, desktop_fallback: $(Acrylic $dictionary 'AcrylicBackgroundFillColorDefaultBrush'), flyout_stroke: $flyoutStroke, base: $baseInk, base_alt: $altInk, layer: $layer, smoke: $smoke, dialog_top: $dialogTop },")
 }
 $lines.Add('    }')
 $lines.Add('}')

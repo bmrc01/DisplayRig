@@ -130,7 +130,7 @@ struct Gallery {
     pane: NavigationPaneState,
     light: bool,
     material: SystemMaterial,
-    native_material: bool,
+    surface: fluent_gpui::MaterialSurface,
     gallery_toggle: bool,
     scroll_choice: usize,
     scroll_group_open: bool,
@@ -193,7 +193,7 @@ impl Gallery {
             pane: NavigationPaneState::default(),
             light,
             material: SystemMaterial::Solid,
-            native_material: false,
+            surface: fluent_gpui::MaterialSurface::Solid(MaterialTokens::for_theme(light).base),
             gallery_toggle: false,
             scroll_choice: 0,
             scroll_group_open: true,
@@ -233,7 +233,7 @@ impl Render for Gallery {
         let light = self.settings.light(window);
         if light != self.light {
             self.light = light;
-            self.native_material = self.material.apply(window, light);
+            self.surface = self.material.apply_surface(window, light);
         }
         let size = window.viewport_size();
         self.pane
@@ -627,23 +627,18 @@ impl Render for Gallery {
                                     .on_click(cx.listener(
                                         move |view, _: &gpui::ClickEvent, window, cx| {
                                             view.material = kind;
-                                            view.native_material = kind.apply(window, view.light);
+                                            view.surface = kind.apply_surface(window, view.light);
                                             cx.notify();
                                         },
                                     ))
                             }),
                         ),
                     )
-                    .child(match (self.material, self.native_material) {
-                        (SystemMaterial::DesktopAcrylic, true) => {
-                            "Native Windows Desktop Acrylic (Base) is active"
-                        }
-                        (SystemMaterial::DesktopAcrylicThin, true) => {
-                            "Native Windows Desktop Acrylic (Thin) is active"
-                        }
-                        (SystemMaterial::Solid, _) => "Solid background",
-                        (_, true) => "Native Windows backdrop is active",
-                        (_, false) => "The Windows backdrop is unavailable; using a solid fallback",
+                    .child(match self.surface {
+                        fluent_gpui::MaterialSurface::DwmAcrylic { .. } => "Desktop Acrylic via DWM with a GPUI tint and grain",
+                        fluent_gpui::MaterialSurface::Mica => "Native Windows backdrop is active",
+                        fluent_gpui::MaterialSurface::Solid(_) if self.material == SystemMaterial::Solid => "Solid background",
+                        fluent_gpui::MaterialSurface::Solid(_) => "The Windows backdrop is unavailable. Using a solid fallback.",
                     })
                     .child(
                         div()
@@ -696,12 +691,12 @@ impl Render for Gallery {
         };
         if self.material != SystemMaterial::Solid {
             let tokens = MaterialTokens::for_theme(self.light);
-            theme.pane = if self.native_material {
+            theme.pane = if self.surface.is_native() {
                 gpui::rgba(0)
             } else {
                 self.material.fallback(tokens)
             };
-            theme.content = if self.native_material {
+            theme.content = if self.surface.is_native() {
                 tokens.layer
             } else {
                 gpui::rgba(if self.light { 0xffffffff } else { 0x282828ff })
@@ -763,6 +758,8 @@ impl Render for Gallery {
         let titlebar_search = search::render(self, theme, window, cx);
         div()
             .id("fluent-gallery")
+            .bg(self.surface.background())
+            .children(self.surface.grain())
             .size_full()
             .flex()
             .flex_col()
@@ -793,20 +790,24 @@ fn main() {
     gpui_platform::application().run(|cx: &mut App| {
         bind_text_box_keys(cx);
         let bounds = Bounds::centered(None, size(px(1050.), px(620.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitleBar::window_options("Fluent GPUI Gallery")),
-                window_min_size: Some(size(px(420.), px(300.))),
-                ..Default::default()
-            },
-            |window, cx| {
-                window.set_window_title("Fluent GPUI Gallery");
-                cx.new(|cx| Gallery::new(window, cx))
-            },
-        )
-        .expect("open gallery");
-        cx.activate(true);
+        cx.spawn(async move |cx| {
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitleBar::window_options("Fluent GPUI Gallery")),
+                    window_min_size: Some(size(px(420.), px(300.))),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    window.set_window_title("Fluent GPUI Gallery");
+                    cx.new(|cx| Gallery::new(window, cx))
+                },
+            )
+            .await
+            .expect("open gallery");
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
 }
 
@@ -840,30 +841,31 @@ fn capture_page(page: Page, output: std::path::PathBuf) {
             origin: gpui::point(screen.origin.x - ws.width - px(40.), screen.origin.y),
             size: ws,
         };
-        let handle = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitleBar::window_options("Fluent GPUI Gallery")),
-                    focus: false,
-                    ..Default::default()
-                },
-                |window, cx| {
-                    cx.new(|cx| {
-                        let mut gallery = Gallery::new(window, cx);
-                        gallery.page = page;
-                        if page == Page::Home {
-                            gallery.settings = settings_page::Settings::default();
-                            gallery.home = home::Home::documentation_preview();
-                        }
-                        gallery
-                    })
-                },
-            )
-            .expect("open Gallery snapshot");
-        cx.update_window(*handle, |_, window, _| window.resize(ws))
-            .expect("size Gallery snapshot");
         cx.spawn(async move |cx| {
+            let handle = cx
+                .open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        titlebar: Some(TitleBar::window_options("Fluent GPUI Gallery")),
+                        focus: false,
+                        ..Default::default()
+                    },
+                    move |window, cx| {
+                        cx.new(|cx| {
+                            let mut gallery = Gallery::new(window, cx);
+                            gallery.page = page;
+                            if page == Page::Home {
+                                gallery.settings = settings_page::Settings::default();
+                                gallery.home = home::Home::documentation_preview();
+                            }
+                            gallery
+                        })
+                    },
+                )
+                .await
+                .expect("open Gallery snapshot");
+            cx.update_window(*handle, |_, window, _| window.resize(ws))
+                .expect("size Gallery snapshot");
             // Allow the native client size and the decoded sample icons to settle.
             cx.background_executor()
                 .timer(Duration::from_millis(350))

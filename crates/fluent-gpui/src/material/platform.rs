@@ -8,9 +8,8 @@ use windows::{
     Win32::{
         Foundation::HWND,
         Graphics::Dwm::*,
-        UI::{
-            Controls::MARGINS,
-            WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW, WS_EX_NOREDIRECTIONBITMAP},
+        UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongPtrW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
         },
     },
 };
@@ -38,13 +37,14 @@ pub(crate) fn effects_allowed() -> bool {
     let effects = UISettings::new().and_then(|s| s.AdvancedEffectsEnabled());
     let allowed = matches!(contrast, Ok(false))
         && matches!(effects, Ok(true))
+        // SAFETY: This DWM capability query has no preconditions.
         && unsafe { DwmIsCompositionEnabled() }.is_ok_and(|x| x.as_bool());
     CACHE.with(|cell| cell.set(Some((now, allowed))));
     allowed
 }
 
 fn set<T>(hwnd: HWND, attr: DWMWINDOWATTRIBUTE, value: &T) -> bool {
-    // The handle is borrowed from the live GPUI window, and DWM reads an
+    // SAFETY: The handle is borrowed from the live GPUI window, and DWM reads an
     // exactly sized value synchronously.
     unsafe {
         DwmSetWindowAttribute(
@@ -57,16 +57,30 @@ fn set<T>(hwnd: HWND, attr: DWMWINDOWATTRIBUTE, value: &T) -> bool {
     .is_ok()
 }
 
-pub fn apply(material: SystemMaterial, window: &Window, light: bool) -> bool {
-    let Some(hwnd) = hwnd(window) else {
-        return false;
-    };
+pub(super) fn apply(
+    material: SystemMaterial,
+    window: &Window,
+    light: bool,
+) -> Option<MaterialSurface> {
+    let hwnd = hwnd(window)?;
     // GPUI paints a custom title bar, but DWM owns native caption buttons.
     // Keep their theme in sync even when going back to an opaque surface.
     set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &i32::from(!light));
-    if material == SystemMaterial::Solid || !effects_allowed() {
+    // GPUI's legacy HWND swapchain ignores alpha, so a backdrop would appear black.
+    // SAFETY: The handle belongs to this live GPUI window.
+    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    let popup = ex_style & WS_EX_TOOLWINDOW.0 != 0;
+    if popup {
+        set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND);
+        // Restore GPUI's popup default on material changes, including solid fallback.
+        set(hwnd, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
+    }
+    if material == SystemMaterial::Solid
+        || ex_style & WS_EX_NOREDIRECTIONBITMAP.0 == 0
+        || !effects_allowed()
+    {
         clear_backdrop(hwnd, window);
-        return false;
+        return None;
     }
     // Clear the legacy Windows accent policy first. GPUI's Transparent
     // mode would set ACCENT_ENABLE_TRANSPARENTGRADIENT, which competes
@@ -83,73 +97,43 @@ pub fn apply(material: SystemMaterial, window: &Window, light: bool) -> bool {
     // preserving the outer accent border.
     set(hwnd, DWMWA_CAPTION_COLOR, &DWMWA_COLOR_NONE);
 
-    if let Some(tokens) = material.acrylic_tokens(light) {
-        if apply_composition_acrylic(hwnd, tokens) {
-            return true;
-        }
-        // Fallback to inbox DWM transient Acrylic if Composition HostBackdrop is unavailable.
-        composition::detach(hwnd);
-        set(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &0i32);
-    } else {
-        composition::detach(hwnd);
-        set(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &0i32);
-    }
-
+    // gpui-pre-d3d11 0.3.16 owns the lower DirectComposition target.
+    // The upper target would cover GPUI, so use DWM for the live blur.
     let kind = match material {
         SystemMaterial::Solid => DWMSBT_NONE,
         SystemMaterial::Mica => DWMSBT_MAINWINDOW,
         SystemMaterial::MicaAlt => DWMSBT_TABBEDWINDOW,
-        SystemMaterial::DesktopAcrylic | SystemMaterial::DesktopAcrylicThin => DWMSBT_TRANSIENTWINDOW,
+        SystemMaterial::DesktopAcrylic | SystemMaterial::DesktopAcrylicThin => {
+            DWMSBT_TRANSIENTWINDOW
+        }
     };
     // Setting the final type must be last: GPUI's Mica mode sets a DWM
     // backdrop of its own, but we only use it to preserve the scene alpha.
-    let applied = ensure_backdrop_frame(hwnd)
-        && set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind)
-        && backdrop(hwnd) == Some(kind);
-    if applied
-        && matches!(
-            material,
-            SystemMaterial::DesktopAcrylic | SystemMaterial::DesktopAcrylicThin
-        )
-    {
-        set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND);
-    }
+    // DirectComposition covers the client area. Extending the frame here
+    // would draw native caption glyphs over GPUI's custom title bar.
+    let applied = set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind) && backdrop(hwnd) == Some(kind);
     if !applied {
         clear_backdrop(hwnd, window);
+        return None;
     }
-    applied
-}
-
-fn apply_composition_acrylic(hwnd: HWND, tokens: AcrylicTokens) -> bool {
-    if !ensure_backdrop_frame(hwnd) {
-        return false;
-    }
-    // Disable DWM's own system backdrop so our WinUI-recipe Composition
-    // HostBackdropBrush renders cleanly in the non-topmost visual slot.
-    set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &DWMSBT_NONE);
-    if !set(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &1i32) {
-        return false;
-    }
-    set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND);
-    composition::apply(hwnd, tokens)
-}
-
-/// DirectComposition (`WS_EX_NOREDIRECTIONBITMAP`) windows already composite
-/// backdrops edge-to-edge without `DwmExtendFrameIntoClientArea(-1)`. Calling
-/// it on them causes DWM to paint native 32px caption glyphs over GPUI's
-/// custom `TitleBar`. Only extend the frame for legacy non-DComp windows.
-fn ensure_backdrop_frame(hwnd: HWND) -> bool {
-    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
-    if (ex_style & WS_EX_NOREDIRECTIONBITMAP.0) != 0 {
-        true
+    if kind == DWMSBT_TRANSIENTWINDOW {
+        // GPUI extends the client over the caption, but leaves a narrow
+        // non-client strip on the other three sides. Without a DWM stroke
+        // those pixels show the unadjusted backdrop. COLORREF has no alpha.
+        let native_border = popup && {
+            let tokens = MaterialTokens::for_theme(light);
+            let [r, g, b, _] = u32::from(tokens.base.blend(tokens.flyout_stroke)).to_be_bytes();
+            set(hwnd, DWMWA_BORDER_COLOR, &u32::from_le_bytes([r, g, b, 0]))
+        };
+        Some(MaterialSurface::dwm_acrylic(material, light, native_border))
     } else {
-        frame(hwnd, -1)
+        Some(MaterialSurface::Mica)
     }
 }
 
 fn backdrop(hwnd: HWND) -> Option<DWM_SYSTEMBACKDROP_TYPE> {
     let mut kind = DWMSBT_NONE;
-    // DWM synchronously writes a single DWMWA_SYSTEMBACKDROP_TYPE value.
+    // SAFETY: DWM synchronously writes a single DWMWA_SYSTEMBACKDROP_TYPE value.
     unsafe {
         DwmGetWindowAttribute(
             hwnd,
@@ -163,21 +147,8 @@ fn backdrop(hwnd: HWND) -> Option<DWM_SYSTEMBACKDROP_TYPE> {
 }
 
 fn clear_backdrop(hwnd: HWND, window: &Window) {
-    composition::detach(hwnd);
     // Disable the GPUI alpha clear before removing the DWM surface.
     window.set_background_appearance(Background::Opaque);
     set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &DWMSBT_NONE);
-    set(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, &0i32);
     set(hwnd, DWMWA_CAPTION_COLOR, &DWMWA_COLOR_DEFAULT);
-    frame(hwnd, 0);
-}
-
-fn frame(hwnd: HWND, inset: i32) -> bool {
-    let margins = MARGINS {
-        cxLeftWidth: inset,
-        cxRightWidth: inset,
-        cyTopHeight: inset,
-        cyBottomHeight: inset,
-    };
-    unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) }.is_ok()
 }

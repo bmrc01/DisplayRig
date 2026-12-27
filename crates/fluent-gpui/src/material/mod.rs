@@ -2,6 +2,9 @@
 //! to blur the rendered scene; native material is applied to HWNDs only.
 use gpui::{Rgba, Window};
 
+mod surface;
+pub use surface::MaterialSurface;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AcrylicTokens {
     pub tint: Rgba,
@@ -15,6 +18,7 @@ pub struct MaterialTokens {
     pub combo: AcrylicTokens,
     pub tooltip: AcrylicTokens,
     pub desktop_fallback: AcrylicTokens,
+    pub flyout_stroke: Rgba,
     pub base: Rgba,
     pub base_alt: Rgba,
     pub layer: Rgba,
@@ -47,15 +51,19 @@ impl SystemMaterial {
     /// should draw its opaque fallback instead. Call on setup or a change of
     /// requested material/system appearance, not for each individual element.
     pub fn apply(self, window: &Window, light: bool) -> bool {
+        self.apply_surface(window, light).is_native()
+    }
+
+    /// Configure the window and return the matching GPUI background. Keep the
+    /// result with the window and render its grain before the foreground content.
+    pub fn apply_surface(self, window: &Window, light: bool) -> MaterialSurface {
         #[cfg(windows)]
-        {
-            platform::apply(self, window, light)
+        if let Some(surface) = platform::apply(self, window, light) {
+            return surface;
         }
         #[cfg(not(windows))]
-        {
-            let _ = (self, window, light);
-            false
-        }
+        let _ = window;
+        MaterialSurface::Solid(self.fallback(MaterialTokens::for_theme(light)))
     }
 
     /// WinUI Desktop Acrylic recipe (Base or Thin) for the given theme.
@@ -80,8 +88,6 @@ impl SystemMaterial {
     }
 }
 
-#[cfg(windows)]
-mod composition;
 #[cfg(windows)]
 mod platform;
 

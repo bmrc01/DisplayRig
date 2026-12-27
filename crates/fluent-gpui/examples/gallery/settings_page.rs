@@ -192,7 +192,7 @@ pub(super) fn render(view: &Gallery, cx: &Context<Gallery>) -> AnyElement {
         view.settings.theme = ThemeChoice::from_index(*index);
         view.settings.persist();
         view.light = view.settings.light(window);
-        view.native_material = view.material.apply(window, view.light);
+        view.surface = view.material.apply_surface(window, view.light);
         cx.notify();
     });
     let location_changed = cx.listener(|view, index: &usize, _window, cx| {

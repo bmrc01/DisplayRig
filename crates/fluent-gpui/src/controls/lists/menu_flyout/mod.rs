@@ -216,14 +216,9 @@ impl RenderOnce for MenuFlyout {
         };
         let colors = menu_paint(self.light);
         let [hover, _, border, _, _] = colors;
-        let flyout_border = if self.light {
-            gpui::rgba(0x00000018)
-        } else {
-            gpui::rgba(0xffffff1a)
-        };
-        let bg = crate::MaterialTokens::for_theme(self.light)
-            .desktop_fallback
-            .fallback;
+        let materials = crate::MaterialTokens::for_theme(self.light);
+        let flyout_border = materials.flyout_stroke;
+        let bg = materials.desktop_fallback.fallback;
         let fg = text_color(self.light);
         let items = Rc::new(self.items);
         let first = items.iter().position(MenuFlyoutItem::enabled);

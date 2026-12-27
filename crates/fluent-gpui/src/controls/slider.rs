@@ -76,6 +76,27 @@ pub struct Slider {
     keyboard_step: Option<f32>,
 }
 impl Slider {
+    /// Read-only hardware indicator using the same rail and fill as a resting slider.
+    pub fn level_bar(fraction: f32, light: bool, accent: Rgba) -> gpui::Div {
+        let [track, selected, _] = slider_paint(V::Normal, light, accent);
+        div()
+            .relative()
+            .w_full()
+            .h(px(SLIDER_TRACK))
+            .rounded(px(SLIDER_TRACK_RADIUS))
+            .bg(track)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .h_full()
+                    .w(gpui::relative(fraction.clamp(0., 1.)))
+                    .rounded(px(SLIDER_TRACK_RADIUS))
+                    .bg(selected),
+            )
+    }
+
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),

@@ -28,4 +28,4 @@ pub use controls::{
     toggle_switch::ToggleSwitch,
     tooltip::FluentTooltip,
 };
-pub use material::{AcrylicTokens, MaterialTokens, SystemMaterial};
+pub use material::{AcrylicTokens, MaterialSurface, MaterialTokens, SystemMaterial};
