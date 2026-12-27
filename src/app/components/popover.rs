@@ -11,9 +11,9 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, GetPropW, GetWindowRect, RemovePropW,
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetPropW, SetWindowLongPtrW,
-    SetWindowPos, WM_NCACTIVATE, WM_NCDESTROY, WNDPROC,
+    CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, GetPropW, GetWindowLongPtrW, GetWindowRect,
+    RemovePropW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetPropW,
+    SetWindowLongPtrW, SetWindowPos, WM_NCACTIVATE, WM_NCDESTROY, WNDPROC,
 };
 use windows::core::w;
 
@@ -119,14 +119,9 @@ pub(in crate::app) fn surface_color(
     acrylic: bool,
 ) -> Rgba {
     if acrylic {
-        // Win32 DWMSBT_TRANSIENTWINDOW renders closer to WinUI's `DesktopAcrylicKind::Thin`.
-        // Layer a translucent base tint over it to match `DesktopAcrylicKind::Base` density
-        // (calm legibility over busy/bright windows while preserving live Acrylic frost).
-        if light {
-            rgba(0xf6f6f6a8)
-        } else {
-            rgba(0x202020a4)
-        }
+        // `SystemMaterial::DesktopAcrylic` composites the WinUI `DesktopAcrylicKind::Base`
+        // luminosity + tint recipe behind GPUI's swapchain; keep the client surface clear.
+        rgba(0)
     } else {
         fluent_gpui::SystemMaterial::DesktopAcrylic
             .fallback(fluent_gpui::MaterialTokens::for_theme(light))
@@ -154,7 +149,8 @@ unsafe extern "system" fn active_nc_wndproc(
         };
         if msg == WM_NCDESTROY {
             let _ = RemovePropW(hwnd, ORIG_WNDPROC_PROP);
-            if raw != 0 {
+            let current = GetWindowLongPtrW(hwnd, GWLP_WNDPROC) as usize;
+            if raw != 0 && current == active_nc_wndproc as *const () as usize {
                 let _ = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, raw as isize);
             }
             return CallWindowProcW(orig, hwnd, msg, wparam, lparam);

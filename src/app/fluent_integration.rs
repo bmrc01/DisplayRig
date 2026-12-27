@@ -8,7 +8,9 @@ use std::time::Duration;
 
 fn check_page(name: &str, scroll: &gpui::ScrollHandle, w: &mut Window, cx: &mut App) {
     w.draw(cx).clear(cx);
-    let theme = Theme::for_window(w, ThemeChoice::System);
+    let base_theme = Theme::for_window(w, ThemeChoice::System);
+    let native_mica = fluent_gpui::SystemMaterial::Mica.apply(w, base_theme.light);
+    let theme = base_theme.with_mica(native_mica);
     let nav = theme.navigation_theme();
     assert_eq!(nav.pane.a, theme.backdrop.a);
     assert!(nav.content.a < 1.);
@@ -20,6 +22,9 @@ fn check_page(name: &str, scroll: &gpui::ScrollHandle, w: &mut Window, cx: &mut 
     let fallback = Theme::for_window(w, opposite);
     assert_eq!(fallback.backdrop.a, 1.);
     assert_eq!(fallback.navigation_theme().pane, fallback.backdrop);
+    let opposite_mica = fluent_gpui::SystemMaterial::Mica.apply(w, fallback.light);
+    assert_eq!(opposite_mica, native_mica);
+    let _ = fluent_gpui::SystemMaterial::Mica.apply(w, theme.light);
 
     let bounds = scroll.bounds();
     let limit = scroll.max_offset().y;

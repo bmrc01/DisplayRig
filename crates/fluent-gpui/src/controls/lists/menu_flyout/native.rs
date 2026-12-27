@@ -141,11 +141,7 @@ impl Render for NativeMenuView {
             rgba(0xffffff1a)
         };
         let background = if self.native {
-            if self.request.light {
-                rgba(0xf6f6f6a8)
-            } else {
-                rgba(0x202020a4)
-            }
+            rgba(0)
         } else {
             crate::MaterialTokens::for_theme(self.request.light)
                 .desktop_fallback

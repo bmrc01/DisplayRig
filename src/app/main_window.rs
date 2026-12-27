@@ -62,8 +62,11 @@ pub(super) fn create_panel_window(
                     .unwrap_or(true)
             });
             panel.update(cx, |_panel, cx| {
-                cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-                    .detach();
+                cx.observe_window_appearance(window, |panel, _, cx| {
+                    panel.mica.invalidate();
+                    cx.notify();
+                })
+                .detach();
                 cx.observe_window_activation(window, |panel, window, cx| {
                     if !window.is_window_active() {
                         panel.brightness_drag = None;
@@ -112,6 +115,7 @@ impl Render for DisplayPanel {
             pending.focus.focus(window, cx);
         }
         let theme = Theme::for_window(window, self.theme_choice);
+        let theme = theme.with_mica(self.mica.sync(window, theme.light));
         if let Some((field, _)) = &self.profile_name {
             field.update(cx, |field, cx| {
                 field.set_theme(theme.light, theme.accent, theme.selection, cx)

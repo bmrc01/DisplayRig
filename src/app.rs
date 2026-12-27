@@ -65,7 +65,7 @@ use profile_switch::{
     profile_picker::{self, ProfilePicker},
 };
 pub(crate) use runtime::run;
-use theme::{BODY_FONT, Theme, ThemeChoice, WINDOW_BACKDROP};
+use theme::{BODY_FONT, MicaChrome, Theme, ThemeChoice, WINDOW_BACKDROP};
 #[cfg(debug_assertions)]
 pub(crate) use tray_brightness::frame_benchmark as tray_brightness_benchmark;
 #[cfg(debug_assertions)]
@@ -157,6 +157,7 @@ enum DiscardAction {
 struct DisplayPanel {
     updates: Option<Entity<Updates>>,
     theme_choice: ThemeChoice,
+    mica: MicaChrome,
     app_settings: AppSettings,
     preview_mock: bool,
     page: Page,

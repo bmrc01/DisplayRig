@@ -6,7 +6,7 @@ use gpui::{
 use std::sync::{Arc, LazyLock};
 
 use super::theme::ButtonStyle;
-use super::{APP_ICON, BODY_FONT, Theme, ThemeChoice, WINDOW_BACKDROP};
+use super::{APP_ICON, BODY_FONT, MicaChrome, Theme, ThemeChoice, WINDOW_BACKDROP};
 
 // A cropped Windows 11 capture of the tray overflow, bundled with the executable.
 static TRAY_IMAGE: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -100,8 +100,11 @@ fn open_window(
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
-                cx.observe_window_appearance(window, |_, _, cx| cx.notify())
-                    .detach();
+                cx.observe_window_appearance(window, |welcome: &mut Welcome, _, cx| {
+                    welcome.mica.invalidate();
+                    cx.notify();
+                })
+                .detach();
                 let opened_revision = crate::analytics::consent_revision();
                 // Covers the title bar, Alt+F4, Escape and app shutdown. A choice
                 // made in Settings while this window was open takes precedence.
@@ -127,6 +130,7 @@ fn open_window(
                     privacy: cx.focus_handle().tab_stop(true),
                     focus,
                     choice,
+                    mica: MicaChrome::default(),
                     presentation,
                     opened_revision,
                 }
@@ -140,6 +144,7 @@ struct Welcome {
     privacy: FocusHandle,
     focus: FocusHandle,
     choice: ThemeChoice,
+    mica: MicaChrome,
     presentation: Presentation,
     opened_revision: u64,
 }
@@ -170,6 +175,7 @@ impl Welcome {
 impl Render for Welcome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_window(window, self.choice);
+        let theme = theme.with_mica(self.mica.sync(window, theme.light));
         let onboarding = self.presentation.onboarding;
         let ask = self.presentation.ask
             && (self.presentation.preview

@@ -316,12 +316,8 @@ other themes, states, DPI scales or controls.
 
 ### Windows materials and ContentDialog
 
-The Materials page selects Solid, Mica, Mica Alt or Desktop Acrylic.
-SystemMaterial uses the documented DWM system-backdrop attribute plus an
-extended client frame on Windows. The renderer preserves alpha for native
-backdrops, uses the OS policy for effects and high contrast, and falls back
-to source-generated opaque colors if effects cannot run. The Gallery owns
-this selection. Windows personalization stays unchanged.
+The Materials page selects Solid, Mica, Mica Alt, Desktop Acrylic (Base) or Desktop Acrylic (Thin).
+`SystemMaterial` uses DWM's `DWMWA_SYSTEMBACKDROP_TYPE` for Mica (`DWMSBT_MAINWINDOW`) and Mica Alt (`DWMSBT_TABBEDWINDOW`), and attaches an inbox `Windows.UI.Composition` `HostBackdropBrush` + Direct2D luminosity/tint/blur effect graph behind GPUI's topmost swapchain visual for Desktop Acrylic Base and Thin (falling back to DWM `DWMSBT_TRANSIENTWINDOW` if Composition host backdrop is unavailable, with zero Windows App SDK dependency). The renderer preserves alpha for native backdrops, suppresses DWM's native caption color fill (`DWMWA_CAPTION_COLOR = DWMWA_COLOR_NONE`), respects the OS policy for effects and high contrast, and falls back to source-generated opaque colors if effects cannot run. The Gallery owns this selection. Windows personalization stays unchanged.
 
 Collection actions and the sample item context menu opt in to a transient
 Desktop Acrylic HWND. Unsupported devices fall back to the original

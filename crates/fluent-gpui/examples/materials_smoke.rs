@@ -27,20 +27,48 @@ mod probe {
         }
     }
 
-    const STEPS: [(SystemMaterial, bool, i32); 5] = [
+    #[derive(Clone, Copy)]
+    enum ExpectedBackdrop {
+        Dwm(i32),
+        Acrylic,
+    }
+
+    const STEPS: [(SystemMaterial, bool, ExpectedBackdrop); 7] = [
         (
             SystemMaterial::DesktopAcrylic,
             false,
-            DWMSBT_TRANSIENTWINDOW.0,
+            ExpectedBackdrop::Acrylic,
         ),
-        (SystemMaterial::Mica, false, DWMSBT_MAINWINDOW.0),
-        (SystemMaterial::MicaAlt, true, DWMSBT_TABBEDWINDOW.0),
+        (
+            SystemMaterial::DesktopAcrylicThin,
+            false,
+            ExpectedBackdrop::Acrylic,
+        ),
+        (
+            SystemMaterial::Mica,
+            false,
+            ExpectedBackdrop::Dwm(DWMSBT_MAINWINDOW.0),
+        ),
+        (
+            SystemMaterial::MicaAlt,
+            true,
+            ExpectedBackdrop::Dwm(DWMSBT_TABBEDWINDOW.0),
+        ),
         (
             SystemMaterial::DesktopAcrylic,
             true,
-            DWMSBT_TRANSIENTWINDOW.0,
+            ExpectedBackdrop::Acrylic,
         ),
-        (SystemMaterial::Solid, true, DWMSBT_NONE.0),
+        (
+            SystemMaterial::DesktopAcrylicThin,
+            true,
+            ExpectedBackdrop::Acrylic,
+        ),
+        (
+            SystemMaterial::Solid,
+            true,
+            ExpectedBackdrop::Dwm(DWMSBT_NONE.0),
+        ),
     ];
 
     fn get(window: &Window, attribute: DWMWINDOWATTRIBUTE) -> Option<i32> {
@@ -68,7 +96,13 @@ mod probe {
         window.on_next_frame(move |window, cx| {
             let current = get(window, DWMWA_SYSTEMBACKDROP_TYPE);
             if native {
-                assert_eq!(current, Some(expected), "{material:?}");
+                match expected {
+                    ExpectedBackdrop::Dwm(kind) => assert_eq!(current, Some(kind), "{material:?}"),
+                    ExpectedBackdrop::Acrylic => assert!(
+                        current == Some(DWMSBT_NONE.0) || current == Some(DWMSBT_TRANSIENTWINDOW.0),
+                        "{material:?} unexpected DWM backdrop {current:?}"
+                    ),
+                }
             } else if let Some(current) = current {
                 assert_eq!(current, DWMSBT_NONE.0, "{material:?} fallback");
             }

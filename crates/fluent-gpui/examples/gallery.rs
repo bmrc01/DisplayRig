@@ -611,7 +611,8 @@ impl Render for Gallery {
                                 (SystemMaterial::Solid, "Solid"),
                                 (SystemMaterial::Mica, "Mica"),
                                 (SystemMaterial::MicaAlt, "Mica Alt"),
-                                (SystemMaterial::DesktopAcrylic, "Desktop Acrylic"),
+                                (SystemMaterial::DesktopAcrylic, "Desktop Acrylic (Base)"),
+                                (SystemMaterial::DesktopAcrylicThin, "Desktop Acrylic (Thin)"),
                             ]
                             .into_iter()
                             .enumerate()
@@ -634,7 +635,12 @@ impl Render for Gallery {
                         ),
                     )
                     .child(match (self.material, self.native_material) {
-                        (SystemMaterial::DesktopAcrylic, true) => "Native Windows Desktop Acrylic is active",
+                        (SystemMaterial::DesktopAcrylic, true) => {
+                            "Native Windows Desktop Acrylic (Base) is active"
+                        }
+                        (SystemMaterial::DesktopAcrylicThin, true) => {
+                            "Native Windows Desktop Acrylic (Thin) is active"
+                        }
                         (SystemMaterial::Solid, _) => "Solid background",
                         (_, true) => "Native Windows backdrop is active",
                         (_, false) => "The Windows backdrop is unavailable; using a solid fallback",
@@ -767,7 +773,7 @@ impl Render for Gallery {
                         px(32.),
                         titlebar_search,
                     )
-                    .custom_caption_glyphs(!self.native_material)
+                    .custom_caption_glyphs(true)
                     .is_back_button_visible(!self.history.is_empty())
                     .is_pane_toggle_button_visible(!self.settings.top())
                     .on_back_requested(move |window, cx| on_back(&(), window, cx))

@@ -7,16 +7,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use gpui::{
     App, ClickEvent, Div, ElementId, Font, FontFallbacks, FontWeight, Rgba, SharedString, Window,
-    WindowAppearance, WindowBackgroundAppearance, div, font, prelude::*, px, rgb, rgba,
+    WindowAppearance, WindowBackgroundAppearance, WindowId, div, font, prelude::*, px, rgb, rgba,
 };
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use windows::UI::ViewManagement::{UIColorType, UISettings};
-use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Dwm::{
-    DWM_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DwmGetWindowAttribute,
-};
 
 pub(crate) const BODY_FONT: &str = "Segoe UI Variable Text";
 pub(crate) const WINDOW_BACKDROP: WindowBackgroundAppearance =
@@ -98,6 +93,27 @@ pub(crate) struct Theme {
 
 pub(crate) use fluent_gpui::ButtonVariant as ButtonStyle;
 
+#[derive(Default)]
+pub(crate) struct MicaChrome {
+    synced: Option<(WindowId, bool)>,
+    native_mica: bool,
+}
+
+impl MicaChrome {
+    pub(crate) fn invalidate(&mut self) {
+        self.synced = None;
+    }
+
+    pub(crate) fn sync(&mut self, window: &Window, light: bool) -> bool {
+        let key = (window.window_handle().window_id(), light);
+        if self.synced != Some(key) {
+            self.synced = Some(key);
+            self.native_mica = fluent_gpui::SystemMaterial::Mica.apply(window, light);
+        }
+        self.native_mica
+    }
+}
+
 impl Theme {
     pub(crate) fn for_window(window: &Window, choice: ThemeChoice) -> Self {
         let system_dark = matches!(
@@ -109,13 +125,8 @@ impl Theme {
             ThemeChoice::Dark => true,
             ThemeChoice::System => system_dark,
         };
-        // DWM uses the Windows app theme for Mica.
-        let backdrop = if dark == system_dark && has_mica_backdrop(window) {
-            rgba(0)
-        } else {
-            fluent_gpui::SystemMaterial::Mica
-                .fallback(fluent_gpui::MaterialTokens::for_theme(!dark))
-        };
+        let backdrop = fluent_gpui::SystemMaterial::Mica
+            .fallback(fluent_gpui::MaterialTokens::for_theme(!dark));
         let accent = cached_system_accent(dark);
         if dark {
             let accent = accent.unwrap_or_else(|| rgb(0x60cdff));
@@ -156,6 +167,13 @@ impl Theme {
                 hover: rgba(0xffffff70),
             }
         }
+    }
+
+    pub(crate) fn with_mica(mut self, native_mica: bool) -> Self {
+        if native_mica {
+            self.backdrop = rgba(0);
+        }
+        self
     }
 
     pub(crate) fn card(self) -> Div {
@@ -277,27 +295,6 @@ fn cached_system_accent(dark: bool) -> Option<Rgba> {
         *cache.borrow_mut() = Some((dark, now, color));
         color
     })
-}
-
-fn has_mica_backdrop(window: &Window) -> bool {
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return false;
-    };
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        return false;
-    };
-    let hwnd = HWND(handle.hwnd.get() as *mut _);
-    let mut backdrop = DWM_SYSTEMBACKDROP_TYPE::default();
-    // SAFETY: The window is live and the destination matches the DWM attribute type.
-    let result = unsafe {
-        DwmGetWindowAttribute(
-            hwnd,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            (&mut backdrop as *mut DWM_SYSTEMBACKDROP_TYPE).cast(),
-            size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
-        )
-    };
-    result.is_ok() && backdrop == DWMSBT_MAINWINDOW
 }
 
 pub(crate) fn icon(glyph: &'static str, size: f32) -> Div {

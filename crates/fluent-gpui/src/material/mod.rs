@@ -32,9 +32,14 @@ impl MaterialTokens {
 pub enum SystemMaterial {
     #[default]
     Solid,
+    /// Native Windows 11 Mica (`DWMSBT_MAINWINDOW`, WinUI `MicaKind::Base`).
     Mica,
+    /// Native Windows 11 Mica Alt (`DWMSBT_TABBEDWINDOW`, WinUI `MicaKind::BaseAlt`).
     MicaAlt,
+    /// WinUI 3 `DesktopAcrylicKind::Base` (higher luminosity opacity, calm legibility).
     DesktopAcrylic,
+    /// WinUI 3 `DesktopAcrylicKind::Thin` (lighter, airier frosted glass).
+    DesktopAcrylicThin,
 }
 
 impl SystemMaterial {
@@ -53,15 +58,30 @@ impl SystemMaterial {
         }
     }
 
+    /// WinUI Desktop Acrylic recipe (Base or Thin) for the given theme.
+    pub fn acrylic_tokens(self, light: bool) -> Option<AcrylicTokens> {
+        let base = MaterialTokens::for_theme(light).desktop_fallback;
+        match self {
+            Self::DesktopAcrylic => Some(base),
+            Self::DesktopAcrylicThin => Some(AcrylicTokens {
+                luminosity_opacity: if light { 0.44 } else { 0.64 },
+                ..base
+            }),
+            Self::Solid | Self::Mica | Self::MicaAlt => None,
+        }
+    }
+
     pub fn fallback(self, tokens: MaterialTokens) -> Rgba {
         match self {
             Self::Solid | Self::Mica => tokens.base,
             Self::MicaAlt => tokens.base_alt,
-            Self::DesktopAcrylic => tokens.desktop_fallback.fallback,
+            Self::DesktopAcrylic | Self::DesktopAcrylicThin => tokens.desktop_fallback.fallback,
         }
     }
 }
 
+#[cfg(windows)]
+mod composition;
 #[cfg(windows)]
 mod platform;
 
@@ -88,5 +108,33 @@ mod tests {
             SystemMaterial::DesktopAcrylic.fallback(light),
             light.desktop_fallback.fallback
         );
+        assert_eq!(
+            SystemMaterial::DesktopAcrylicThin.fallback(dark),
+            dark.desktop_fallback.fallback
+        );
+    }
+
+    #[test]
+    fn desktop_acrylic_thin_is_more_translucent_than_base() {
+        for light in [false, true] {
+            let base = SystemMaterial::DesktopAcrylic
+                .acrylic_tokens(light)
+                .expect("base tokens");
+            let thin = SystemMaterial::DesktopAcrylicThin
+                .acrylic_tokens(light)
+                .expect("thin tokens");
+            assert_eq!(base.tint, thin.tint);
+            assert_eq!(base.tint_opacity, thin.tint_opacity);
+            assert_eq!(base.fallback, thin.fallback);
+            assert!(
+                thin.luminosity_opacity < base.luminosity_opacity,
+                "light={light}: thin luminosity {} should be less than base {}",
+                thin.luminosity_opacity,
+                base.luminosity_opacity
+            );
+            assert!(SystemMaterial::Mica.acrylic_tokens(light).is_none());
+            assert!(SystemMaterial::MicaAlt.acrylic_tokens(light).is_none());
+            assert!(SystemMaterial::Solid.acrylic_tokens(light).is_none());
+        }
     }
 }
