@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle, Font, FontFallbacks,
     MouseButton, Pixels, Role, SharedString, Stateful, Window, canvas, div, font, prelude::*, px,
-    rgba,
 };
 
 use super::expander::{EXPANDER_ASSET, expander_chevron, expander_segment};
@@ -515,10 +514,6 @@ impl SettingsCard {
             .line_height(px(20.))
             .rounded(px(radius))
             .when(tweak_rounded, |e| e.rounded_b(px(0.)))
-            .border_l(px(line_l))
-            .border_t(px(line_t))
-            .border_r(px(line_r))
-            .border_b(px(line_b))
             .when_some(exposed, |e, expanded| e.aria_expanded(expanded))
             .child(
                 canvas(
@@ -535,7 +530,7 @@ impl SettingsCard {
                 .absolute()
                 .inset_0(),
             );
-        root = root.border_color(rgba(0)).child(control_chrome_edges(
+        root = root.child(control_chrome_edges(
             fill,
             border,
             radius,
@@ -548,10 +543,10 @@ impl SettingsCard {
                     .flex()
                     .items_center()
                     .min_w_0()
-                    .pt(px(pad_t - line_t))
-                    .pr(px(pad_r - line_r))
-                    .pb(px(pad_b - line_b))
-                    .pl(px(pad_l - line_l))
+                    .pt(px(pad_t))
+                    .pr(px(pad_r))
+                    .pb(px(pad_b))
+                    .pl(px(pad_l))
                     .child(block)
                     .when_some(action, |e, action| {
                         e.child(
