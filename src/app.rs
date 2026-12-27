@@ -97,6 +97,7 @@ static APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
 /// Owns the window handles. The panel can outlive every visible window.
 #[derive(Default)]
 struct WindowManager {
+    packaged: bool,
     updates: Option<Entity<Updates>>,
     panel: Option<Entity<DisplayPanel>>,
     main_window: Option<WindowHandle<DisplayPanel>>,
@@ -155,7 +156,10 @@ enum DiscardAction {
 /// implement the operations they own on this type.
 #[derive(Default)]
 struct DisplayPanel {
+    packaged: bool,
     updates: Option<Entity<Updates>>,
+    #[cfg(feature = "visual-tests")]
+    preview_update_state: Option<crate::updates::State>,
     theme_choice: ThemeChoice,
     mica: MicaChrome,
     app_settings: AppSettings,

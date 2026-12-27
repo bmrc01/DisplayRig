@@ -2,8 +2,17 @@ use gpui::{Context, Div, SharedString, div, img, prelude::*, px};
 
 use crate::updates::State;
 
-use crate::app::theme::{ButtonStyle, Theme};
+use crate::app::theme::{ButtonStyle, Theme, icon};
 use crate::app::{APP_ICON, DisplayPanel};
+
+const STORE_PRODUCT_URL: &str = "ms-windows-store://pdp/?ProductId=9p0vgmpcnxvk";
+const STORE_REVIEW_URL: &str = "ms-windows-store://review/?ProductId=9p0vgmpcnxvk";
+const RELEASE_NOTES_URL: &str = concat!(
+    env!("CARGO_PKG_REPOSITORY"),
+    "/releases/tag/v",
+    env!("CARGO_PKG_VERSION"),
+);
+const ICON_OPEN_EXTERNAL: &str = "\u{e8a7}";
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -14,6 +23,57 @@ enum Action {
 
 impl DisplayPanel {
     pub(in crate::app) fn version_card(&self, theme: Theme, cx: &Context<Self>) -> Div {
+        let version = if self.packaged {
+            concat!("Version ", env!("CARGO_PKG_VERSION"), " · Microsoft Store")
+        } else {
+            concat!("Version ", env!("CARGO_PKG_VERSION"))
+        };
+        let mut expander = fluent_gpui::SettingsExpander::new("about-settings", "DisplayRig")
+            .bitmap_header_icon(img(APP_ICON.clone()).size(px(20.)).flex_shrink_0())
+            .content(div().text_color(theme.secondary).child(version))
+            .light_theme(theme.light)
+            .default_expanded(true);
+
+        if self.packaged {
+            expander = expander
+                .item(
+                    fluent_gpui::SettingsCard::new("store-updates", "Managed by Microsoft Store")
+                        .description("Updates are delivered automatically through Microsoft Store.")
+                        .content(theme.button(
+                            "open-store",
+                            "Open Microsoft Store",
+                            true,
+                            |_, _, cx| cx.open_url(STORE_PRODUCT_URL),
+                        )),
+                )
+                .item(
+                    fluent_gpui::SettingsCard::new("store-review", "Rate DisplayRig")
+                        .description("Leave a review on Microsoft Store.")
+                        .content(theme.button("rate-app", "Rate app", true, |_, _, cx| {
+                            cx.open_url(STORE_REVIEW_URL)
+                        })),
+                );
+        } else {
+            expander = expander.item(self.velopack_updates_item(theme, cx));
+        }
+
+        expander = expander.item(
+            fluent_gpui::SettingsCard::new("release-notes", "What's new")
+                .description("Read the release notes for this version.")
+                .action_icon(icon(ICON_OPEN_EXTERNAL, 13.))
+                .on_click(|_, _, cx| cx.open_url(RELEASE_NOTES_URL)),
+        );
+
+        div().w_full().child(expander)
+    }
+
+    fn velopack_updates_item(&self, theme: Theme, cx: &Context<Self>) -> fluent_gpui::SettingsCard {
+        #[cfg(feature = "visual-tests")]
+        let state = self
+            .preview_update_state
+            .as_ref()
+            .or_else(|| self.updates.as_ref().map(|updates| &updates.read(cx).state));
+        #[cfg(not(feature = "visual-tests"))]
         let state = self.updates.as_ref().map(|updates| &updates.read(cx).state);
         let can_restart = self.can_restart_for_update();
         let (title, detail, button): (&str, Option<SharedString>, _) = match state {
@@ -137,18 +197,7 @@ impl DisplayPanel {
                     .child(progress.light_theme(theme.light).with_accent(theme.accent)),
             );
         }
-        div().w_full().child(
-            fluent_gpui::SettingsExpander::new("about-settings", "DisplayRig")
-                .bitmap_header_icon(img(APP_ICON.clone()).size(px(20.)).flex_shrink_0())
-                .content(
-                    div()
-                        .text_color(theme.secondary)
-                        .child(concat!("Version ", env!("CARGO_PKG_VERSION"))),
-                )
-                .item(updates)
-                .light_theme(theme.light)
-                .default_expanded(true),
-        )
+        updates
     }
 
     fn can_restart_for_update(&self) -> bool {

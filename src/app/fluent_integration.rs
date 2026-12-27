@@ -368,16 +368,64 @@ pub(crate) fn smoke() {
                                 .update(cx, |_, w, cx| {
                                     capture_fixture(w, cx, name, "regular");
                                     if page == Page::Settings {
+                                        panel.update(cx, |p, cx| {
+                                            p.packaged = true;
+                                            cx.notify();
+                                        });
+                                        capture_fixture(w, cx, "Settings-Store-light", "regular");
+                                        panel.update(cx, |p, cx| {
+                                            p.theme_choice = ThemeChoice::Dark;
+                                            cx.notify();
+                                        });
+                                        w.draw(cx).clear(cx);
+                                    }
+                                })
+                                .unwrap()
+                        });
+                        if page == Page::Settings {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(120))
+                                .await;
+                            cx.update(|cx| {
+                                window
+                                    .update(cx, |_, w, cx| {
+                                        capture_fixture(w, cx, "Settings-Store-dark", "regular");
+                                        panel.update(cx, |p, cx| {
+                                            p.packaged = false;
+                                            p.preview_update_state =
+                                                Some(crate::updates::State::Current);
+                                            cx.notify();
+                                        });
+                                        capture_fixture(w, cx, "Settings-GitHub-dark", "regular");
+                                        panel.update(cx, |p, cx| {
+                                            p.preview_update_state = None;
+                                            cx.notify();
+                                        });
+                                        capture_fixture(w, cx, "Settings-Dev-dark", "regular");
+                                        panel.update(cx, |p, cx| {
+                                            p.theme_choice = ThemeChoice::Light;
+                                            cx.notify();
+                                        });
+                                        w.draw(cx).clear(cx);
+                                    })
+                                    .unwrap();
+                            });
+                            cx.background_executor()
+                                .timer(Duration::from_millis(120))
+                                .await;
+                            cx.update(|cx| {
+                                window
+                                    .update(cx, |_, w, cx| {
                                         let scroll = panel.read(cx).settings_scroll.scroll.clone();
                                         scroll.set_offset(gpui::point(
                                             px(0.),
                                             -scroll.max_offset().y,
                                         ));
                                         capture_fixture(w, cx, "Diagnostics", "regular");
-                                    }
-                                })
-                                .unwrap()
-                        });
+                                    })
+                                    .unwrap();
+                            });
+                        }
                     }
                 }
                 cx.update(|cx| {

@@ -46,6 +46,7 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                 }
             };
             let ui = Rc::new(RefCell::new(WindowManager {
+                packaged,
                 updates: if packaged { None } else { Updates::start(cx) },
                 ..WindowManager::default()
             }));
@@ -646,6 +647,7 @@ impl WindowManager {
                 })
                 .detach();
                 DisplayPanel {
+                    packaged: self.packaged,
                     updates: self.updates.clone(),
                     theme_choice: ThemeChoice::load(),
                     app_settings: AppSettings::load(),
