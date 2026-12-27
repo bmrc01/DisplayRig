@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use gpui::{
-    AnyWindowHandle, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Role, Window,
+    AnyWindowHandle, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Role, Window,
     WindowHandle, WindowId, div, prelude::*, px, size,
 };
 
@@ -40,30 +40,29 @@ pub(in crate::app) struct ProfileConfirmation {
     id: WindowId,
 }
 
-pub(in crate::app) fn open(
+pub(in crate::app) async fn open(
     name: String,
     panel: Entity<DisplayPanel>,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> anyhow::Result<WindowHandle<ProfileConfirmation>> {
-    open_with_visibility(name, panel, true, cx)
+    open_with_visibility(name, panel, true, cx).await
 }
 
-pub(in crate::app) fn open_with_visibility(
+pub(in crate::app) async fn open_with_visibility(
     name: String,
     panel: Entity<DisplayPanel>,
     show: bool,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> anyhow::Result<WindowHandle<ProfileConfirmation>> {
-    let handle = cx.open_window(
-        gpui::WindowOptions {
-            focus: show,
-            show,
-            ..profile_popup_options(size(px(WIDTH as f32), px(HEIGHT as f32)), cx)
-        },
-        |window, cx| {
+    let options = cx.update(|cx| gpui::WindowOptions {
+        focus: show,
+        show,
+        ..profile_popup_options(size(px(WIDTH as f32), px(HEIGHT as f32)), cx)
+    });
+    let handle = cx
+        .open_window(options, move |window, cx| {
             let id = window.window_handle().window_id();
             window.set_window_title("DisplayRig profile confirmation");
-            popover::apply_dwm_corners(window);
             panel.update(cx, |panel, cx| {
                 panel.confirmation_status =
                     Some((id, ConfirmationStatus::Working("Applying profile…")));
@@ -95,21 +94,24 @@ pub(in crate::app) fn open_with_visibility(
                     id,
                 }
             })
-        },
-    )?;
+        })
+        .await?;
     if show {
-        let offset = if cx.reduce_motion() { (0, 0) } else { (0, 25) };
-        let shifted = handle.update(cx, |popup, window, cx| -> anyhow::Result<bool> {
-            let shifted = offset != (0, 0) && move_native_by(window, offset).is_ok();
-            if let Err(error) = activate_profile_popup(window) {
-                popup.dismiss(window, cx);
-                return Err(error);
+        cx.update(|cx| -> anyhow::Result<()> {
+            let offset = if cx.reduce_motion() { (0, 0) } else { (0, 25) };
+            let shifted = handle.update(cx, |popup, window, cx| -> anyhow::Result<bool> {
+                let shifted = offset != (0, 0) && move_native_by(window, offset).is_ok();
+                if let Err(error) = activate_profile_popup(window) {
+                    popup.dismiss(window, cx);
+                    return Err(error);
+                }
+                Ok(shifted)
+            })??;
+            if shifted {
+                animate_from_offset(AnyWindowHandle::from(handle), offset, cx);
             }
-            Ok(shifted)
-        })??;
-        if shifted {
-            animate_from_offset(AnyWindowHandle::from(handle), offset, cx);
-        }
+            Ok(())
+        })?;
     }
     Ok(handle)
 }
@@ -213,9 +215,8 @@ impl Render for ProfileConfirmation {
             return div().into_any_element();
         };
         let theme = Theme::for_window(window, panel.theme_choice);
-        self.chrome.sync(window, theme.light);
+        let surface = self.chrome.sync(window, theme.light);
         let tokens = PopoverTokens::for_theme(theme.light);
-        let surface = self.chrome.surface_color(theme.light);
         let pending = panel
             .pending
             .as_ref()
@@ -352,7 +353,7 @@ impl Render for ProfileConfirmation {
                 )
         };
 
-        popover::shell("tray-profile-confirmation", theme, surface, tokens)
+        popover::shell("tray-profile-confirmation", theme, surface)
             .role(Role::Dialog)
             .aria_label(title)
             .track_focus(&self.focus)
@@ -517,16 +518,29 @@ mod tests {
             .expect("an active monitor");
         gpui_platform::application().run(move |cx| {
             let panel = cx.new(|_| DisplayPanel::default());
-            let popup = open_with_visibility("Fixture".into(), panel.clone(), false, cx).unwrap();
-            // Simulate a stale physical size left by the previous display.
-            popup.update(cx, |_, window, _| window.resize(size(px(200.), px(120.)))).unwrap();
-            let id = AnyWindowHandle::from(popup).window_id();
-            let target_layout = crate::displays::preview_displays()
-                .into_iter().take(1).map(|d| (d.id, d.settings)).collect();
-            let mut fixture = crate::displays::fixture_preview(&target_layout).unwrap().unwrap();
-            fixture.confirmation_position = Some(position);
-            panel.update(cx, |panel, cx| panel.start_confirmation(fixture, Some(id), cx));
             cx.spawn(async move |cx| {
+                let popup = open_with_visibility("Fixture".into(), panel.clone(), false, cx)
+                    .await
+                    .unwrap();
+                cx.update(|cx| {
+                    // Simulate a stale physical size left by the previous display.
+                    popup
+                        .update(cx, |_, window, _| window.resize(size(px(200.), px(120.))))
+                        .unwrap();
+                    let id = AnyWindowHandle::from(popup).window_id();
+                    let target_layout = crate::displays::preview_displays()
+                        .into_iter()
+                        .take(1)
+                        .map(|d| (d.id, d.settings))
+                        .collect();
+                    let mut fixture = crate::displays::fixture_preview(&target_layout)
+                        .unwrap()
+                        .unwrap();
+                    fixture.confirmation_position = Some(position);
+                    panel.update(cx, |panel, cx| {
+                        panel.start_confirmation(fixture, Some(id), cx)
+                    });
+                });
                 cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
                 cx.update(|cx| {
                 popup.update(cx, |_, window, _| {

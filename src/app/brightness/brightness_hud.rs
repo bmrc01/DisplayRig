@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, DisplayId, Div, Entity, FontWeight, Pixels, Role, Size,
-    Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, div, point, prelude::*, px, size,
+    AnyWindowHandle, App, Bounds, Context, DisplayId, Div, Entity, Pixels, Role, Size, Task,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div,
+    point, prelude::*, px, size,
 };
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
@@ -25,14 +25,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::stepped_level;
 use crate::app::components::popover::{
     self, FLUENT_ENTRANCE_DURATION, FLUENT_EXIT_DURATION, PopoverBackdrop, PopoverChrome,
-    PopoverTokens, apply_dwm_corners, fluent_accelerate, fluent_decelerate, move_native_by,
-    notify_nc_active, wait_for_frame,
+    fluent_accelerate, fluent_decelerate, move_native_by, notify_nc_active, wait_for_frame,
 };
 use crate::app::theme::{ICON_BRIGHTNESS, Theme, icon};
 use crate::app::{BrightnessTarget, DisplayPanel, native_window};
 
-const SINGLE_WIDTH: f32 = 236.;
-const SINGLE_HEIGHT: f32 = 52.;
+// Hardware flyout including the one-pixel stroke on each side.
+const SINGLE_WIDTH: f32 = 194.;
+const SINGLE_HEIGHT: f32 = 49.;
 const MULTI_WIDTH: f32 = 276.;
 const MULTI_PADDING_Y: f32 = 12.;
 const MULTI_ROW_HEIGHT: f32 = 34.;
@@ -40,7 +40,6 @@ const MULTI_ROW_GAP: f32 = 10.;
 const MAX_MULTI_ROWS: usize = 6;
 const BOTTOM_MARGIN: f32 = 24.;
 const SIDE_MARGIN: f32 = 8.;
-const BAR_HEIGHT: f32 = 4.;
 const SLIDE_DISTANCE: f32 = 32.;
 const ENTRANCE_DURATION: Duration = FLUENT_ENTRANCE_DURATION;
 const EXIT_DURATION: Duration = FLUENT_EXIT_DURATION;
@@ -186,11 +185,6 @@ fn is_loading(panel: &DisplayPanel, entries_empty: bool) -> bool {
     entries_empty && (panel.busy || panel.refresh_in_flight || !panel.snapshot_loaded)
 }
 
-#[cfg(test)]
-fn hud_surface_color(light: bool, acrylic: bool) -> gpui::Rgba {
-    popover::surface_color(PopoverBackdrop::InactiveAcrylic, light, acrylic)
-}
-
 fn slide_offset_for_scale(scale: f32, reduce_motion: bool) -> (i32, i32) {
     if reduce_motion {
         (0, 0)
@@ -199,71 +193,79 @@ fn slide_offset_for_scale(scale: f32, reduce_motion: bool) -> (i32, i32) {
     }
 }
 
-pub(in crate::app) fn show(
+pub(in crate::app) async fn show(
     controls: Entity<DisplayPanel>,
     cached: Option<WindowHandle<BrightnessHud>>,
     visible: Rc<Cell<bool>>,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> Result<WindowHandle<BrightnessHud>> {
-    let panel = controls.read(cx);
-    let entries = hud_entries(panel);
-    let loading = is_loading(panel, entries.is_empty());
-    let desired = hud_size(entries.len());
-    let target_display = active_monitor_id();
-    let target = placement_for_display(target_display, desired, cx);
+    let (loading, target, reused) = cx.update(|cx| -> Result<_> {
+        let panel = controls.read(cx);
+        let entries = hud_entries(panel);
+        let loading = is_loading(panel, entries.is_empty());
+        let desired = hud_size(entries.len());
+        let target_display = active_monitor_id();
+        let target = placement_for_display(target_display, desired, cx);
 
-    if let Some(handle) = cached {
-        let can_reuse = handle
-            .update(cx, |hud, _, _| {
-                hud.placement
-                    .as_ref()
-                    .is_some_and(|current| current.same_monitor(target.display))
-            })
-            .unwrap_or(false);
-        if can_reuse {
-            let entrance = handle.update(cx, |hud, window, cx| -> Result<_> {
-                hud.was_loading = loading;
-                hud.chrome.invalidate();
-                let was_visible = hud.visible.get();
-                let was_exiting = hud.exiting;
-                hud.exiting = false;
-                if was_exiting {
-                    // Interrupt the slide-out and glide back up from the current offset.
-                    hud.motion_gen = hud.motion_gen.wrapping_add(1);
-                    let resume_offset = hud.slide_offset;
-                    hud.kept_visible(window, cx);
-                    cx.notify();
-                    return Ok((hud.motion_gen, resume_offset, false));
-                }
-                hud.sync_bounds(&target, window);
-                let started_offset = if !was_visible {
-                    hud.stop_motion(window);
-                    let offset = slide_offset_for_scale(target.scale, cx.reduce_motion());
-                    if offset != (0, 0) && move_native_by(window, offset).is_ok() {
-                        hud.slide_offset = offset;
-                        offset
+        if let Some(handle) = cached {
+            let can_reuse = handle
+                .update(cx, |hud, _, _| {
+                    hud.placement
+                        .as_ref()
+                        .is_some_and(|current| current.same_monitor(target.display))
+                })
+                .unwrap_or(false);
+            if can_reuse {
+                let entrance = handle.update(cx, |hud, window, cx| -> Result<_> {
+                    hud.was_loading = loading;
+                    let was_visible = hud.visible.get();
+                    if !was_visible {
+                        hud.chrome.invalidate();
+                    }
+                    let was_exiting = hud.exiting;
+                    hud.exiting = false;
+                    if was_exiting {
+                        // Interrupt the slide-out and glide back up from the current offset.
+                        hud.motion_gen = hud.motion_gen.wrapping_add(1);
+                        let resume_offset = hud.slide_offset;
+                        hud.kept_visible(window, cx);
+                        cx.notify();
+                        return Ok((hud.motion_gen, resume_offset, false));
+                    }
+                    hud.sync_bounds(&target, window);
+                    let started_offset = if !was_visible {
+                        hud.stop_motion(window);
+                        let offset = slide_offset_for_scale(target.scale, cx.reduce_motion());
+                        if offset != (0, 0) && move_native_by(window, offset).is_ok() {
+                            hud.slide_offset = offset;
+                            offset
+                        } else {
+                            (0, 0)
+                        }
                     } else {
                         (0, 0)
+                    };
+                    if !was_visible {
+                        show_no_activate(window)?;
                     }
-                } else {
-                    (0, 0)
-                };
-                if !was_visible {
-                    show_no_activate(window)?;
+                    hud.kept_visible(window, cx);
+                    cx.notify();
+                    Ok((hud.motion_gen, started_offset, false))
+                })??;
+                if entrance.1 != (0, 0) {
+                    animate_slide_in(handle, entrance.0, entrance.1, entrance.2, cx);
                 }
-                hud.kept_visible(window, cx);
-                cx.notify();
-                Ok((hud.motion_gen, started_offset, false))
-            })??;
-            if entrance.1 != (0, 0) {
-                animate_slide_in(handle, entrance.0, entrance.1, entrance.2, cx);
+                return Ok((loading, target, Some(handle)));
             }
-            return Ok(handle);
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
         }
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
+        Ok((loading, target, None))
+    })?;
+    if let Some(handle) = reused {
+        return Ok(handle);
     }
 
-    let offset = slide_offset_for_scale(target.scale, cx.reduce_motion());
+    let offset = cx.update(|cx| slide_offset_for_scale(target.scale, cx.reduce_motion()));
     let entering = Bounds::new(
         point(
             target.bounds.origin.x + px(offset.0 as f32 / target.scale),
@@ -280,17 +282,21 @@ pub(in crate::app) fn show(
         loading,
         true,
         cx,
-    )?;
-    let generation = handle.update(cx, |hud, window, cx| -> Result<u64> {
-        apply_hud_styles(window)?;
-        notify_nc_active(window);
-        hud.slide_offset = offset;
-        hud.kept_visible(window, cx);
-        Ok(hud.motion_gen)
-    })??;
-    if offset != (0, 0) {
-        animate_slide_in(handle, generation, offset, false, cx);
-    }
+    )
+    .await?;
+    cx.update(|cx| -> Result<()> {
+        let generation = handle.update(cx, |hud, window, cx| -> Result<u64> {
+            apply_hud_styles(window)?;
+            notify_nc_active(window);
+            hud.slide_offset = offset;
+            hud.kept_visible(window, cx);
+            Ok(hud.motion_gen)
+        })??;
+        if offset != (0, 0) {
+            animate_slide_in(handle, generation, offset, false, cx);
+        }
+        Ok(())
+    })?;
     Ok(handle)
 }
 
@@ -303,7 +309,7 @@ pub(in crate::app) fn hide(handle: WindowHandle<BrightnessHud>, cx: &mut App) ->
     clippy::too_many_arguments,
     reason = "native HUD window creation keeps placement, backdrop, visibility, and preview options explicit"
 )]
-fn open_window(
+async fn open_window(
     initial_bounds: Bounds<Pixels>,
     placement: HudPlacement,
     controls: Entity<DisplayPanel>,
@@ -311,18 +317,16 @@ fn open_window(
     visible: Rc<Cell<bool>>,
     was_loading: bool,
     show: bool,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> Result<WindowHandle<BrightnessHud>> {
     let display_id = placement.display;
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(initial_bounds)),
             titlebar: None,
-            kind: if mock {
-                WindowKind::Normal
-            } else {
-                WindowKind::PopUp
-            },
+            // A normal preview window would add the system accent frame
+            // around the flyout stroke and change the captured geometry.
+            kind: WindowKind::PopUp,
             show,
             focus: mock,
             display_id,
@@ -332,9 +336,8 @@ fn open_window(
             is_movable: false,
             ..Default::default()
         },
-        |window, cx| {
+        move |window, cx| {
             window.set_window_title("DisplayRig brightness indicator");
-            apply_dwm_corners(window);
             cx.new(|cx| {
                 cx.observe_in(
                     &controls,
@@ -387,16 +390,19 @@ fn open_window(
             })
         },
     )
+    .await
 }
 
 #[cfg(feature = "visual-tests")]
-pub(in crate::app) fn open_hidden_fixture(
+pub(in crate::app) async fn open_hidden_fixture(
     controls: Entity<DisplayPanel>,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> WindowHandle<BrightnessHud> {
-    let entries = hud_entries(controls.read(cx));
-    let desired = hud_size(entries.len());
-    let placement = placement_for_display(active_monitor_id(), desired, cx);
+    let placement = cx.update(|cx| {
+        let entries = hud_entries(controls.read(cx));
+        let desired = hud_size(entries.len());
+        placement_for_display(active_monitor_id(), desired, cx)
+    });
     open_window(
         placement.bounds,
         placement,
@@ -407,6 +413,7 @@ pub(in crate::app) fn open_hidden_fixture(
         false,
         cx,
     )
+    .await
     .expect("create hidden brightness HUD capture window")
 }
 
@@ -423,25 +430,29 @@ pub(crate) fn preview(monitors: Option<usize>) {
         let entries = hud_entries(controls.read(cx));
         let desired = hud_size(entries.len());
         let placement = placement_for_display(active_monitor_id(), desired, cx);
-        let handle = open_window(
-            placement.bounds,
-            placement,
-            controls,
-            true,
-            Rc::new(Cell::new(true)),
-            false,
-            true,
-            cx,
-        )
-        .expect("open brightness HUD preview");
-        let _ = handle.update(cx, |_, window, _| {
-            if let Ok(hwnd) = native_window(window) {
-                // SAFETY: Isolated preview window owned by GPUI.
-                unsafe {
-                    let _ = ShowWindow(hwnd, SW_SHOW);
+        cx.spawn(async move |cx| {
+            let handle = open_window(
+                placement.bounds,
+                placement,
+                controls,
+                true,
+                Rc::new(Cell::new(true)),
+                false,
+                true,
+                cx,
+            )
+            .await
+            .expect("open brightness HUD preview");
+            let _ = handle.update(cx, |_, window, _| {
+                if let Ok(hwnd) = native_window(window) {
+                    // SAFETY: Isolated preview window owned by GPUI.
+                    unsafe {
+                        let _ = ShowWindow(hwnd, SW_SHOW);
+                    }
                 }
-            }
-        });
+            });
+        })
+        .detach();
     });
 }
 
@@ -690,68 +701,48 @@ fn hide_native(window: &Window) -> Result<()> {
     Ok(())
 }
 
-fn level_bar(level: u32, theme: Theme, tokens: PopoverTokens) -> Div {
-    let fraction = (level.min(100) as f32) / 100.;
-    div()
-        .relative()
-        .w_full()
-        .h(px(BAR_HEIGHT))
-        .rounded_full()
-        .bg(tokens.track_bg)
-        .overflow_hidden()
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .h_full()
-                .w(gpui::relative(fraction))
-                .rounded_full()
-                .bg(theme.accent),
-        )
+fn level_bar(level: u32, theme: Theme) -> Div {
+    fluent_gpui::Slider::level_bar(level as f32 / 100., theme.light, theme.accent)
 }
 
 impl Render for BrightnessHud {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = self.controls.read(cx);
         let theme = Theme::for_window(window, panel.theme_choice);
-        self.chrome.sync(window, theme.light);
-        let tokens = PopoverTokens::for_theme(theme.light);
-        let surface = self.chrome.surface_color(theme.light);
+        let surface = self.chrome.sync(window, theme.light);
         let entries = hud_entries(panel);
         let loading = is_loading(panel, entries.is_empty());
 
-        let container = popover::shell("brightness-hud", theme, surface, tokens)
+        let container = popover::shell("brightness-hud", theme, surface)
             .role(Role::Status)
             .justify_center();
 
         match entries.as_slice() {
             [(_, name, level)] => container
                 .aria_label(format!("{name} brightness {level}%"))
-                .px_4()
+                .pl(px(12.))
+                .pr(px(6.))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_3()
+                        .child(icon(ICON_BRIGHTNESS, 16.).w(px(16.)))
                         .child(
                             div()
-                                .text_color(theme.secondary)
-                                .child(icon(ICON_BRIGHTNESS, 16.)),
-                        )
-                        .child(
-                            div()
+                                .ml(px(14.))
+                                .mr(px(6.))
                                 .flex_1()
                                 .min_w_0()
-                                .child(level_bar(*level, theme, tokens)),
+                                .child(level_bar(*level, theme)),
                         )
                         .child(
                             div()
-                                .w(px(34.))
+                                // Keep the same center for 0–100 at fractional DPI.
+                                .w(px(28.))
                                 .flex_shrink_0()
-                                .text_right()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(format!("{level}%")),
+                                .text_center()
+                                .whitespace_nowrap()
+                                .child(level.to_string()),
                         ),
                 ),
             [] if loading => container.aria_label("Reading brightness").px_4().child(
@@ -759,11 +750,7 @@ impl Render for BrightnessHud {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(
-                        div()
-                            .text_color(theme.secondary)
-                            .child(icon(ICON_BRIGHTNESS, 16.)),
-                    )
+                    .child(icon(ICON_BRIGHTNESS, 16.))
                     .child(
                         div().flex_1().min_w_0().child(
                             fluent_gpui::ProgressBar::indeterminate(
@@ -775,18 +762,23 @@ impl Render for BrightnessHud {
                         ),
                     ),
             ),
-            [] => container.aria_label("Brightness unavailable").px_4().child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_color(theme.secondary)
-                            .child(icon(ICON_BRIGHTNESS, 16.)),
-                    )
-                    .child(theme.muted().truncate().child("Brightness unavailable")),
-            ),
+            [] => container
+                .aria_label("Brightness unavailable")
+                .px(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(icon(ICON_BRIGHTNESS, 16.))
+                        .child(
+                            theme
+                                .muted()
+                                .text_size(px(12.))
+                                .truncate()
+                                .child("Brightness unavailable"),
+                        ),
+                ),
             many => {
                 let shown = &many[..many.len().min(MAX_MULTI_ROWS)];
                 container
@@ -807,11 +799,7 @@ impl Render for BrightnessHud {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(
-                                        div()
-                                            .text_color(theme.secondary)
-                                            .child(icon(ICON_BRIGHTNESS, 14.)),
-                                    )
+                                    .child(icon(ICON_BRIGHTNESS, 14.))
                                     .child(
                                         div()
                                             .flex_1()
@@ -819,7 +807,6 @@ impl Render for BrightnessHud {
                                             .truncate()
                                             .text_size(px(12.))
                                             .line_height(px(16.))
-                                            .font_weight(FontWeight::SEMIBOLD)
                                             .child(name.clone()),
                                     )
                                     .child(
@@ -829,12 +816,10 @@ impl Render for BrightnessHud {
                                             .text_right()
                                             .text_size(px(12.))
                                             .line_height(px(16.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.secondary)
                                             .child(format!("{level}%")),
                                     ),
                             )
-                            .child(level_bar(*level, theme, tokens))
+                            .child(level_bar(*level, theme))
                     }))
             }
         }
@@ -895,11 +880,9 @@ mod tests {
     }
 
     #[test]
-    fn acrylic_surface_is_translucent_and_fallback_is_opaque() {
-        assert!(hud_surface_color(false, true).a < 1.0);
-        assert!(hud_surface_color(true, true).a < 1.0);
-        assert_eq!(hud_surface_color(false, false).a, 1.0);
-        assert_eq!(hud_surface_color(true, false).a, 1.0);
+    fn single_monitor_matches_hardware_flyout_geometry() {
+        assert_eq!(hud_size(1), size(px(194.), px(49.)));
+        assert_eq!(hud_size(2), size(px(276.), px(104.)));
     }
 
     #[test]

@@ -2,13 +2,15 @@
 use super::*;
 
 #[cfg(feature = "visual-tests")]
-pub(in crate::app) fn open_hidden_fixture(
+pub(in crate::app) async fn open_hidden_fixture(
     controls: Entity<DisplayPanel>,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> WindowHandle<TrayBrightness> {
     let (send, _) = async_channel::unbounded();
-    let desired = controls.read(cx).tray_height();
-    let bounds = Bounds::centered(None, size(px(WIDTH), desired), cx);
+    let bounds = cx.update(|cx| {
+        let desired = controls.read(cx).tray_height();
+        Bounds::centered(None, size(px(WIDTH), desired), cx)
+    });
     cx.open_window(
         WindowOptions {
             show: false,
@@ -17,8 +19,7 @@ pub(in crate::app) fn open_hidden_fixture(
             window_background: WindowBackgroundAppearance::Transparent,
             ..Default::default()
         },
-        |window, cx| {
-            popover::apply_dwm_corners(window);
+        move |_, cx| {
             cx.new(|cx| TrayBrightness {
                 controls,
                 focus: cx.focus_handle(),
@@ -34,14 +35,18 @@ pub(in crate::app) fn open_hidden_fixture(
             })
         },
     )
+    .await
     .expect("create hidden popover capture window")
 }
 
 #[cfg(debug_assertions)]
-pub(crate) fn draw_hidden_fixture(cx: &mut App) {
-    let panel = cx.new(|_| DisplayPanel::preview_panel());
+pub(crate) async fn draw_hidden_fixture(cx: &mut gpui::AsyncApp) {
+    let (panel, bounds) = cx.update(|cx| {
+        let panel = cx.new(|_| DisplayPanel::preview_panel());
+        let bounds = Bounds::centered(None, size(px(WIDTH), height(2)), cx);
+        (panel, bounds)
+    });
     let (send, _) = async_channel::unbounded();
-    let bounds = Bounds::centered(None, size(px(WIDTH), height(2)), cx);
     let open_started = std::time::Instant::now();
     let window = cx
         .open_window(
@@ -51,7 +56,7 @@ pub(crate) fn draw_hidden_fixture(cx: &mut App) {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |_, cx| {
+            move |_, cx| {
                 cx.new(|cx| TrayBrightness {
                     controls: panel,
                     focus: cx.focus_handle(),
@@ -67,6 +72,7 @@ pub(crate) fn draw_hidden_fixture(cx: &mut App) {
                 })
             },
         )
+        .await
         .expect("create hidden popover fixture");
     let open_elapsed = open_started.elapsed();
     let draw_started = std::time::Instant::now();
@@ -107,15 +113,15 @@ pub(crate) fn frame_benchmark() {
                 .await
                 .expect("initialize renderer");
                 let renderer = start.elapsed() - headless;
-                cx.update(|cx| benchmark_draws(cx, entered, headless, renderer));
+                benchmark_draws(cx, entered, headless, renderer).await;
             })
             .detach();
         });
 }
 
 #[cfg(any(debug_assertions, test))]
-fn benchmark_draws(
-    cx: &mut App,
+async fn benchmark_draws(
+    cx: &mut gpui::AsyncApp,
     entered: u128,
     headless: std::time::Duration,
     renderer: std::time::Duration,
@@ -144,6 +150,7 @@ fn benchmark_draws(
         None,
         cx,
     )
+    .await
     .expect("create cold hidden popover benchmark window");
     let cold_create = cold_started.elapsed();
     let cold_draw_started = std::time::Instant::now();
@@ -172,6 +179,7 @@ fn benchmark_draws(
         None,
         cx,
     )
+    .await
     .expect("reuse exact-placement hidden popover window");
     let lookup = reused_started.elapsed();
     assert_eq!(
@@ -205,11 +213,8 @@ fn benchmark_draws(
     eprintln!(
         "popover warm benchmark (fixture, hidden, no monitor/power I/O): cold create {cold_create:?}, cold draw {cold_draw:?}, exact-key reuse {lookup:?}, reused draw {reused_draw:?}"
     );
-    cx.spawn(async move |cx| {
-        cx.background_executor()
-            .timer(std::time::Duration::from_millis(150))
-            .await;
-        cx.update(|cx| cx.quit());
-    })
-    .detach();
+    cx.background_executor()
+        .timer(std::time::Duration::from_millis(150))
+        .await;
+    cx.update(|cx| cx.quit());
 }

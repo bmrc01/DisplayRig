@@ -345,7 +345,7 @@ fn menu_placement(
     clippy::too_many_arguments,
     reason = "tray menu opening keeps snapshot, cache, and placement inputs explicit"
 )]
-pub(in crate::app) fn open(
+pub(in crate::app) async fn open(
     anchor: Rect,
     profiles: Option<&Profiles>,
     state: Option<&displays::ProfileState>,
@@ -353,30 +353,26 @@ pub(in crate::app) fn open(
     send: Sender<Command>,
     cached: Option<(WindowHandle<TrayMenu>, PlacementKey)>,
     visible: Rc<Cell<bool>>,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> anyhow::Result<(WindowHandle<TrayMenu>, PlacementKey)> {
     let entries = build_entries(profiles, state);
     let desired_height = menu_height(&entries);
-    let (display_id, bounds, offset, scale) = menu_placement(anchor, desired_height, cx);
+    let (display_id, bounds, offset, scale) =
+        cx.update(|cx| menu_placement(anchor, desired_height, cx));
     let key = placement_key(anchor, display_id, bounds);
 
-    let (handle, created) = if let Some((handle, old_key)) = cached {
-        if old_key == key && handle.update(cx, |_, _, _| ()).is_ok() {
-            (handle, false)
-        } else {
+    let reused = cx.update(|cx| {
+        if let Some((handle, old_key)) = cached {
+            if old_key == key && handle.update(cx, |_, _, _| ()).is_ok() {
+                return Some(handle);
+            }
             let _ = handle.update(cx, |_, window, _| window.remove_window());
-            let entering = Bounds::new(
-                point(
-                    bounds.origin.x + px(offset.0 as f32 / scale),
-                    bounds.origin.y + px(offset.1 as f32 / scale),
-                ),
-                bounds.size,
-            );
-            (
-                create_window(entering, display_id, theme, send, visible.clone(), cx)?,
-                true,
-            )
         }
+        None
+    });
+
+    let (handle, created) = if let Some(handle) = reused {
+        (handle, false)
     } else {
         let entering = Bounds::new(
             point(
@@ -386,43 +382,46 @@ pub(in crate::app) fn open(
             bounds.size,
         );
         (
-            create_window(entering, display_id, theme, send, visible.clone(), cx)?,
+            create_window(entering, display_id, theme, send, visible.clone(), cx).await?,
             true,
         )
     };
 
-    let (generation, start_offset) =
-        handle.update(cx, |menu, window, cx| -> anyhow::Result<_> {
-            menu.entries = entries;
-            menu.cursor = None;
-            menu.scroll.set_offset(point(px(0.), px(0.)));
-            if menu.theme != theme {
-                menu.theme = theme;
-                menu.chrome.invalidate();
-            }
-            menu.stop_entrance(window);
-            if created || move_native_by(window, offset).is_ok() {
-                menu.entrance.1 = offset;
-            }
-            show_and_focus_native(window)?;
-            menu.kept_visible();
-            menu.focus.focus(window, cx);
-            cx.notify();
-            Ok(menu.entrance)
-        })??;
-    if start_offset != (0, 0) {
-        animate_entrance(handle, generation, start_offset, cx);
-    }
+    cx.update(|cx| -> anyhow::Result<()> {
+        let (generation, start_offset) =
+            handle.update(cx, |menu, window, cx| -> anyhow::Result<_> {
+                menu.entries = entries;
+                menu.cursor = None;
+                menu.scroll.set_offset(point(px(0.), px(0.)));
+                if menu.theme != theme {
+                    menu.theme = theme;
+                    menu.chrome.invalidate();
+                }
+                menu.stop_entrance(window);
+                if created || move_native_by(window, offset).is_ok() {
+                    menu.entrance.1 = offset;
+                }
+                show_and_focus_native(window)?;
+                menu.kept_visible();
+                menu.focus.focus(window, cx);
+                cx.notify();
+                Ok(menu.entrance)
+            })??;
+        if start_offset != (0, 0) {
+            animate_entrance(handle, generation, start_offset, cx);
+        }
+        Ok(())
+    })?;
     Ok((handle, key))
 }
 
-fn create_window(
+async fn create_window(
     bounds: Bounds<Pixels>,
     display_id: Option<DisplayId>,
     theme: ThemeChoice,
     send: Sender<Command>,
     visible: Rc<Cell<bool>>,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> anyhow::Result<WindowHandle<TrayMenu>> {
     cx.open_window(
         WindowOptions {
@@ -438,9 +437,8 @@ fn create_window(
             is_movable: false,
             ..Default::default()
         },
-        |window, cx| {
+        move |window, cx| {
             window.set_window_title("DisplayRig menu");
-            popover::apply_dwm_corners(window);
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 cx.observe_window_appearance(window, |menu: &mut TrayMenu, _, cx| {
@@ -469,6 +467,7 @@ fn create_window(
             })
         },
     )
+    .await
 }
 
 pub(in crate::app) fn hide(handle: WindowHandle<TrayMenu>, cx: &mut App) -> anyhow::Result<()> {
@@ -614,16 +613,15 @@ impl TrayMenu {
 impl Render for TrayMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_window(window, self.theme);
-        self.chrome.sync(window, theme.light);
+        let surface = self.chrome.sync(window, theme.light);
         let tokens = PopoverTokens::for_theme(theme.light);
-        let surface = self.chrome.surface_color(theme.light);
         let (hover_bg, pressed_bg, disabled_text) = if theme.light {
             (rgba(0x00000009), rgba(0x00000006), rgba(0x0000005c))
         } else {
             (rgba(0xffffff0f), rgba(0xffffff0a), rgba(0xffffff5d))
         };
 
-        popover::shell("tray-menu", theme, surface, tokens)
+        popover::shell("tray-menu", theme, surface)
             .role(Role::Menu)
             .aria_label("DisplayRig")
             .track_focus(&self.focus)

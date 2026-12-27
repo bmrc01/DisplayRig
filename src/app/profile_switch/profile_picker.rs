@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use gpui::{
-    AnyWindowHandle, App, Context, FocusHandle, FontWeight, KeyDownEvent, Window, WindowHandle,
-    div, prelude::*, px, size,
+    AnyWindowHandle, Context, FocusHandle, FontWeight, KeyDownEvent, Window, WindowHandle, div,
+    prelude::*, px, size,
 };
 
 use crate::app::Command;
@@ -114,25 +114,25 @@ impl Choices {
     }
 }
 
-pub(in crate::app) fn open(
+pub(in crate::app) async fn open(
     profiles: impl IntoIterator<Item = (String, Layout)>,
     state: Option<&crate::displays::ProfileState>,
     chord: Option<Chord>,
     theme: ThemeChoice,
     send: Sender<Command>,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> anyhow::Result<WindowHandle<ProfilePicker>> {
-    open_with_visibility(profiles, state, chord, theme, send, true, cx)
+    open_with_visibility(profiles, state, chord, theme, send, true, cx).await
 }
 
-pub(in crate::app) fn open_with_visibility(
+pub(in crate::app) async fn open_with_visibility(
     profiles: impl IntoIterator<Item = (String, Layout)>,
     state: Option<&crate::displays::ProfileState>,
     chord: Option<Chord>,
     theme: ThemeChoice,
     send: Sender<Command>,
     show: bool,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> anyhow::Result<WindowHandle<ProfilePicker>> {
     let mut choices = Choices::new(profiles, state.map(|s| &s.active));
     if let Some(state) = state {
@@ -145,15 +145,14 @@ pub(in crate::app) fn open_with_visibility(
         + BODY_PADDING_BOTTOM
         + 2.
         + footer;
-    let handle = cx.open_window(
-        gpui::WindowOptions {
-            focus: show,
-            show,
-            ..profile_popup_options(size(px(WIDTH), px(height)), cx)
-        },
-        |window, cx| {
+    let options = cx.update(|cx| gpui::WindowOptions {
+        focus: show,
+        show,
+        ..profile_popup_options(size(px(WIDTH), px(height)), cx)
+    });
+    let handle = cx
+        .open_window(options, move |window, cx| {
             window.set_window_title("DisplayRig profile picker");
-            popover::apply_dwm_corners(window);
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
@@ -184,39 +183,42 @@ pub(in crate::app) fn open_with_visibility(
                     send,
                 }
             })
-        },
-    )?;
-    if show {
-        let offset = if cx.reduce_motion() { (0, 0) } else { (0, 25) };
-        let shifted = handle.update(cx, |_, window, _| -> anyhow::Result<bool> {
-            let shifted = offset != (0, 0) && move_native_by(window, offset).is_ok();
-            activate_profile_popup(window)?;
-            Ok(shifted)
-        })??;
-        if shifted {
-            animate_from_offset(AnyWindowHandle::from(handle), offset, cx);
-        }
-    }
-    if show
-        && has_profiles
-        && let Some(chord) = chord
-    {
-        cx.spawn(async move |cx| {
-            while chord.modifiers_held() {
-                cx.background_executor().timer(RELEASE_POLL_INTERVAL).await;
-                if handle
-                    .read_with(cx, |picker, _| picker.choices.finished)
-                    .unwrap_or(true)
-                {
-                    return;
-                }
-            }
-            let _ = handle.update(cx, |picker, window, _| {
-                picker.apply(picker.choices.selected, window);
-            });
         })
-        .detach();
-    }
+        .await?;
+    cx.update(|cx| -> anyhow::Result<()> {
+        if show {
+            let offset = if cx.reduce_motion() { (0, 0) } else { (0, 25) };
+            let shifted = handle.update(cx, |_, window, _| -> anyhow::Result<bool> {
+                let shifted = offset != (0, 0) && move_native_by(window, offset).is_ok();
+                activate_profile_popup(window)?;
+                Ok(shifted)
+            })??;
+            if shifted {
+                animate_from_offset(AnyWindowHandle::from(handle), offset, cx);
+            }
+        }
+        if show
+            && has_profiles
+            && let Some(chord) = chord
+        {
+            cx.spawn(async move |cx| {
+                while chord.modifiers_held() {
+                    cx.background_executor().timer(RELEASE_POLL_INTERVAL).await;
+                    if handle
+                        .read_with(cx, |picker, _| picker.choices.finished)
+                        .unwrap_or(true)
+                    {
+                        return;
+                    }
+                }
+                let _ = handle.update(cx, |picker, window, _| {
+                    picker.apply(picker.choices.selected, window);
+                });
+            })
+            .detach();
+        }
+        Ok(())
+    })?;
     Ok(handle)
 }
 
@@ -235,9 +237,8 @@ impl ProfilePicker {
 impl Render for ProfilePicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_window(window, self.theme);
-        self.chrome.sync(window, theme.light);
+        let surface = self.chrome.sync(window, theme.light);
         let tokens = PopoverTokens::for_theme(theme.light);
-        let surface = self.chrome.surface_color(theme.light);
         let weak = cx.entity().downgrade();
         let mut list = fluent_gpui::ListView::new(
             "profile-picker-list",
@@ -300,7 +301,7 @@ impl Render for ProfilePicker {
                     .child(key_hint("Esc".into(), "Cancel"))
             },
         );
-        popover::shell("profile-picker", theme, surface, tokens)
+        popover::shell("profile-picker", theme, surface)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|picker, event: &KeyDownEvent, window, cx| {
                 let last = picker.choices.rows.len().saturating_sub(1);

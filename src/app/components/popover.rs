@@ -2,14 +2,11 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use fluent_gpui::{MaterialSurface, SystemMaterial};
 use gpui::{
     AnyWindowHandle, App, Div, ElementId, Rgba, Stateful, Window, div, prelude::*, px, rgba,
 };
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{
-    DWM_WINDOW_CORNER_PREFERENCE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-    DwmSetWindowAttribute,
-};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, GWLP_WNDPROC, GetPropW, GetWindowLongPtrW, GetWindowRect,
     RemovePropW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetPropW,
@@ -37,12 +34,10 @@ pub(in crate::app) enum PopoverBackdrop {
 
 #[derive(Clone, Copy, Debug)]
 pub(in crate::app) struct PopoverTokens {
-    pub border: Rgba,
     pub divider: Rgba,
     pub card_bg: Rgba,
     pub card_border: Rgba,
     pub footer_bg: Rgba,
-    pub track_bg: Rgba,
     pub badge_bg: Rgba,
 }
 
@@ -50,22 +45,18 @@ impl PopoverTokens {
     pub(in crate::app) fn for_theme(light: bool) -> Self {
         if light {
             Self {
-                border: rgba(0x00000018),
                 divider: rgba(0x00000012),
                 card_bg: rgba(0xffffffb8),
                 card_border: rgba(0x0000000f),
                 footer_bg: rgba(0x00000009),
-                track_bg: rgba(0x00000024),
                 badge_bg: rgba(0x0000000c),
             }
         } else {
             Self {
-                border: rgba(0xffffff1a),
                 divider: rgba(0xffffff14),
                 card_bg: rgba(0xffffff0b),
                 card_border: rgba(0xffffff12),
                 footer_bg: rgba(0x00000028),
-                track_bg: rgba(0xffffff26),
                 badge_bg: rgba(0xffffff12),
             }
         }
@@ -74,57 +65,38 @@ impl PopoverTokens {
 
 pub(in crate::app) struct PopoverChrome {
     backdrop: PopoverBackdrop,
-    native_acrylic: bool,
-    synced_light: Option<bool>,
+    synced: Option<(bool, MaterialSurface)>,
 }
 
 impl PopoverChrome {
     pub(in crate::app) fn new(backdrop: PopoverBackdrop) -> Self {
         Self {
             backdrop,
-            native_acrylic: false,
-            synced_light: None,
+            synced: None,
         }
     }
 
     /// Re-check DWM backdrop and theme on next render (e.g. after system appearance changes).
     pub(in crate::app) fn invalidate(&mut self) {
-        self.synced_light = None;
+        self.synced = None;
     }
 
     /// Synchronize native Windows 11 corner rounding, dark-mode title/border chrome, and Acrylic backdrop.
-    pub(in crate::app) fn sync(&mut self, window: &Window, light: bool) {
-        if self.synced_light == Some(light) {
-            return;
+    pub(in crate::app) fn sync(&mut self, window: &Window, light: bool) -> MaterialSurface {
+        if let Some((previous, surface)) = self.synced
+            && previous == light
+        {
+            return surface;
         }
-        self.synced_light = Some(light);
         if self.backdrop == PopoverBackdrop::InactiveAcrylic {
             install_active_nc_hook(window);
         }
-        self.native_acrylic = fluent_gpui::SystemMaterial::DesktopAcrylic.apply(window, light);
-        apply_dwm_corners(window);
-        if self.backdrop == PopoverBackdrop::InactiveAcrylic && self.native_acrylic {
+        let surface = SystemMaterial::DesktopAcrylic.apply_surface(window, light);
+        self.synced = Some((light, surface));
+        if self.backdrop == PopoverBackdrop::InactiveAcrylic && surface.is_native() {
             notify_nc_active(window);
         }
-    }
-
-    pub(in crate::app) fn surface_color(&self, light: bool) -> Rgba {
-        surface_color(self.backdrop, light, self.native_acrylic)
-    }
-}
-
-pub(in crate::app) fn surface_color(
-    _backdrop: PopoverBackdrop,
-    light: bool,
-    acrylic: bool,
-) -> Rgba {
-    if acrylic {
-        // `SystemMaterial::DesktopAcrylic` composites the WinUI `DesktopAcrylicKind::Base`
-        // luminosity + tint recipe behind GPUI's swapchain; keep the client surface clear.
-        rgba(0)
-    } else {
-        fluent_gpui::SystemMaterial::DesktopAcrylic
-            .fallback(fluent_gpui::MaterialTokens::for_theme(light))
+        surface
     }
 }
 
@@ -201,8 +173,7 @@ pub(in crate::app) fn notify_nc_active(window: &Window) {
 pub(in crate::app) fn shell(
     id: impl Into<ElementId>,
     theme: Theme,
-    surface: Rgba,
-    tokens: PopoverTokens,
+    surface: MaterialSurface,
 ) -> Stateful<Div> {
     div()
         .id(id)
@@ -212,8 +183,9 @@ pub(in crate::app) fn shell(
         .overflow_hidden()
         .rounded(px(OVERLAY_RADIUS))
         .border_1()
-        .border_color(tokens.border)
-        .bg(surface)
+        .border_color(surface.flyout_stroke(theme.light))
+        .bg(surface.background())
+        .children(surface.grain())
         .font_family(BODY_FONT)
         .text_size(px(14.))
         .line_height(px(20.))
@@ -240,22 +212,6 @@ pub(in crate::app) fn footer(height: f32, tokens: PopoverTokens) -> Div {
         .border_t_1()
         .border_color(tokens.divider)
         .bg(tokens.footer_bg)
-}
-
-pub(in crate::app) fn apply_dwm_corners(window: &Window) {
-    let Ok(hwnd) = native_window(window) else {
-        return;
-    };
-    let preference = DWMWCP_ROUND;
-    // SAFETY: The HWND belongs to the live GPUI window and the attribute matches the type.
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&preference as *const DWM_WINDOW_CORNER_PREFERENCE).cast(),
-            size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
-        );
-    }
 }
 
 pub(in crate::app) fn move_native_by(window: &Window, delta: (i32, i32)) -> Result<()> {

@@ -82,33 +82,36 @@ pub(in crate::app) struct TrayBrightness {
     eviction: Option<gpui::Task<()>>,
 }
 
-pub(in crate::app) fn open(
+pub(in crate::app) async fn open(
     anchor: Rect,
     controls: Entity<DisplayPanel>,
     send: Sender<Command>,
     cached: Option<(WindowHandle<TrayBrightness>, PlacementKey)>,
     visible: Rc<Cell<bool>>,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> anyhow::Result<(WindowHandle<TrayBrightness>, PlacementKey)> {
     // Use the current in-memory snapshot. Opening the popover performs no
     // topology or device query on the UI thread.
-    let desired_height = controls.read(cx).tray_height();
-    let fallback = Bounds::centered(None, size(px(WIDTH), desired_height), cx);
-    let (display, bounds, scale, edge) = placement(anchor, desired_height, cx)
-        .map_or((None, fallback, 1.0, None), |(id, bounds, scale, edge)| {
-            (Some(id), bounds, scale, Some(edge))
+    let (desired_height, display, bounds, key, offset, entering) = cx.update(|cx| {
+        let desired_height = controls.read(cx).tray_height();
+        let fallback = Bounds::centered(None, size(px(WIDTH), desired_height), cx);
+        let (display, bounds, scale, edge) = placement(anchor, desired_height, cx)
+            .map_or((None, fallback, 1.0, None), |(id, bounds, scale, edge)| {
+                (Some(id), bounds, scale, Some(edge))
+            });
+        let key = placement_key(anchor, display, scale, bounds);
+        let offset = edge.filter(|_| !cx.reduce_motion()).map_or((0, 0), |edge| {
+            edge.entrance_offset((25. * scale).round() as i32)
         });
-    let key = placement_key(anchor, display, scale, bounds);
-    let offset = edge.filter(|_| !cx.reduce_motion()).map_or((0, 0), |edge| {
-        edge.entrance_offset((25. * scale).round() as i32)
+        let entering = Bounds::new(
+            point(
+                bounds.origin.x + px(offset.0 as f32 / scale),
+                bounds.origin.y + px(offset.1 as f32 / scale),
+            ),
+            bounds.size,
+        );
+        (desired_height, display, bounds, key, offset, entering)
     });
-    let entering = Bounds::new(
-        point(
-            bounds.origin.x + px(offset.0 as f32 / scale),
-            bounds.origin.y + px(offset.1 as f32 / scale),
-        ),
-        bounds.size,
-    );
     let (handle, key, created) = open_placed(
         bounds,
         display,
@@ -121,25 +124,29 @@ pub(in crate::app) fn open(
         false,
         Some(entering),
         cx,
-    )?;
-    let (generation, offset) =
-        handle.update(cx, |popover, window, cx| -> anyhow::Result<_> {
-            popover.live_placement = Some((anchor, bounds, key.clone(), desired_height));
-            popover.stop_entrance(window);
-            if created || move_native_by(window, offset).is_ok() {
-                popover.entrance.1 = offset;
-            }
-            if !created {
-                show_native(window)?;
-            }
-            popover.kept_visible();
-            popover.focus.focus(window, cx);
-            window.activate_window();
-            Ok(popover.entrance)
-        })??;
-    if offset != (0, 0) {
-        animate_entrance(handle, generation, offset, cx);
-    }
+    )
+    .await?;
+    cx.update(|cx| -> anyhow::Result<()> {
+        let (generation, offset) =
+            handle.update(cx, |popover, window, cx| -> anyhow::Result<_> {
+                popover.live_placement = Some((anchor, bounds, key.clone(), desired_height));
+                popover.stop_entrance(window);
+                if created || move_native_by(window, offset).is_ok() {
+                    popover.entrance.1 = offset;
+                }
+                if !created {
+                    show_native(window)?;
+                }
+                popover.kept_visible();
+                popover.focus.focus(window, cx);
+                window.activate_window();
+                Ok(popover.entrance)
+            })??;
+        if offset != (0, 0) {
+            animate_entrance(handle, generation, offset, cx);
+        }
+        Ok(())
+    })?;
     Ok((handle, key))
 }
 
@@ -147,7 +154,7 @@ pub(in crate::app) fn open(
     clippy::too_many_arguments,
     reason = "native window creation keeps placement and activation options explicit"
 )]
-fn open_at(
+async fn open_at(
     bounds: Bounds<Pixels>,
     display_id: Option<DisplayId>,
     controls: Entity<DisplayPanel>,
@@ -156,73 +163,77 @@ fn open_at(
     visible: Rc<Cell<bool>>,
     reveal: bool,
     show_without_activation: bool,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> anyhow::Result<WindowHandle<TrayBrightness>> {
-    let handle = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: None,
-            kind: if mock && reveal {
-                WindowKind::Normal
-            } else {
-                WindowKind::PopUp
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: None,
+                kind: if mock && reveal {
+                    WindowKind::Normal
+                } else {
+                    WindowKind::PopUp
+                },
+                // A hidden cold HWND defers its initial SetWindowPlacement until
+                // activation. That could overwrite a reflow that already ran.
+                show: reveal || show_without_activation,
+                focus: reveal,
+                display_id,
+                window_background: WindowBackgroundAppearance::Transparent,
+                is_resizable: false,
+                is_minimizable: false,
+                is_movable: false,
+                ..Default::default()
             },
-            // A hidden cold HWND defers its initial SetWindowPlacement until
-            // activation. That could overwrite a reflow that already ran.
-            show: reveal || show_without_activation,
-            focus: reveal,
-            display_id,
-            window_background: WindowBackgroundAppearance::Transparent,
-            is_resizable: false,
-            is_minimizable: false,
-            is_movable: false,
-            ..Default::default()
-        },
-        |window, cx| {
-            window.set_window_title("DisplayRig brightness");
-            popover::apply_dwm_corners(window);
-            cx.new(|cx| {
-                let focus = cx.focus_handle();
-                if reveal {
-                    focus.focus(window, cx);
-                }
-                cx.observe_in(
-                    &controls,
-                    window,
-                    |popover: &mut TrayBrightness, controls, window, cx| {
-                        let desired_height = controls.read(cx).tray_height();
-                        popover.resize_for_content(desired_height, window, cx);
+            move |window, cx| {
+                window.set_window_title("DisplayRig brightness");
+                cx.new(|cx| {
+                    let focus = cx.focus_handle();
+                    if reveal {
+                        focus.focus(window, cx);
+                    }
+                    cx.observe_in(
+                        &controls,
+                        window,
+                        |popover: &mut TrayBrightness, controls, window, cx| {
+                            let desired_height = controls.read(cx).tray_height();
+                            popover.resize_for_content(desired_height, window, cx);
+                            cx.notify();
+                        },
+                    )
+                    .detach();
+                    cx.observe_window_appearance(window, |popover: &mut TrayBrightness, _, cx| {
+                        popover.chrome.invalidate();
                         cx.notify();
-                    },
-                )
-                .detach();
-                cx.observe_window_appearance(window, |popover: &mut TrayBrightness, _, cx| {
-                    popover.chrome.invalidate();
-                    cx.notify();
-                })
-                .detach();
-                cx.observe_window_activation(window, |popover: &mut TrayBrightness, window, cx| {
-                    if !popover.mock && !window.is_window_active() {
-                        let _ = popover.hide_and_retire(window, cx);
+                    })
+                    .detach();
+                    cx.observe_window_activation(
+                        window,
+                        |popover: &mut TrayBrightness, window, cx| {
+                            if !popover.mock && !window.is_window_active() {
+                                let _ = popover.hide_and_retire(window, cx);
+                            }
+                        },
+                    )
+                    .detach();
+                    TrayBrightness {
+                        controls,
+                        focus,
+                        scrollbar: Scrollbar::default(),
+                        chrome: PopoverChrome::new(PopoverBackdrop::Acrylic),
+                        send,
+                        mock,
+                        mock_message: None,
+                        visible,
+                        live_placement: None,
+                        entrance: (0, (0, 0)),
+                        eviction: None,
                     }
                 })
-                .detach();
-                TrayBrightness {
-                    controls,
-                    focus,
-                    scrollbar: Scrollbar::default(),
-                    chrome: PopoverChrome::new(PopoverBackdrop::Acrylic),
-                    send,
-                    mock,
-                    mock_message: None,
-                    visible,
-                    live_placement: None,
-                    entrance: (0, (0, 0)),
-                    eviction: None,
-                }
-            })
-        },
-    )?;
+            },
+        )
+        .await?;
     handle.update(cx, |_, window, _| -> anyhow::Result<()> {
         if mock
             && reveal
@@ -255,18 +266,22 @@ pub(crate) fn preview() {
         let controls = cx.new(|_| DisplayPanel::preview_panel());
         let (send, _) = async_channel::unbounded();
         let bounds = Bounds::centered(None, size(px(WIDTH), height(2)), cx);
-        open_at(
-            bounds,
-            None,
-            controls,
-            send,
-            true,
-            Rc::new(Cell::new(true)),
-            true,
-            false,
-            cx,
-        )
-        .expect("open preview");
+        cx.spawn(async move |cx| {
+            open_at(
+                bounds,
+                None,
+                controls,
+                send,
+                true,
+                Rc::new(Cell::new(true)),
+                true,
+                false,
+                cx,
+            )
+            .await
+            .expect("open preview");
+        })
+        .detach();
     });
 }
 
@@ -274,7 +289,7 @@ pub(crate) fn preview() {
     clippy::too_many_arguments,
     reason = "the native window cache and the fixture share the same placement inputs"
 )]
-fn open_placed(
+async fn open_placed(
     bounds: Bounds<Pixels>,
     display: Option<DisplayId>,
     controls: Entity<DisplayPanel>,
@@ -285,30 +300,38 @@ fn open_placed(
     visible: Rc<Cell<bool>>,
     reveal: bool,
     cold_entrance_bounds: Option<Bounds<Pixels>>,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> anyhow::Result<(WindowHandle<TrayBrightness>, PlacementKey, bool)> {
-    if let Some((handle, old_key)) = cached {
-        let same_placement = handle
-            .update(cx, |popover, _, _| {
-                popover
-                    .live_placement
-                    .as_ref()
-                    .map_or(&old_key, |(_, _, key, _)| key)
-                    == &key
-            })
-            .unwrap_or(false);
-        if same_placement {
-            if reveal {
-                handle.update(cx, |_, window, _| -> anyhow::Result<()> {
-                    show_native(window)?;
-                    window.activate_window();
-                    Ok(())
-                })??;
+    let reused = cx.update(
+        |cx| -> anyhow::Result<Option<WindowHandle<TrayBrightness>>> {
+            if let Some((handle, old_key)) = cached {
+                let same_placement = handle
+                    .update(cx, |popover, _, _| {
+                        popover
+                            .live_placement
+                            .as_ref()
+                            .map_or(&old_key, |(_, _, key, _)| key)
+                            == &key
+                    })
+                    .unwrap_or(false);
+                if same_placement {
+                    if reveal {
+                        handle.update(cx, |_, window, _| -> anyhow::Result<()> {
+                            show_native(window)?;
+                            window.activate_window();
+                            Ok(())
+                        })??;
+                    }
+                    visible.set(reveal);
+                    return Ok(Some(handle));
+                }
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
-            visible.set(reveal);
-            return Ok((handle, key, false));
-        }
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
+            Ok(None)
+        },
+    )?;
+    if let Some(handle) = reused {
+        return Ok((handle, key, false));
     }
     let handle = open_at(
         cold_entrance_bounds.unwrap_or(bounds),
@@ -320,7 +343,8 @@ fn open_placed(
         reveal,
         cold_entrance_bounds.is_some(),
         cx,
-    )?;
+    )
+    .await?;
     visible.set(reveal);
     Ok((handle, key, true))
 }
@@ -506,9 +530,8 @@ pub(in crate::app) fn hide(
 impl Render for TrayBrightness {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_window(window, self.controls.read(cx).theme_choice);
-        self.chrome.sync(window, theme.light);
+        let surface = self.chrome.sync(window, theme.light);
         let tokens = PopoverTokens::for_theme(theme.light);
-        let surface = self.chrome.surface_color(theme.light);
         let send = self.send.clone();
         let mock = self.mock;
         let mock_view = cx.entity().downgrade();
@@ -710,7 +733,7 @@ impl Render for TrayBrightness {
                 })
         });
 
-        popover::shell("brightness-popover", theme, surface, tokens)
+        popover::shell("brightness-popover", theme, surface)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|popover, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
