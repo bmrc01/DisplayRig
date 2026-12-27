@@ -154,7 +154,10 @@ pub(crate) fn classify_anyhow(error: &anyhow::Error) -> FailureInfo {
 }
 
 pub(crate) fn classify_windows_error(error: &windows::core::Error) -> FailureInfo {
-    let hr = error.code().0 as u32;
+    classify_hresult(error.code().0 as u32)
+}
+
+fn classify_hresult(hr: u32) -> FailureInfo {
     let win32_code = hresult_to_win32(hr);
     FailureInfo {
         category: "windows",
@@ -181,7 +184,7 @@ pub(crate) fn classify_io_error(error: &std::io::Error) -> FailureInfo {
 pub(crate) fn classify_velopack(error: &velopack::Error) -> FailureInfo {
     match error {
         velopack::Error::Win32(win) => {
-            let mut info = classify_windows_error(win);
+            let mut info = classify_hresult(win.code().0 as u32);
             info.category = "update";
             info.update_kind = Some("win32");
             info

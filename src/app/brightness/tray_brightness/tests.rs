@@ -85,33 +85,36 @@ fn check_flyout_growth(hdr: bool) {
             });
             let (send, _) = async_channel::unbounded();
             let key = placement_key(anchor, Some(id), scale, one_row);
-            let popover = open_at(
-                one_row,
-                Some(id),
-                controls.clone(),
-                send,
-                true,
-                Rc::new(Cell::new(true)),
-                false,
-                true,
-                cx,
-            )
-            .unwrap();
-            popover
-                .update(cx, |popover, window, _| {
-                    hide_native(window).unwrap();
-                    popover.live_placement = Some((anchor, one_row, key, height(1)));
-                })
-                .unwrap();
-            controls.update(cx, |panel, cx| {
-                panel.set_preview_monitor_count(2);
-                if hdr {
-                    panel.displays[0].settings.hdr_enabled = Some(true);
-                    panel.displays[0].sdr_brightness = Some(40);
-                }
-                cx.notify();
-            });
             cx.spawn(async move |cx| {
+                let popover = open_at(
+                    one_row,
+                    Some(id),
+                    controls.clone(),
+                    send,
+                    true,
+                    Rc::new(Cell::new(true)),
+                    false,
+                    true,
+                    cx,
+                )
+                .await
+                .unwrap();
+                cx.update(|cx| {
+                    popover
+                        .update(cx, |popover, window, _| {
+                            hide_native(window).unwrap();
+                            popover.live_placement = Some((anchor, one_row, key, height(1)));
+                        })
+                        .unwrap();
+                    controls.update(cx, |panel, cx| {
+                        panel.set_preview_monitor_count(2);
+                        if hdr {
+                            panel.displays[0].settings.hdr_enabled = Some(true);
+                            panel.displays[0].sdr_brightness = Some(40);
+                        }
+                        cx.notify();
+                    });
+                });
                 cx.background_executor()
                     .timer(Duration::from_millis(100))
                     .await;
@@ -163,47 +166,49 @@ fn hidden_popover_warm_reuse_cancels_retirement_and_idle_releases_window() {
             let bounds = Bounds::centered(None, size(px(WIDTH), height(2)), cx);
             let key = placement_key(Rect::default(), None, 1.0, bounds);
             let visible = Rc::new(Cell::new(false));
-            let (initial, _, _) = open_placed(
-                bounds,
-                None,
-                controls.clone(),
-                send.clone(),
-                false,
-                key.clone(),
-                None,
-                visible.clone(),
-                false,
-                None,
-                cx,
-            )
-            .unwrap();
-            let grace = Duration::from_millis(500);
-            initial
-                .update(cx, |p, w, cx| {
-                    // Logical visibility only: the fixture never shows or focuses its HWND.
-                    p.kept_visible();
-                    p.hide_with_grace(grace, w, cx)
-                })
-                .unwrap()
-                .unwrap();
-
-            let (reopened, _, created) = open_placed(
-                bounds,
-                None,
-                controls,
-                send,
-                false,
-                key.clone(),
-                Some((initial, key)),
-                visible,
-                false,
-                None,
-                cx,
-            )
-            .unwrap();
-            assert!(!created);
-            reopened.update(cx, |p, _, _| p.kept_visible()).unwrap();
             cx.spawn(async move |cx| {
+                let (initial, _, _) = open_placed(
+                    bounds,
+                    None,
+                    controls.clone(),
+                    send.clone(),
+                    false,
+                    key.clone(),
+                    None,
+                    visible.clone(),
+                    false,
+                    None,
+                    cx,
+                )
+                .await
+                .unwrap();
+                let grace = Duration::from_millis(500);
+                initial
+                    .update(cx, |p, w, cx| {
+                        // Logical visibility only: the fixture never shows or focuses its HWND.
+                        p.kept_visible();
+                        p.hide_with_grace(grace, w, cx)
+                    })
+                    .unwrap()
+                    .unwrap();
+
+                let (reopened, _, created) = open_placed(
+                    bounds,
+                    None,
+                    controls,
+                    send,
+                    false,
+                    key.clone(),
+                    Some((initial, key)),
+                    visible,
+                    false,
+                    None,
+                    cx,
+                )
+                .await
+                .unwrap();
+                assert!(!created);
+                reopened.update(cx, |p, _, _| p.kept_visible()).unwrap();
                 cx.background_executor().timer(grace * 2).await;
                 reopened
                     .update(cx, |p, w, cx| {

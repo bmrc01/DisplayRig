@@ -180,13 +180,16 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                 }
                 let onboarding = first_run || (packaged && welcome::should_show_packaged());
                 if onboarding || crate::analytics::needs_choice() {
-                    let result = warmed.and_then(|_| {
-                        cx.update(|cx| {
-                            welcome::open(packaged, onboarding, cx)?;
-                            ui.borrow_mut().renderer_needs_recycle = true;
-                            Ok(())
-                        })
-                    });
+                    let result = match warmed {
+                        Ok(()) => match welcome::open(packaged, onboarding, cx).await {
+                            Ok(()) => {
+                                ui.borrow_mut().renderer_needs_recycle = true;
+                                Ok(())
+                            }
+                            Err(error) => Err(error),
+                        },
+                        Err(error) => Err(error),
+                    };
                     if let Err(error) = result {
                         eprintln!("Could not open DisplayRig welcome window: {error:#}");
                     }
@@ -258,7 +261,7 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                                 .await?;
                             }
                         }
-                        cx.update(|cx| ui.borrow_mut().handle(command, &send, cx))
+                        WindowManager::handle(&ui, command, &send, cx).await
                     }
                     .await;
                     if let Err(error) = result {
@@ -327,13 +330,13 @@ impl WindowManager {
         controls.update(cx, DisplayPanel::prepare_tray_scan);
     }
 
-    pub(super) fn handle(
-        &mut self,
+    pub(super) async fn handle(
+        ui: &Rc<RefCell<Self>>,
         command: Command,
         send: &async_channel::Sender<Command>,
-        cx: &mut App,
+        cx: &mut gpui::AsyncApp,
     ) -> Result<()> {
-        if self.quitting {
+        if ui.borrow().quitting {
             return Ok(());
         }
         if !matches!(command, Command::Quit | Command::PreviewShortcut(..)) {
@@ -341,78 +344,95 @@ impl WindowManager {
         }
         match command {
             Command::Quit => {
-                // Keep the command loop live if the user cancels the discard prompt.
-                if let Some(window) = self.main_window
-                    && window.update(cx, |panel, window, cx| {
-                        if !panel
-                            .editor
-                            .as_ref()
-                            .is_some_and(|e| e.dirty(panel.profiles.as_ref()))
-                        {
-                            return false;
-                        }
+                cx.update(|cx| -> Result<()> {
+                    let mut this = ui.borrow_mut();
+                    // Keep the command loop live if the user cancels the discard prompt.
+                    if let Some(window) = this.main_window
+                        && window.update(cx, |panel, window, cx| {
+                            if !panel
+                                .editor
+                                .as_ref()
+                                .is_some_and(|e| e.dirty(panel.profiles.as_ref()))
+                            {
+                                return false;
+                            }
+                            panel.shortcut_capture = None;
+                            panel.profile_name = None;
+                            panel.cancel_editor(super::DiscardAction::Quit(send.clone()), cx);
+                            window.activate_window();
+                            true
+                        })?
+                    {
+                        return Ok(());
+                    }
+                    this.quitting = true;
+                    this._renderer_idle = None;
+                    this.destroy_tray_brightness(cx);
+                    this.destroy_tray_menu(cx);
+                    this.destroy_brightness_hud(cx);
+                    this.close_profile_picker(cx);
+                    this.close_profile_confirmation(cx);
+                    this.panel(cx).update(cx, |panel, _| {
                         panel.shortcut_capture = None;
-                        panel.profile_name = None;
-                        panel.cancel_editor(super::DiscardAction::Quit(send.clone()), cx);
-                        window.activate_window();
-                        true
-                    })?
-                {
-                    return Ok(());
-                }
-                self.quitting = true;
-                self._renderer_idle = None;
-                self.destroy_tray_brightness(cx);
-                self.destroy_tray_menu(cx);
-                self.destroy_brightness_hud(cx);
-                self.close_profile_picker(cx);
-                self.close_profile_confirmation(cx);
-                self.panel(cx).update(cx, |panel, _| {
-                    panel.shortcut_capture = None;
-                    panel.queued_profile = None;
-                    panel.queued_brightness.clear();
-                });
-                if let Some(window) = self.main_window {
-                    window.update(cx, |panel, window, cx| {
-                        if panel.request_close(cx) {
-                            window.remove_window();
-                        }
-                    })?;
-                } else {
-                    self.panel(cx).update(cx, DisplayPanel::quit_when_idle);
-                }
+                        panel.queued_profile = None;
+                        panel.queued_brightness.clear();
+                    });
+                    if let Some(window) = this.main_window {
+                        window.update(cx, |panel, window, cx| {
+                            if panel.request_close(cx) {
+                                window.remove_window();
+                            }
+                        })?;
+                    } else {
+                        this.panel(cx).update(cx, DisplayPanel::quit_when_idle);
+                    }
+                    Ok(())
+                })?;
             }
             Command::ToggleTrayBrightness(anchor) => {
-                if self.tray_brightness_visible.get() {
-                    self.close_tray_brightness(cx);
-                } else {
-                    self.destroy_tray_menu(cx);
-                    self.destroy_brightness_hud(cx);
-                    self.close_profile_picker(cx);
-                    let controls = self.panel(cx);
+                let prepared = cx.update(|cx| {
+                    let mut this = ui.borrow_mut();
+                    if this.tray_brightness_visible.get() {
+                        this.close_tray_brightness(cx);
+                        return None;
+                    }
+                    this.destroy_tray_menu(cx);
+                    this.destroy_brightness_hud(cx);
+                    this.close_profile_picker(cx);
+                    let controls = this.panel(cx);
                     controls.update(cx, DisplayPanel::prepare_tray_scan);
-                    let cached = self.tray_brightness.zip(self.tray_brightness_key.clone());
+                    let cached = this.tray_brightness.zip(this.tray_brightness_key.clone());
+                    Some((controls, cached, this.tray_brightness_visible.clone()))
+                });
+                if let Some((controls, cached, visible)) = prepared {
                     let (window, key) = tray_brightness::open(
                         anchor,
                         controls.clone(),
                         send.clone(),
                         cached,
-                        self.tray_brightness_visible.clone(),
+                        visible,
                         cx,
-                    )?;
-                    self.tray_brightness = Some(window);
-                    self.tray_brightness_key = Some(key);
-                    controls.update(cx, DisplayPanel::watch_colors);
+                    )
+                    .await?;
+                    cx.update(|cx| {
+                        let mut this = ui.borrow_mut();
+                        this.tray_brightness = Some(window);
+                        this.tray_brightness_key = Some(key);
+                        controls.update(cx, DisplayPanel::watch_colors);
+                    });
                 }
             }
             Command::ToggleTrayMenu(anchor) => {
-                if self.tray_menu_visible.get() {
-                    self.close_tray_menu(cx);
-                } else {
-                    self.destroy_tray_brightness(cx);
-                    self.destroy_brightness_hud(cx);
-                    self.close_profile_picker(cx);
-                    let controls = self.panel(cx);
+                let prepared = cx.update(|cx| {
+                    let mut this = ui.borrow_mut();
+                    if this.tray_menu_visible.get() {
+                        this.close_tray_menu(cx);
+                        return None;
+                    }
+                    this.destroy_tray_brightness(cx);
+                    this.destroy_brightness_hud(cx);
+                    this.close_profile_picker(cx);
+                    let controls = this.panel(cx);
                     let (profiles, state, theme, needs_scan) = {
                         let panel = controls.read(cx);
                         (
@@ -425,7 +445,16 @@ impl WindowManager {
                     if needs_scan {
                         controls.update(cx, DisplayPanel::prepare_tray_scan);
                     }
-                    let cached = self.tray_menu.zip(self.tray_menu_key.clone());
+                    let cached = this.tray_menu.zip(this.tray_menu_key.clone());
+                    Some((
+                        profiles,
+                        state,
+                        theme,
+                        cached,
+                        this.tray_menu_visible.clone(),
+                    ))
+                });
+                if let Some((profiles, state, theme, cached, visible)) = prepared {
                     let (window, key) = tray_menu::open(
                         anchor,
                         profiles.as_ref(),
@@ -433,68 +462,89 @@ impl WindowManager {
                         theme,
                         send.clone(),
                         cached,
-                        self.tray_menu_visible.clone(),
+                        visible,
                         cx,
-                    )?;
-                    self.tray_menu = Some(window);
-                    self.tray_menu_key = Some(key);
+                    )
+                    .await?;
+                    let mut this = ui.borrow_mut();
+                    this.tray_menu = Some(window);
+                    this.tray_menu_key = Some(key);
                 }
             }
             Command::OpenHome => {
-                self.destroy_tray_menu(cx);
-                self.destroy_tray_brightness(cx);
-                self.destroy_brightness_hud(cx);
-                self.open_main(Page::Home, cx)?;
+                cx.update(|cx| {
+                    let mut this = ui.borrow_mut();
+                    this.destroy_tray_menu(cx);
+                    this.destroy_tray_brightness(cx);
+                    this.destroy_brightness_hud(cx);
+                });
+                Self::open_main(ui, Page::Home, cx).await?;
             }
             Command::PreviewProfile(name) => {
-                let controls = self.panel(cx);
-                let panel = controls.read(cx);
-                if panel.switching || panel.confirmation_in_progress() {
-                    self.close_profile_picker(cx);
-                    return Ok(());
+                let prepared = cx.update(|cx| -> Result<_> {
+                    let mut this = ui.borrow_mut();
+                    let controls = this.panel(cx);
+                    let panel = controls.read(cx);
+                    if panel.switching || panel.confirmation_in_progress() {
+                        this.close_profile_picker(cx);
+                        return Ok(None);
+                    }
+                    let layout = Profiles::load()?
+                        .entries
+                        .remove(&name)
+                        .with_context(|| format!("The profile {name:?} could not be found."))?;
+                    this.close_profile_confirmation(cx);
+                    this.destroy_tray_brightness(cx);
+                    this.destroy_tray_menu(cx);
+                    this.destroy_brightness_hud(cx);
+                    this.close_profile_picker(cx);
+                    Ok(Some((controls, layout)))
+                })?;
+                if let Some((controls, layout)) = prepared {
+                    let confirmation =
+                        profile_confirmation::open(name, controls.clone(), cx).await?;
+                    let id = AnyWindowHandle::from(confirmation).window_id();
+                    cx.update(|cx| {
+                        ui.borrow_mut().profile_confirmation = Some(confirmation);
+                        controls.update(cx, |panel, cx| {
+                            panel.apply_profile(layout, ApplyMode::Confirm(Some(id)), cx);
+                        });
+                    });
                 }
-                let layout = Profiles::load()?
-                    .entries
-                    .remove(&name)
-                    .with_context(|| format!("The profile {name:?} could not be found."))?;
-                self.close_profile_confirmation(cx);
-                self.destroy_tray_brightness(cx);
-                self.destroy_tray_menu(cx);
-                self.destroy_brightness_hud(cx);
-                self.close_profile_picker(cx);
-                let confirmation = profile_confirmation::open(name, controls.clone(), cx)?;
-                let id = AnyWindowHandle::from(confirmation).window_id();
-                self.profile_confirmation = Some(confirmation);
-                controls.update(cx, |panel, cx| {
-                    panel.apply_profile(layout, ApplyMode::Confirm(Some(id)), cx);
-                });
             }
             Command::ApplyProfileImmediately(name) => {
-                let layout = Profiles::load()?
-                    .entries
-                    .remove(&name)
-                    .with_context(|| format!("The profile {name:?} could not be found."))?;
-                self.close_profile_picker(cx);
-                let headless = self.main_window.is_none();
-                self.panel(cx).update(cx, |panel, cx| {
-                    panel.apply_profile(
-                        layout,
-                        ApplyMode::Immediate {
-                            show_errors: headless,
-                        },
-                        cx,
-                    );
-                });
+                cx.update(|cx| -> Result<()> {
+                    let mut this = ui.borrow_mut();
+                    let layout = Profiles::load()?
+                        .entries
+                        .remove(&name)
+                        .with_context(|| format!("The profile {name:?} could not be found."))?;
+                    this.close_profile_picker(cx);
+                    let headless = this.main_window.is_none();
+                    this.panel(cx).update(cx, |panel, cx| {
+                        panel.apply_profile(
+                            layout,
+                            ApplyMode::Immediate {
+                                show_errors: headless,
+                            },
+                            cx,
+                        );
+                    });
+                    Ok(())
+                })?;
             }
             Command::OpenProfilePicker(chord) => {
-                let controls = self.panel(cx);
-                let panel = controls.read(cx);
-                if panel.switching || panel.confirmation_in_progress() {
-                    return Ok(());
-                }
-                if let Some(window) = self.profile_picker {
-                    window.update(cx, |picker, _, cx| picker.advance(cx))?;
-                } else {
+                let prepared = cx.update(|cx| -> Result<_> {
+                    let mut this = ui.borrow_mut();
+                    let controls = this.panel(cx);
+                    let panel = controls.read(cx);
+                    if panel.switching || panel.confirmation_in_progress() {
+                        return Ok(None);
+                    }
+                    if let Some(window) = this.profile_picker {
+                        window.update(cx, |picker, _, cx| picker.advance(cx))?;
+                        return Ok(None);
+                    }
                     let (saved, snapshot, theme, needs_scan) = {
                         let panel = controls.read(cx);
                         (
@@ -512,47 +562,64 @@ impl WindowManager {
                     if needs_scan {
                         controls.update(cx, DisplayPanel::prepare_tray_scan);
                     }
-                    let profiles = saved
+                    let profiles: Vec<_> = saved
                         .ordered()
                         .into_iter()
-                        .map(|(name, layout)| (name.clone(), layout.clone()));
-                    self.destroy_tray_brightness(cx);
-                    self.destroy_tray_menu(cx);
-                    self.destroy_brightness_hud(cx);
-                    self.profile_picker = Some(profile_picker::open(
+                        .map(|(name, layout)| (name.clone(), layout.clone()))
+                        .collect();
+                    this.destroy_tray_brightness(cx);
+                    this.destroy_tray_menu(cx);
+                    this.destroy_brightness_hud(cx);
+                    Ok(Some((profiles, state, theme)))
+                })?;
+                if let Some((profiles, state, theme)) = prepared {
+                    let picker = profile_picker::open(
                         profiles,
                         state.as_ref(),
                         chord,
                         theme,
                         send.clone(),
                         cx,
-                    )?);
+                    )
+                    .await?;
+                    ui.borrow_mut().profile_picker = Some(picker);
                 }
             }
             Command::AdjustBrightness(direction) => {
-                let headless = self.main_window.is_none() && !self.tray_brightness_visible.get();
-                let controls = self.panel(cx);
-                controls.update(cx, |panel, cx| {
-                    panel.shortcut_brightness(direction, headless, cx)
-                });
-                if self.should_show_brightness_hud(cx) {
-                    // Keep at most one cached popover swapchain alive at a time.
-                    self.destroy_tray_brightness(cx);
-                    if !self.tray_menu_visible.get() {
-                        self.destroy_tray_menu(cx);
+                let prepared = cx.update(|cx| {
+                    let mut this = ui.borrow_mut();
+                    let headless =
+                        this.main_window.is_none() && !this.tray_brightness_visible.get();
+                    let controls = this.panel(cx);
+                    controls.update(cx, |panel, cx| {
+                        panel.shortcut_brightness(direction, headless, cx)
+                    });
+                    if this.should_show_brightness_hud(cx) {
+                        // Keep at most one cached popover swapchain alive at a time.
+                        this.destroy_tray_brightness(cx);
+                        if !this.tray_menu_visible.get() {
+                            this.destroy_tray_menu(cx);
+                        }
+                        Some((
+                            controls,
+                            this.brightness_hud,
+                            this.brightness_hud_visible.clone(),
+                        ))
+                    } else {
+                        None
                     }
-                    let hud = brightness_hud::show(
-                        controls,
-                        self.brightness_hud,
-                        self.brightness_hud_visible.clone(),
-                        cx,
-                    )?;
-                    self.brightness_hud = Some(hud);
+                });
+                if let Some((controls, cached, visible)) = prepared {
+                    let hud = brightness_hud::show(controls, cached, visible, cx).await?;
+                    ui.borrow_mut().brightness_hud = Some(hud);
                 }
             }
             Command::PreviewShortcut(token, chord) => {
-                self.panel(cx)
-                    .update(cx, |panel, cx| panel.preview_shortcut(token, chord, cx));
+                cx.update(|cx| {
+                    ui.borrow_mut()
+                        .panel(cx)
+                        .update(cx, |panel, cx| panel.preview_shortcut(token, chord, cx));
+                });
             }
             Command::ShortcutPressed(..) => {
                 unreachable!("Shortcut commands are resolved before dispatch")
@@ -590,25 +657,36 @@ impl WindowManager {
         controls.clone()
     }
 
-    fn open_main(&mut self, page: Page, cx: &mut App) -> Result<()> {
-        self.destroy_tray_brightness(cx);
-        if let Some(window) = self.main_window {
-            return window.update(cx, |panel, window, cx| {
+    async fn open_main(ui: &Rc<RefCell<Self>>, page: Page, cx: &mut gpui::AsyncApp) -> Result<()> {
+        let controls = cx.update(|cx| -> Result<Option<Entity<DisplayPanel>>> {
+            let mut this = ui.borrow_mut();
+            this.destroy_tray_brightness(cx);
+            if let Some(window) = this.main_window {
+                window.update(cx, |panel, window, cx| {
+                    panel.navigate(page, cx);
+                    show_hidden_window(native_window(window)?)?;
+                    window.activate_window();
+                    Ok::<_, anyhow::Error>(())
+                })??;
+                return Ok(None);
+            }
+            let controls = this.panel(cx);
+            controls.update(cx, |panel, cx| {
+                panel.main_power_needed.store(true, Ordering::Relaxed);
                 panel.navigate(page, cx);
-                show_hidden_window(native_window(window)?)?;
-                window.activate_window();
-                Ok(())
-            })?;
+                panel.request_refresh(cx);
+            });
+            Ok(Some(controls))
+        })?;
+        if let Some(controls) = controls {
+            let window = open_panel(controls.clone(), cx).await?;
+            cx.update(|cx| {
+                let mut this = ui.borrow_mut();
+                this.main_window = Some(window);
+                this.renderer_needs_recycle = true;
+                controls.update(cx, DisplayPanel::watch_colors);
+            });
         }
-        let controls = self.panel(cx);
-        controls.update(cx, |panel, cx| {
-            panel.main_power_needed.store(true, Ordering::Relaxed);
-            panel.navigate(page, cx);
-            panel.request_refresh(cx);
-        });
-        self.main_window = Some(open_panel(controls.clone(), cx)?);
-        self.renderer_needs_recycle = true;
-        controls.update(cx, DisplayPanel::watch_colors);
         Ok(())
     }
 

@@ -133,20 +133,26 @@ fn windows_keycaps_draw_without_a_private_font_glyph() {
     gpui_platform::application()
         .with_quit_mode(gpui::QuitMode::Explicit)
         .run(|cx| {
-            let window = cx
-                .open_window(
-                    gpui::WindowOptions {
-                        show: false,
-                        focus: false,
-                        ..Default::default()
-                    },
-                    |_, cx| cx.new(|_| KeycapPreview),
-                )
-                .expect("open isolated keycap preview");
-            cx.update_window(gpui::AnyWindowHandle::from(window), |_, window, cx| {
-                window.draw(cx).clear(cx)
+            cx.spawn(async move |cx| {
+                let window = cx
+                    .open_window(
+                        gpui::WindowOptions {
+                            show: false,
+                            focus: false,
+                            ..Default::default()
+                        },
+                        |_, cx| cx.new(|_| KeycapPreview),
+                    )
+                    .await
+                    .expect("open isolated keycap preview");
+                cx.update(|cx| {
+                    cx.update_window(gpui::AnyWindowHandle::from(window), |_, window, cx| {
+                        window.draw(cx).clear(cx)
+                    })
+                    .expect("draw both Windows keycap sizes");
+                    cx.quit();
+                });
             })
-            .expect("draw both Windows keycap sizes");
-            cx.quit();
+            .detach();
         });
 }

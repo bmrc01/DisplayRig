@@ -1,6 +1,6 @@
 use anyhow::Result;
 use gpui::{
-    App, Bounds, Context, FocusHandle, FontWeight, Image, ImageFormat, KeyDownEvent, Window,
+    Bounds, Context, FocusHandle, FontWeight, Image, ImageFormat, KeyDownEvent, Window,
     WindowBounds, WindowOptions, div, img, prelude::*, px, size,
 };
 use std::sync::{Arc, LazyLock};
@@ -44,7 +44,7 @@ impl Presentation {
     }
 }
 
-pub(super) fn open(packaged: bool, onboarding: bool, cx: &mut App) -> Result<()> {
+pub(super) async fn open(packaged: bool, onboarding: bool, cx: &mut gpui::AsyncApp) -> Result<()> {
     open_window(
         ThemeChoice::load(),
         Presentation {
@@ -56,11 +56,16 @@ pub(super) fn open(packaged: bool, onboarding: bool, cx: &mut App) -> Result<()>
         true,
         cx,
     )
+    .await
     .map(|_| ())
 }
 
 #[cfg(debug_assertions)]
-pub(super) fn open_with_theme(choice: ThemeChoice, onboarding: bool, cx: &mut App) -> Result<()> {
+pub(super) async fn open_with_theme(
+    choice: ThemeChoice,
+    onboarding: bool,
+    cx: &mut gpui::AsyncApp,
+) -> Result<()> {
     open_window(
         choice,
         Presentation {
@@ -72,71 +77,72 @@ pub(super) fn open_with_theme(choice: ThemeChoice, onboarding: bool, cx: &mut Ap
         true,
         cx,
     )
+    .await
     .map(|_| ())
 }
 
-fn open_window(
+async fn open_window(
     choice: ThemeChoice,
     presentation: Presentation,
     show: bool,
-    cx: &mut App,
+    cx: &mut gpui::AsyncApp,
 ) -> Result<gpui::AnyWindowHandle> {
-    let handle = cx.open_window(
-        WindowOptions {
-            show,
-            focus: show,
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(466.), px(presentation.height())),
-                cx,
-            ))),
-            titlebar: Some(fluent_gpui::TitleBar::window_options("DisplayRig")),
-            window_background: WINDOW_BACKDROP,
-            is_resizable: false,
-            is_minimizable: false,
-            ..Default::default()
-        },
-        move |window, cx| {
-            cx.new(|cx| {
-                let focus = cx.focus_handle();
-                focus.focus(window, cx);
-                cx.observe_window_appearance(window, |welcome: &mut Welcome, _, cx| {
-                    welcome.mica.invalidate();
-                    cx.notify();
-                })
-                .detach();
-                let opened_revision = crate::analytics::consent_revision();
-                // Covers the title bar, Alt+F4, Escape and app shutdown. A choice
-                // made in Settings while this window was open takes precedence.
-                cx.on_release(move |_, _| {
-                    if show
-                        && presentation.ask
-                        && !presentation.preview
-                        && crate::analytics::needs_choice()
-                        && crate::analytics::consent_revision() == opened_revision
-                        && let Err(error) = crate::analytics::set_enabled(false)
-                    {
-                        crate::tray::show_error(&error.to_string());
+    let bounds =
+        cx.update(|cx| Bounds::centered(None, size(px(466.), px(presentation.height())), cx));
+    let handle = cx
+        .open_window(
+            WindowOptions {
+                show,
+                focus: show,
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(fluent_gpui::TitleBar::window_options("DisplayRig")),
+                window_background: WINDOW_BACKDROP,
+                is_resizable: false,
+                is_minimizable: false,
+                ..Default::default()
+            },
+            move |window, cx| {
+                cx.new(|cx| {
+                    let focus = cx.focus_handle();
+                    focus.focus(window, cx);
+                    cx.observe_window_appearance(window, |welcome: &mut Welcome, _, cx| {
+                        welcome.mica.invalidate();
+                        cx.notify();
+                    })
+                    .detach();
+                    let opened_revision = crate::analytics::consent_revision();
+                    // Covers the title bar, Alt+F4, Escape and app shutdown. A choice
+                    // made in Settings while this window was open takes precedence.
+                    cx.on_release(move |_, _| {
+                        if show
+                            && presentation.ask
+                            && !presentation.preview
+                            && crate::analytics::needs_choice()
+                            && crate::analytics::consent_revision() == opened_revision
+                            && let Err(error) = crate::analytics::set_enabled(false)
+                        {
+                            crate::tray::show_error(&error.to_string());
+                        }
+                        if presentation.packaged
+                            && presentation.onboarding
+                            && let Err(error) = crate::package::mark_welcome_seen()
+                        {
+                            eprintln!("Could not save DisplayRig welcome state: {error}");
+                        }
+                    })
+                    .detach();
+                    Welcome {
+                        privacy: cx.focus_handle().tab_stop(true),
+                        focus,
+                        choice,
+                        mica: MicaChrome::default(),
+                        presentation,
+                        opened_revision,
                     }
-                    if presentation.packaged
-                        && presentation.onboarding
-                        && let Err(error) = crate::package::mark_welcome_seen()
-                    {
-                        eprintln!("Could not save DisplayRig welcome state: {error}");
-                    }
                 })
-                .detach();
-                Welcome {
-                    privacy: cx.focus_handle().tab_stop(true),
-                    focus,
-                    choice,
-                    mica: MicaChrome::default(),
-                    presentation,
-                    opened_revision,
-                }
-            })
-        },
-    )?;
+            },
+        )
+        .await?;
     Ok(handle.into())
 }
 
@@ -288,15 +294,14 @@ pub(super) async fn capture_fixtures(cx: &mut gpui::AsyncApp) {
             packaged: false,
             preview: true,
         };
-        let handle = cx.update(|cx| {
-            let handle = open_window(choice, presentation, false, cx).unwrap();
+        let handle = open_window(choice, presentation, false, cx).await.unwrap();
+        cx.update(|cx| {
             handle
                 .update(cx, |_, w, cx| {
                     w.resize(size(px(466.), px(presentation.height())));
                     w.draw(cx).clear(cx);
                 })
                 .unwrap();
-            handle
         });
         cx.background_executor()
             .timer(std::time::Duration::from_millis(220))

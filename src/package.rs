@@ -18,7 +18,7 @@ pub(crate) fn is_packaged() -> bool {
 
 pub(crate) fn local_folder() -> Result<PathBuf> {
     let path = ApplicationData::Current()?.LocalFolder()?.Path()?;
-    Ok(PathBuf::from(path.to_string()))
+    Ok(PathBuf::from(path.to_os_string()))
 }
 
 fn local_settings() -> Result<IPropertySet> {

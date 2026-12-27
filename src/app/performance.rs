@@ -295,18 +295,18 @@ fn windows_and_pages() {
                 .expect("initialize fixture renderer");
                 report("renderer_start", start);
                 for _ in 0..21 {
-                    cx.update(|cx| {
-                        let active: Layout = displays::preview_displays()
-                            .into_iter()
-                            .map(|d| (d.id, d.settings))
-                            .collect();
-                        let desk = active.clone();
-                        let tv: Layout = active
-                            .iter()
-                            .take(1)
-                            .map(|(k, v)| (k.clone(), *v))
-                            .collect();
-                        let panel = cx.new(|_| {
+                    let active: Layout = displays::preview_displays()
+                        .into_iter()
+                        .map(|d| (d.id, d.settings))
+                        .collect();
+                    let desk = active.clone();
+                    let tv: Layout = active
+                        .iter()
+                        .take(1)
+                        .map(|(k, v)| (k.clone(), *v))
+                        .collect();
+                    let panel = cx.update(|cx| {
+                        cx.new(|_| {
                             let mut panel = DisplayPanel::preview_panel();
                             panel.displays[0].settings.hdr_enabled = Some(true);
                             panel.displays[0].sdr_brightness = Some(40);
@@ -323,11 +323,13 @@ fn windows_and_pages() {
                                 ..Default::default()
                             });
                             panel
-                        });
-                        let start = Instant::now();
-                        let main = create_panel_window(panel.clone(), false, cx).unwrap();
-                        // GPUI draws the first frame synchronously during open_window.
-                        report("main_window", start);
+                        })
+                    });
+                    let start = Instant::now();
+                    let main = create_panel_window(panel.clone(), false, cx).await.unwrap();
+                    // GPUI draws the first frame during open_window.
+                    report("main_window", start);
+                    cx.update(|cx| {
                         assert_hidden(main, cx);
 
                         for (name, page) in [
@@ -357,35 +359,41 @@ fn windows_and_pages() {
                         draw_sample(main, cx);
                         report("profile_name_dialog", start);
                         remove_sample(main, cx);
+                    });
 
-                        let (send, _) = async_channel::unbounded();
-                        let start = Instant::now();
-                        let picker = profile_picker::open_with_visibility(
-                            [("Desk".to_string(), desk), ("TV".to_string(), tv)],
-                            Some(&displays::ProfileState {
-                                connected: active.keys().cloned().collect(),
-                                active: active.clone(),
-                            }),
-                            Some(crate::shortcuts::Chord::space()),
-                            ThemeChoice::System,
-                            send,
-                            false,
-                            cx,
-                        )
-                        .unwrap();
-                        report("profile_picker", start);
+                    let (send, _) = async_channel::unbounded();
+                    let start = Instant::now();
+                    let picker = profile_picker::open_with_visibility(
+                        [("Desk".to_string(), desk), ("TV".to_string(), tv)],
+                        Some(&displays::ProfileState {
+                            connected: active.keys().cloned().collect(),
+                            active: active.clone(),
+                        }),
+                        Some(crate::shortcuts::Chord::space()),
+                        ThemeChoice::System,
+                        send,
+                        false,
+                        cx,
+                    )
+                    .await
+                    .unwrap();
+                    report("profile_picker", start);
+                    cx.update(|cx| {
                         assert_hidden(picker, cx);
                         remove_sample(picker, cx);
+                    });
 
-                        let start = Instant::now();
-                        let confirm = profile_confirmation::open_with_visibility(
-                            "TV".to_string(),
-                            panel,
-                            false,
-                            cx,
-                        )
-                        .unwrap();
-                        report("profile_confirmation", start);
+                    let start = Instant::now();
+                    let confirm = profile_confirmation::open_with_visibility(
+                        "TV".to_string(),
+                        panel,
+                        false,
+                        cx,
+                    )
+                    .await
+                    .unwrap();
+                    report("profile_confirmation", start);
+                    cx.update(|cx| {
                         assert_hidden(confirm, cx);
                         remove_sample(confirm, cx);
                     });
@@ -424,10 +432,10 @@ fn native_tray_brightness() {
                 .expect("register benchmark tray icon");
             cx.spawn(async move |cx| {
                 let _receive = _receive;
-                let mut ui = WindowManager {
+                let ui = Rc::new(std::cell::RefCell::new(WindowManager {
                     panel: Some(controls),
                     ..WindowManager::default()
-                };
+                }));
 
                 // Let Explorer place the benchmark icon before asking for its real rectangle.
                 cx.background_executor()
@@ -441,7 +449,7 @@ fn native_tray_brightness() {
                     if cooled {
                         // Same GPUI lifecycle as the real tray expiration, with
                         // the idle wait outside the measured opening interval.
-                        cx.update(|cx| ui.destroy_tray_brightness(cx));
+                        cx.update(|cx| ui.borrow_mut().destroy_tray_brightness(cx));
                         cx.background_executor()
                             .timer(Duration::from_millis(100))
                             .await;
@@ -458,7 +466,7 @@ fn native_tray_brightness() {
                     let start = Instant::now();
                     if turn == 0 || cooled {
                         cx.update(|cx| {
-                            ui.prepare_tray_brightness(cx);
+                            ui.borrow_mut().prepare_tray_brightness(cx);
                             cx.request_windowing(WindowingRequest::Windowed(
                                 GraphicalEnvironment::detect(),
                             ))
@@ -467,11 +475,13 @@ fn native_tray_brightness() {
                         .expect("prepare popover renderer");
                     }
                     let next_frame = Rc::new(Cell::new(false));
+                    WindowManager::handle(&ui, Command::ToggleTrayBrightness(anchor), &send, cx)
+                        .await
+                        .unwrap();
                     cx.update(|cx| {
-                        ui.handle(Command::ToggleTrayBrightness(anchor), &send, cx)
-                            .unwrap();
-                        let handle =
-                            AnyWindowHandle::from(ui.tray_brightness.expect("open native popover"));
+                        let handle = AnyWindowHandle::from(
+                            ui.borrow().tray_brightness.expect("open native popover"),
+                        );
                         let next_frame = next_frame.clone();
                         cx.update_window(handle, |_, window, _| {
                             // SAFETY: GPUI owns this live HWND on the current UI thread.
@@ -518,12 +528,12 @@ fn native_tray_brightness() {
                     cx.background_executor()
                         .timer(Duration::from_millis(180))
                         .await;
-                    cx.update(|cx| ui.close_tray_brightness(cx));
+                    cx.update(|cx| ui.borrow_mut().close_tray_brightness(cx));
                     cx.background_executor()
                         .timer(Duration::from_millis(80))
                         .await;
                 }
-                cx.update(|cx| ui.destroy_tray_brightness(cx));
+                cx.update(|cx| ui.borrow_mut().destroy_tray_brightness(cx));
                 cx.background_executor()
                     .timer(Duration::from_millis(200))
                     .await;

@@ -6,8 +6,8 @@ use crate::app::{
 };
 use anyhow::Result;
 use gpui::{
-    App, Bounds, Context, Entity, Role, Window, WindowBounds, WindowHandle, WindowOptions, div,
-    img, prelude::*, px, size,
+    AsyncApp, Bounds, Context, Entity, Role, Window, WindowBounds, WindowHandle, WindowOptions,
+    div, img, prelude::*, px, size,
 };
 
 #[cfg(debug_assertions)]
@@ -21,15 +21,18 @@ pub(crate) fn preview_settings() {
             displays: crate::displays::preview_displays(),
             ..DisplayPanel::default()
         });
-        open_panel(panel, cx).expect("open settings preview");
+        cx.spawn(async move |cx| {
+            open_panel(panel, cx).await.expect("open settings preview");
+        })
+        .detach();
     });
 }
 
-pub(super) fn open_panel(
+pub(super) async fn open_panel(
     panel: Entity<DisplayPanel>,
-    cx: &mut App,
+    cx: &mut AsyncApp,
 ) -> Result<WindowHandle<DisplayPanel>> {
-    let window = create_panel_window(panel, true, cx)?;
+    let window = create_panel_window(panel, true, cx).await?;
     window.update(cx, |_, window, _| -> Result<()> {
         show_hidden_window(native_window(window)?)?;
         window.activate_window();
@@ -38,12 +41,13 @@ pub(super) fn open_panel(
     Ok(window)
 }
 
-pub(super) fn create_panel_window(
+pub(super) async fn create_panel_window(
     panel: Entity<DisplayPanel>,
     show: bool,
-    cx: &mut App,
+    cx: &mut AsyncApp,
 ) -> Result<WindowHandle<DisplayPanel>> {
-    let bounds = Bounds::centered(None, size(px(700. + COMPACT_PANE_WIDTH), px(670.)), cx);
+    let bounds =
+        cx.update(|cx| Bounds::centered(None, size(px(700. + COMPACT_PANE_WIDTH), px(670.)), cx));
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -78,6 +82,7 @@ pub(super) fn create_panel_window(
             panel
         },
     )
+    .await
 }
 
 impl DisplayPanel {

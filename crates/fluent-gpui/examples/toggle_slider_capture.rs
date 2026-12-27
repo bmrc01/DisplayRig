@@ -103,41 +103,45 @@ fn main() {
             visible.origin.x - px(width + 50.),
             visible.origin.y - px(82.),
         );
-        let window = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin,
-                        size: size(px(width), px(32.)),
-                    })),
-                    show: true,
-                    focus: false,
-                    ..Default::default()
-                },
-                |_, cx| {
-                    cx.new(|_| Fixture {
-                        capture,
-                        accent: system_dark_accent(),
-                    })
-                },
-            )
-            .expect("open offscreen non-activating fixture window");
         let path = output.clone();
-        cx.update_window(*window, move |_, window, _| {
-            window.on_next_frame(move |window, cx| {
-                let image = window.render_to_image().expect("read back fixture window");
-                assert!(image.width() >= width as u32 && image.height() >= 32);
-                image.save(&path).expect("save PNG capture");
-                eprintln!(
-                    "saved {}x{} image to {}",
-                    image.width(),
-                    image.height(),
-                    path.display()
-                );
-                cx.quit();
-            });
-            window.refresh();
+        cx.spawn(async move |cx| {
+            let window = cx
+                .open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds {
+                            origin,
+                            size: size(px(width), px(32.)),
+                        })),
+                        show: true,
+                        focus: false,
+                        ..Default::default()
+                    },
+                    move |_, cx| {
+                        cx.new(|_| Fixture {
+                            capture,
+                            accent: system_dark_accent(),
+                        })
+                    },
+                )
+                .await
+                .expect("open offscreen non-activating fixture window");
+            cx.update_window(*window, move |_, window, _| {
+                window.on_next_frame(move |window, cx| {
+                    let image = window.render_to_image().expect("read back fixture window");
+                    assert!(image.width() >= width as u32 && image.height() >= 32);
+                    image.save(&path).expect("save PNG capture");
+                    eprintln!(
+                        "saved {}x{} image to {}",
+                        image.width(),
+                        image.height(),
+                        path.display()
+                    );
+                    cx.quit();
+                });
+                window.refresh();
+            })
+            .expect("schedule fixture capture");
         })
-        .expect("schedule fixture capture");
+        .detach();
     });
 }

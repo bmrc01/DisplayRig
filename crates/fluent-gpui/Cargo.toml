@@ -6,11 +6,11 @@ publish = false
 
 [dependencies]
 image = { version = "0.25", default-features = false }
-unicode-segmentation = "1.13.3"
-gpui = { package = "gpui-pre", version = "=0.3.10", default-features = false }
+unicode-segmentation = "1.14.0"
+gpui = { package = "gpui-pre", version = "=0.3.16", default-features = false }
 
 [dev-dependencies]
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", default-features = false, features = ["test-support"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", default-features = false, features = ["test-support"] }
 
 [features]
 visual-fixture = ["gpui/test-support"]
@@ -27,22 +27,9 @@ required-features = ["visual-fixture"]
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6.2"
-windows = { version = "=0.62.2", default-features = false, features = [
-    "Foundation",
-    "Graphics_Effects",
-    "System",
-    "UI_Composition",
-    "UI_Composition_Desktop",
+windows = { version = "=0.101.0", default-features = false, features = [
     "UI_ViewManagement",
     "Win32_Foundation",
-    "Win32_Graphics_Direct2D",
-    "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_Dwm",
-    "Win32_System_WinRT",
-    "Win32_System_WinRT_Composition",
-    "Win32_System_WinRT_Graphics_Direct2D",
-    "Win32_UI_Controls",
     "Win32_UI_WindowsAndMessaging",
 ] }
-windows-core = "=0.62.2"
-windows-numerics = "=0.3.1"

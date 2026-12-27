@@ -152,11 +152,11 @@ fn check_navigation(panel: &Entity<DisplayPanel>, w: &mut Window, cx: &mut App) 
     eprintln!("TitleBar click, Space, Enter and Settings overlay dismissal passed");
 }
 
-fn check_settings_expander(cx: &mut App) {
+async fn check_settings_expander(cx: &mut gpui::AsyncApp) {
     let events = Rc::new(RefCell::new(Vec::new()));
     let clicks = Rc::new(Cell::new(0));
     let center = Rc::new(Cell::new(gpui::point(px(0.), px(0.))));
-    let bounds = Bounds::centered(None, size(px(540.), px(250.)), cx);
+    let bounds = cx.update(|cx| Bounds::centered(None, size(px(540.), px(250.)), cx));
     let window = cx
         .open_window(
             WindowOptions {
@@ -165,33 +165,41 @@ fn check_settings_expander(cx: &mut App) {
                 titlebar: None,
                 ..Default::default()
             },
-            |_, cx| {
-                cx.new(|_| ToolkitInputFixture {
-                    events: events.clone(),
-                    clicks: clicks.clone(),
-                    button_center: center.clone(),
-                })
+            {
+                let events = events.clone();
+                let clicks = clicks.clone();
+                let center = center.clone();
+                move |_, cx| {
+                    cx.new(|_| ToolkitInputFixture {
+                        events,
+                        clicks,
+                        button_center: center,
+                    })
+                }
             },
         )
+        .await
         .expect("create Toolkit fixture");
-    AnyWindowHandle::from(window)
-        .update(cx, |_, w, cx| {
-            w.draw(cx).clear(cx);
-            click(center.get(), w, cx);
-            assert_eq!(clicks.get(), 1, "header action must be independent");
-            assert!(
-                events.borrow().is_empty(),
-                "embedded control must not toggle the expander"
-            );
-            click(gpui::point(px(30.), px(35.)), w, cx);
-            click(gpui::point(px(30.), px(35.)), w, cx);
-            assert_eq!(
-                &*events.borrow(),
-                &[true, false],
-                "expander header toggles both directions"
-            );
-        })
-        .expect("exercise Toolkit fixture");
+    cx.update(|cx| {
+        AnyWindowHandle::from(window)
+            .update(cx, |_, w, cx| {
+                w.draw(cx).clear(cx);
+                click(center.get(), w, cx);
+                assert_eq!(clicks.get(), 1, "header action must be independent");
+                assert!(
+                    events.borrow().is_empty(),
+                    "embedded control must not toggle the expander"
+                );
+                click(gpui::point(px(30.), px(35.)), w, cx);
+                click(gpui::point(px(30.), px(35.)), w, cx);
+                assert_eq!(
+                    &*events.borrow(),
+                    &[true, false],
+                    "expander header toggles both directions"
+                );
+            })
+            .expect("exercise Toolkit fixture");
+    });
     eprintln!("SettingsExpander: nested button independent, header toggled open and closed");
 }
 
@@ -259,22 +267,25 @@ pub(crate) fn smoke() {
             });
             let root = panel.clone();
             let bounds = Bounds::centered(None, size(px(528.), px(460.)), cx);
-            let window = cx
-                .open_window(
-                    WindowOptions {
-                        show: false,
-                        window_background: WINDOW_BACKDROP,
-                        window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        titlebar: Some(fluent_gpui::TitleBar::window_options("DisplayRig test")),
-                        ..Default::default()
-                    },
-                    |_, _| root,
-                )
-                .expect("create hidden fixture window");
-            let window = AnyWindowHandle::from(window);
-            // Windows applies the requested client size asynchronously.
-            window.update(cx, |_, w, _| w.resize(bounds.size)).unwrap();
             cx.spawn(async move |cx| {
+                let window = cx
+                    .open_window(
+                        WindowOptions {
+                            show: false,
+                            window_background: WINDOW_BACKDROP,
+                            window_bounds: Some(WindowBounds::Windowed(bounds)),
+                            titlebar: Some(fluent_gpui::TitleBar::window_options(
+                                "DisplayRig test",
+                            )),
+                            ..Default::default()
+                        },
+                        move |_, _| root,
+                    )
+                    .await
+                    .expect("create hidden fixture window");
+                let window = AnyWindowHandle::from(window);
+                // Windows applies the requested client size asynchronously.
+                cx.update(|cx| window.update(cx, |_, w, _| w.resize(bounds.size)).unwrap());
                 for (name, page) in [
                     ("Home", Page::Home),
                     ("Shortcuts", Page::Shortcuts),
@@ -378,9 +389,9 @@ pub(crate) fn smoke() {
                     window
                         .update(cx, |_, w, cx| w.draw(cx).clear(cx))
                         .expect("draw name dialog");
-                    tray_brightness::draw_hidden_fixture(cx);
-                    check_settings_expander(cx);
                 });
+                tray_brightness::draw_hidden_fixture(cx).await;
+                check_settings_expander(cx).await;
                 #[cfg(feature = "visual-tests")]
                 welcome::capture_fixtures(cx).await;
                 #[cfg(feature = "visual-tests")]
@@ -457,88 +468,68 @@ async fn capture_popovers(cx: &mut gpui::AsyncApp) {
             })
         });
 
-        type PopoverFactory = (
-            &'static str,
-            gpui::Size<Pixels>,
-            Box<dyn FnOnce(&mut App) -> AnyWindowHandle>,
-        );
-        let factories: Vec<PopoverFactory> = vec![
+        let popovers = [
             (
                 "Popover-TrayBrightness",
                 size(px(360.), px(286.)),
-                Box::new({
-                    let panel = panel.clone();
-                    move |cx| AnyWindowHandle::from(tray_brightness::open_hidden_fixture(panel, cx))
-                }),
+                AnyWindowHandle::from(
+                    tray_brightness::open_hidden_fixture(panel.clone(), cx).await,
+                ),
             ),
             (
                 "Popover-BrightnessHud",
                 size(px(276.), px(104.)),
-                Box::new({
-                    let panel = panel.clone();
-                    move |cx| AnyWindowHandle::from(brightness_hud::open_hidden_fixture(panel, cx))
-                }),
+                AnyWindowHandle::from(brightness_hud::open_hidden_fixture(panel.clone(), cx).await),
             ),
-            (
-                "Popover-ProfilePicker",
-                size(px(360.), px(174.)),
-                Box::new({
-                    let active = active.clone();
-                    let tv = tv.clone();
-                    move |cx| {
-                        let (send, _) = async_channel::unbounded();
-                        AnyWindowHandle::from(
-                            profile_picker::open_with_visibility(
-                                [("Desk".to_string(), active.clone()), ("TV".to_string(), tv)],
-                                Some(&displays::ProfileState {
-                                    connected: active.keys().cloned().collect(),
-                                    active,
-                                }),
-                                crate::shortcuts::ShortcutSettings::default()
-                                    .chord(&ShortcutAction::ProfilePicker),
-                                choice,
-                                send,
-                                false,
-                                cx,
-                            )
-                            .expect("open hidden profile picker"),
-                        )
-                    }
-                }),
-            ),
-            (
-                "Popover-ProfileConfirmation",
-                size(px(400.), px(240.)),
-                Box::new({
-                    let panel = panel.clone();
-                    let tv = tv.clone();
-                    move |cx| {
-                        let confirm_handle = profile_confirmation::open_with_visibility(
-                            "TV".into(),
-                            panel.clone(),
-                            false,
-                            cx,
-                        )
-                        .expect("open hidden profile confirmation");
-                        let confirm = AnyWindowHandle::from(confirm_handle);
-                        let confirm_id = confirm.window_id();
-                        let preview = displays::fixture_preview(&tv)
-                            .expect("fixture preview")
-                            .expect("some preview");
-                        panel.update(cx, |p, cx| {
-                            p.pending = Some(PendingPreview::for_fixture(preview, confirm_id, cx));
-                            cx.notify();
-                        });
-                        confirm
-                    }
-                }),
-            ),
+            ("Popover-ProfilePicker", size(px(360.), px(174.)), {
+                let (send, _) = async_channel::unbounded();
+                AnyWindowHandle::from(
+                    profile_picker::open_with_visibility(
+                        [
+                            ("Desk".to_string(), active.clone()),
+                            ("TV".to_string(), tv.clone()),
+                        ],
+                        Some(&displays::ProfileState {
+                            connected: active.keys().cloned().collect(),
+                            active: active.clone(),
+                        }),
+                        crate::shortcuts::ShortcutSettings::default()
+                            .chord(&ShortcutAction::ProfilePicker),
+                        choice,
+                        send,
+                        false,
+                        cx,
+                    )
+                    .await
+                    .expect("open hidden profile picker"),
+                )
+            }),
+            ("Popover-ProfileConfirmation", size(px(400.), px(240.)), {
+                let confirm_handle = profile_confirmation::open_with_visibility(
+                    "TV".into(),
+                    panel.clone(),
+                    false,
+                    cx,
+                )
+                .await
+                .expect("open hidden profile confirmation");
+                let confirm = AnyWindowHandle::from(confirm_handle);
+                let confirm_id = confirm.window_id();
+                let preview = displays::fixture_preview(&tv)
+                    .expect("fixture preview")
+                    .expect("some preview");
+                cx.update(|cx| {
+                    panel.update(cx, |p, cx| {
+                        p.pending = Some(PendingPreview::for_fixture(preview, confirm_id, cx));
+                        cx.notify();
+                    });
+                });
+                confirm
+            }),
         ];
-        for (name, window_size, open) in factories {
-            let handle = cx.update(|cx| {
-                let handle = open(cx);
+        for (name, window_size, handle) in popovers {
+            cx.update(|cx| {
                 let _ = handle.update(cx, |_, w, _| w.resize(window_size));
-                handle
             });
             cx.background_executor()
                 .timer(Duration::from_millis(80))

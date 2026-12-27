@@ -14,23 +14,23 @@ hot-reload = ["gpui/hot-reload"]
 
 [target.'cfg(windows)'.dependencies]
 anyhow = "1"
-zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 async-channel = "2"
 fluent-gpui = { path = "crates/fluent-gpui" }
 brightness = { version = "0.8", default-features = false }
-gpui = { package = "gpui-pre", version = "=0.3.10", default-features = false }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.10", default-features = false }
+gpui = { package = "gpui-pre", version = "=0.3.16", default-features = false }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", default-features = false }
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
-tray-icon = { version = "0.28", default-features = false }
-ureq = "3.4"
+tray-icon = { version = "0.29", default-features = false }
+ureq = "3.6"
 # Keep the stable updater protocol and CLI; see the vendored crate's UPSTREAM.md.
 velopack = { version = "=1.2.161", path = "vendor/velopack-1.2.161" }
 winreg = "0.56"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "ApplicationModel",
     "Foundation_Collections",
     "Storage",

@@ -92,41 +92,45 @@ fn main() {
     gpui_platform::application().run(move |cx: &mut App| {
         let visible = cx.displays()[0].visible_bounds();
         let origin = gpui::point(visible.origin.x - px(220.), visible.origin.y - px(220.));
-        let handle = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin,
-                        size: size(px(150.), px(152.)),
-                    })),
-                    show: true,
-                    focus: false,
-                    ..Default::default()
-                },
-                |_, cx| {
-                    cx.new(|_| Fixture {
-                        light,
-                        selected,
-                        accent: gallery_accent(light),
-                    })
-                },
-            )
-            .expect("open non-activating off-screen fixture");
         let output = path.clone();
-        cx.update_window(*handle, move |_, window, _| {
-            window.on_next_frame(move |window, cx| {
-                let image = window.render_to_image().expect("read fixture pixels");
-                image.save(&output).expect("save fixture capture");
-                eprintln!(
-                    "saved {}x{} candidate to {}",
-                    image.width(),
-                    image.height(),
-                    output.display()
-                );
-                cx.quit();
-            });
-            window.refresh();
+        cx.spawn(async move |cx| {
+            let handle = cx
+                .open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds {
+                            origin,
+                            size: size(px(150.), px(152.)),
+                        })),
+                        show: true,
+                        focus: false,
+                        ..Default::default()
+                    },
+                    move |_, cx| {
+                        cx.new(|_| Fixture {
+                            light,
+                            selected,
+                            accent: gallery_accent(light),
+                        })
+                    },
+                )
+                .await
+                .expect("open non-activating off-screen fixture");
+            cx.update_window(*handle, move |_, window, _| {
+                window.on_next_frame(move |window, cx| {
+                    let image = window.render_to_image().expect("read fixture pixels");
+                    image.save(&output).expect("save fixture capture");
+                    eprintln!(
+                        "saved {}x{} candidate to {}",
+                        image.width(),
+                        image.height(),
+                        output.display()
+                    );
+                    cx.quit();
+                });
+                window.refresh();
+            })
+            .expect("schedule off-screen fixture capture");
         })
-        .expect("schedule off-screen fixture capture");
+        .detach();
     });
 }

@@ -397,6 +397,11 @@ pub(crate) fn preview_welcome(theme: &str, onboarding: bool) {
             gpui::KeyBinding::new("tab", NextControl, None),
             gpui::KeyBinding::new("shift-tab", PreviousControl, None),
         ]);
-        welcome::open_with_theme(choice, onboarding, cx).expect("open welcome preview");
+        cx.spawn(async move |cx| {
+            welcome::open_with_theme(choice, onboarding, cx)
+                .await
+                .expect("open welcome preview");
+        })
+        .detach();
     });
 }

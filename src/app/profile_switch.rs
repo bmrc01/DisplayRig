@@ -117,30 +117,34 @@ impl PendingPreview {
 
 impl DisplayPanel {
     pub(super) fn apply(&mut self, name: String, layout: Layout, cx: &mut Context<Self>) {
-        let owner = cx.entity().downgrade();
-        cx.defer(move |cx| {
+        cx.spawn(async move |owner, cx| {
             let Some(panel) = owner.upgrade() else { return };
-            let state = panel.read(cx);
-            if state.switching
-                || state.confirmation_in_progress()
-                || state.close_requested
-                || state.quit_requested
-            {
+            let blocked = cx.update(|cx| {
+                let state = panel.read(cx);
+                state.switching
+                    || state.confirmation_in_progress()
+                    || state.close_requested
+                    || state.quit_requested
+            });
+            if blocked {
                 return;
             }
-            match profile_confirmation::open(name, panel.clone(), cx) {
+            match profile_confirmation::open(name, panel.clone(), cx).await {
                 Ok(confirmation) => {
                     let id = AnyWindowHandle::from(confirmation).window_id();
                     panel.update(cx, |panel, cx| {
                         panel.apply_profile(layout, ApplyMode::Confirm(Some(id)), cx)
                     });
                 }
-                Err(error) => panel.update(cx, |panel, cx| {
-                    panel.report_error(error);
-                    cx.notify();
-                }),
+                Err(error) => {
+                    panel.update(cx, |panel, cx| {
+                        panel.report_error(error);
+                        cx.notify();
+                    });
+                }
             }
-        });
+        })
+        .detach();
     }
 
     pub(super) fn apply_profile(
