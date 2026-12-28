@@ -4,6 +4,7 @@ version = "0.7.1"
 edition = "2024"
 description = "Adjust monitor brightness and switch display profiles from the Windows system tray"
 authors = ["bmrc01"]
+license = "MIT"
 repository = "https://github.com/bmrc01/displayrig"
 readme = "README.md"
 publish = false

@@ -26,3 +26,7 @@ On Windows, gpui-pre 0.3.16 uses the lower DirectComposition target for its own 
 Selected visual properties and behavior tests come from pinned WinUI sources. Coverage is partial, and appearance and behavior can differ from WinUI.
 
 Run [`./tools/test-winui-parity.ps1`](tools/test-winui-parity.ps1) to check generated files against the pinned sources and run library tests.
+
+## License
+
+Fluent GPUI is licensed under the [MIT License](../../LICENSE). Bundled upstream notices are included in [WINUI-LICENSE.txt](WINUI-LICENSE.txt), [TOOLKIT-LICENSE.txt](TOOLKIT-LICENSE.txt), [GPUI-LICENSE-APACHE.txt](GPUI-LICENSE-APACHE.txt), and [examples/assets/fluent-system-icons-LICENSE.txt](examples/assets/fluent-system-icons-LICENSE.txt).
