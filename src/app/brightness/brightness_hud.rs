@@ -418,6 +418,38 @@ pub(in crate::app) async fn open_hidden_fixture(
 }
 
 #[cfg(debug_assertions)]
+pub(in crate::app) async fn open_store_preview(
+    controls: Entity<DisplayPanel>,
+    cx: &mut gpui::AsyncApp,
+) -> anyhow::Result<WindowHandle<BrightnessHud>> {
+    let placement = cx.update(|cx| {
+        let entries = hud_entries(controls.read(cx));
+        let desired = hud_size(entries.len());
+        placement_for_display(None, desired, cx)
+    });
+    let handle = open_window(
+        placement.bounds,
+        placement,
+        controls,
+        true,
+        Rc::new(Cell::new(true)),
+        false,
+        true,
+        cx,
+    )
+    .await?;
+    let _ = handle.update(cx, |_, window, _| {
+        if let Ok(hwnd) = native_window(window) {
+            // SAFETY: Isolated preview window owned by GPUI.
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+            }
+        }
+    });
+    Ok(handle)
+}
+
+#[cfg(debug_assertions)]
 pub(crate) fn preview(monitors: Option<usize>) {
     gpui_platform::application().run(move |cx| {
         let controls = cx.new(|_| {

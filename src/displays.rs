@@ -53,6 +53,30 @@ impl Display {
         }
     }
 
+    #[cfg(debug_assertions)]
+    pub(crate) fn store_fixture(
+        id: &str,
+        name: &str,
+        active: bool,
+        settings: DisplaySettings,
+        brightness: Option<u32>,
+        sdr_brightness: Option<u32>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            active,
+            settings,
+            scaling: Some(Scaling::preview_default()),
+            brightness,
+            sdr_brightness,
+            brightness_error: None,
+            brightness_control: None,
+            power_control: None,
+            power_on: true,
+        }
+    }
+
     #[cfg(test)]
     pub fn power_eligible(&self) -> bool {
         self.power_control.is_some() && self.power_on

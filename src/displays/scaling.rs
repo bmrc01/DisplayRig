@@ -36,6 +36,15 @@ pub(super) struct Scaling {
 }
 
 impl Scaling {
+    #[cfg(debug_assertions)]
+    pub(super) fn preview_default() -> Self {
+        Self {
+            recommended: 0,
+            current_relative: 0,
+            max: 4,
+        }
+    }
+
     pub(super) fn read(source: DISPLAYCONFIG_PATH_SOURCE_INFO) -> Result<Self> {
         let mut packet = GetScale {
             header: DISPLAYCONFIG_DEVICE_INFO_HEADER {

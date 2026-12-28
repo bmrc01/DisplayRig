@@ -105,6 +105,14 @@ fn main() {
         return;
     }
     #[cfg(debug_assertions)]
+    if let Some(scene) =
+        std::env::args().find_map(|arg| arg.strip_prefix("--store-scene=").map(str::to_owned))
+    {
+        analytics::preview(false);
+        app::preview_store_scene(&scene);
+        return;
+    }
+    #[cfg(debug_assertions)]
     if std::env::args().any(|arg| arg == "--settings-preview") {
         analytics::preview(false);
         app::preview_settings();

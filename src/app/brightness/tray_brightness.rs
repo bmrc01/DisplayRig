@@ -259,6 +259,46 @@ async fn open_at(
     Ok(handle)
 }
 
+#[cfg(debug_assertions)]
+pub(in crate::app) async fn open_store_preview(
+    controls: Entity<DisplayPanel>,
+    cx: &mut gpui::AsyncApp,
+) -> anyhow::Result<WindowHandle<TrayBrightness>> {
+    let (send, _) = async_channel::unbounded();
+    let (display_id, bounds) = cx.update(|cx| {
+        let desired_height = controls.read(cx).tray_height();
+        if let Some(display) = cx.primary_display() {
+            let work = display.visible_bounds();
+            let margin = px(12.);
+            let origin = point(
+                (work.right() - px(WIDTH) - margin).max(work.left() + margin),
+                (work.bottom() - desired_height - margin).max(work.top() + margin),
+            );
+            (
+                Some(display.id()),
+                Bounds::new(origin, size(px(WIDTH), desired_height)),
+            )
+        } else {
+            (
+                None,
+                Bounds::centered(None, size(px(WIDTH), desired_height), cx),
+            )
+        }
+    });
+    open_at(
+        bounds,
+        display_id,
+        controls,
+        send,
+        true,
+        Rc::new(Cell::new(true)),
+        true,
+        false,
+        cx,
+    )
+    .await
+}
+
 /// Standalone UI preview: no tray, display enumeration, or power commands.
 #[cfg(debug_assertions)]
 pub(crate) fn preview() {

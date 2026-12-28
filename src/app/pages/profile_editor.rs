@@ -274,6 +274,35 @@ impl DisplayPanel {
         Ok(())
     }
 
+    #[cfg(debug_assertions)]
+    pub(in crate::app) fn open_store_editor(
+        &mut self,
+        name: &str,
+        modes: BTreeMap<String, Vec<VideoMode>>,
+        cx: &mut Context<Self>,
+    ) {
+        assert!(self.preview_mock);
+        let layout = self
+            .profiles
+            .as_ref()
+            .and_then(|profiles| profiles.entries.get(name))
+            .cloned()
+            .or_else(|| self.active.clone())
+            .expect("store fixture layout");
+        self.editor = Some(Editor::new(
+            Draft {
+                name: name.to_owned(),
+                original_name: Some(name.to_owned()),
+                layout,
+                ..Default::default()
+            },
+            modes,
+            &self.displays,
+            self.profiles.as_ref().expect("store fixture profiles"),
+        ));
+        cx.notify();
+    }
+
     #[cfg(any(test, debug_assertions))]
     pub(in crate::app) fn benchmark_open_editor(&mut self, cx: &mut Context<Self>) {
         assert!(self.preview_mock);

@@ -31,6 +31,8 @@ mod fluent_integration;
 mod layout_thumbnail;
 mod main_window;
 mod navigation;
+#[cfg(debug_assertions)]
+mod store_preview;
 use layout_thumbnail::layout_thumbnail;
 mod pages;
 #[cfg(test)]
@@ -65,6 +67,8 @@ use profile_switch::{
     profile_picker::{self, ProfilePicker},
 };
 pub(crate) use runtime::run;
+#[cfg(debug_assertions)]
+pub(crate) use store_preview::run as preview_store_scene;
 use theme::{BODY_FONT, MicaChrome, Theme, ThemeChoice, WINDOW_BACKDROP};
 #[cfg(debug_assertions)]
 pub(crate) use tray_brightness::frame_benchmark as tray_brightness_benchmark;
