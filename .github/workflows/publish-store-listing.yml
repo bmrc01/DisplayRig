@@ -29,7 +29,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -37,15 +37,15 @@ jobs:
         shell: powershell
         run: |
           Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module -Name StoreBroker -Scope CurrentUser -Force
+          Install-Module -Name StoreBroker -RequiredVersion 1.21.2 -Scope CurrentUser -Force
 
       - name: Publish Store listings
         shell: powershell
         env:
-          MSSTORE_PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
-          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
-          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_RELEASE_CLIENT_ID }}
-          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_RELEASE_CLIENT_SECRET }}
+          PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
+          TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          CLIENT_ID: ${{ secrets.MSSTORE_RELEASE_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.MSSTORE_RELEASE_CLIENT_SECRET }}
           PUBLISH_MODE: ${{ inputs.publish_mode }}
           COMMIT_SUBMISSION: ${{ inputs.commit }}
         run: |
@@ -55,4 +55,4 @@ jobs:
           if ($env:COMMIT_SUBMISSION -eq 'true') {
             $publishArgs['Commit'] = $true
           }
-          ./tools/publish-store-listing.ps1 @publishArgs
+          ./tools/publish-store.ps1 @publishArgs

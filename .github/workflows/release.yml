@@ -59,7 +59,9 @@ jobs:
     needs: build
     if: ${{ !contains(github.ref_name, '-') && !contains(github.ref_name, '+') }}
     environment: microsoft-store
-    concurrency: microsoft-store-submission
+    concurrency:
+      group: microsoft-store-submission
+      cancel-in-progress: false
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -77,17 +79,18 @@ jobs:
       - name: Verify MSIX package
         run: ./tools/test-store-msix.ps1 -Tag $env:GITHUB_REF_NAME -Directory submission
 
-      - name: Install Microsoft Store CLI
-        uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
-        with:
-          version: v0.4.5
+      - name: Install StoreBroker
+        shell: powershell
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module -Name StoreBroker -RequiredVersion 1.21.2 -Scope CurrentUser -Force
 
-      - name: Publish to Microsoft Store
+      - name: Publish MSIX and Store listings
+        shell: powershell
         env:
           RELEASE_TAG: ${{ github.ref_name }}
           PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
           TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
-          SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
           CLIENT_ID: ${{ secrets.MSSTORE_RELEASE_CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.MSSTORE_RELEASE_CLIENT_SECRET }}
-        run: ./tools/publish-store.ps1
+        run: ./tools/publish-store.ps1 -PublishMode Immediate -Commit

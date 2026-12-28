@@ -1,72 +1,154 @@
-# Publishes a verified DisplayRig MSIX to Microsoft Store certification.
+# Publishes DisplayRig to Microsoft Store via StoreBroker.
+# With -ReleaseTag (or -AppxPath), submits both the MSIX package (-ReplacePackages) and localized listings (-UpdateListings) atomically.
+# Without a package, updates listings only (-UpdateListings), preserving existing packages, pricing, markets, visibility, and trailers.
+param(
+    [string]$ProductId = $(if ($env:PRODUCT_ID) { $env:PRODUCT_ID } elseif ($env:MSSTORE_PRODUCT_ID) { $env:MSSTORE_PRODUCT_ID } else { '9P0VGMPCNXVK' }),
+    [string]$TenantId = $(if ($env:TENANT_ID) { $env:TENANT_ID } else { $env:MSSTORE_TENANT_ID }),
+    [string]$ClientId = $(if ($env:CLIENT_ID) { $env:CLIENT_ID } elseif ($env:MSSTORE_CLIENT_ID) { $env:MSSTORE_CLIENT_ID } else { $env:MSSTORE_RELEASE_CLIENT_ID }),
+    [string]$ClientSecret = $(if ($env:CLIENT_SECRET) { $env:CLIENT_SECRET } elseif ($env:MSSTORE_CLIENT_SECRET) { $env:MSSTORE_CLIENT_SECRET } else { $env:MSSTORE_RELEASE_CLIENT_SECRET }),
+    [string]$ReleaseTag = $env:RELEASE_TAG,
+    [string]$AppxPath = '',
+    [string]$OutPath = 'target/store',
+    [string]$OutName = 'DisplayRig',
+    [ValidateSet('Manual', 'Immediate')]
+    [string]$PublishMode = 'Manual',
+    [int]$CommitPollTimeoutSeconds = 120,
+    [switch]$AllowDropListings,
+    [switch]$AllowDropPromotionalImages,
+    [switch]$Commit
+)
+
 $ErrorActionPreference = 'Stop'
-$PSNativeCommandUseErrorActionPreference = $true
+$VerbosePreference = 'SilentlyContinue'
+$storeBrokerVersion = '1.21.2'
 
-if ($env:PRODUCT_ID -cne '9P0VGMPCNXVK' -or !$env:SELLER_ID -or
-    !$env:CLIENT_SECRET -or !$env:CLIENT_ID -or $env:TENANT_ID -notmatch '^[a-z0-9.-]+$' -or
-    $env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
-    throw 'Invalid Store configuration or release tag.'
+function Redact-Secrets([string]$Text) {
+    if (-not $Text) { return '' }
+    $sanitized = [regex]::Replace($Text, 'https://[^\s"''<>]*blob\.core\.windows\.net[^\s"''<>]*', '<redacted-blob-url>')
+    $sanitized = [regex]::Replace($sanitized, '([?&](?:sig|se|sp|sv|sr)=)[^&\s"''<>]+', '$1<redacted>')
+    return $sanitized
 }
-$file = Get-Item -LiteralPath "submission/DisplayRig-$($env:RELEASE_TAG.Substring(1))-x64.msix"
 
-function Write-SanitizedLines([object[]]$Output) {
-    foreach ($item in $Output) {
-        $line = "$item"
-        $line = [regex]::Replace($line, 'https://[^\s"''<>]*blob\.core\.windows\.net[^\s"''<>]*', '<redacted-blob-url>')
-        $line = [regex]::Replace($line, '([?&](?:sig|se|sp|sv|sr)=)[^&\s"''<>]+', '$1<redacted>')
-        if ($line.Trim()) { Write-Host $line }
+if ($ProductId -cne '9P0VGMPCNXVK' -or -not $TenantId -or -not $ClientId -or -not $ClientSecret -or
+    $TenantId -notmatch '^[a-zA-Z0-9.-]+$') {
+    throw 'Invalid or missing StoreBroker credentials/configuration.'
+}
+
+$expectedVersion = ''
+if ($ReleaseTag) {
+    if ($ReleaseTag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+        throw "Invalid ReleaseTag '$ReleaseTag' (expected vX.Y.Z)."
+    }
+    $expectedVersion = $ReleaseTag.Substring(1)
+    if (-not $AppxPath) {
+        $AppxPath = "submission/DisplayRig-$expectedVersion-x64.msix"
     }
 }
 
-function Invoke-StoreCli([string[]]$Arguments) {
-    $prevEap = $ErrorActionPreference
-    $prevNative = $PSNativeCommandUseErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $PSNativeCommandUseErrorActionPreference = $false
-    try {
-        $output = & msstore @Arguments 2>&1
-        $exitCode = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $prevEap
-        $PSNativeCommandUseErrorActionPreference = $prevNative
+$buildArgs = @{
+    OutPath = $OutPath
+    OutName = $OutName
+}
+if ($AppxPath) {
+    $msix = Get-Item -LiteralPath $AppxPath
+    $buildArgs['AppxPath'] = $msix.FullName
+}
+if ($expectedVersion) {
+    $buildArgs['ExpectedVersion'] = $expectedVersion
+}
+
+& (Join-Path $PSScriptRoot 'build-store-listing.ps1') @buildArgs
+
+Import-Module StoreBroker -RequiredVersion $storeBrokerVersion -ErrorAction Stop
+# Disable StoreBroker telemetry and file logging after import so SAS URLs are never persisted to disk.
+$global:SBDisableTelemetry = $true
+$global:SBLoggingEnabled = $false
+
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$fullOutPath = Join-Path $repoRoot $OutPath
+$jsonPath = Join-Path $fullOutPath "$OutName.json"
+$zipPath = Join-Path $fullOutPath "$OutName.zip"
+$localPayload = Get-Content -LiteralPath $jsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$localLocales = @($localPayload.listings.PSObject.Properties.Name | ForEach-Object { $_.ToLowerInvariant() })
+
+try {
+    $secureSecret = ConvertTo-SecureString $ClientSecret -AsPlainText -Force
+    $credential = New-Object System.Management.Automation.PSCredential($ClientId, $secureSecret)
+    Set-StoreBrokerAuthentication -TenantId $TenantId -Credential $credential
+
+    $app = Get-Application -AppId $ProductId -NoStatus
+    if ($app.id -ne $ProductId -or $app.packageIdentityName -cne 'bmrc.DisplayRig' -or
+        -not $app.lastPublishedApplicationSubmission.id) {
+        throw "Expected the published DisplayRig product (got $($app.id) / $($app.packageIdentityName))."
     }
-    Write-SanitizedLines $output
-    if ($exitCode -ne 0) {
-        throw "msstore $($Arguments[0]) failed with exit code $exitCode."
+    if ($null -ne $app.pendingApplicationSubmission) {
+        throw "Pending submission ($($app.pendingApplicationSubmission.id)) already exists in Partner Center. Resolve it before retrying."
     }
-}
 
-function Read-StoreJson([string[]]$Lines) {
-    # CLI 0.4.5 emits pretty JSON after progress text. Never log signed URLs.
-    $start = [Array]::IndexOf($Lines, '{')
-    $end = [Array]::LastIndexOf($Lines, '}')
-    if ($start -lt 0 -or $end -le $start) { throw 'Expected JSON from the Store CLI.' }
-    try {
-        ConvertFrom-Json -InputObject ($Lines[$start..$end] -join "`n")
-    } catch { throw 'Invalid Store CLI response.' }
-}
+    # Guard against accidentally deleting remote-only listings or promotional images managed in Partner Center.
+    $published = Get-ApplicationSubmission -AppId $ProductId -SubmissionId $app.lastPublishedApplicationSubmission.id -NoStatus
+    if ($published.listings) {
+        $remoteLocales = @($published.listings.PSObject.Properties.Name | ForEach-Object { $_.ToLowerInvariant() })
+        $droppedLocales = @($remoteLocales | Where-Object { $localLocales -notcontains $_ })
+        if ($droppedLocales.Count -gt 0 -and -not $AllowDropListings) {
+            throw "Refusing to drop published Store listing locale(s) not present in store/pdps: $($droppedLocales -join ', '). Add their PDPs or pass -AllowDropListings."
+        }
+        if (-not $AllowDropPromotionalImages) {
+            foreach ($prop in $published.listings.PSObject.Properties) {
+                $promoImages = @($prop.Value.baseListing.images | Where-Object { $_.imageType -and $_.imageType -ine 'Screenshot' })
+                if ($promoImages.Count -gt 0) {
+                    $types = ($promoImages | ForEach-Object { $_.imageType } | Select-Object -Unique) -join ', '
+                    throw "Refusing to overwrite published listing '$($prop.Name)' containing promotional image(s) [$types] absent from PDPs. Add them to AdditionalAssets or pass -AllowDropPromotionalImages."
+                }
+            }
+        }
+    }
 
-msstore reconfigure --tenantId $env:TENANT_ID --sellerId $env:SELLER_ID --clientId $env:CLIENT_ID --clientSecret $env:CLIENT_SECRET
+    $updateArgs = @{
+        AppId                       = $ProductId
+        SubmissionDataPath          = $jsonPath
+        PackagePath                 = $zipPath
+        UpdateListings              = $true
+        UpdateNotesForCertification = $true
+        TargetPublishMode           = $PublishMode
+        NoStatus                    = $true
+    }
+    if ($AppxPath) {
+        $updateArgs['ReplacePackages'] = $true
+    }
 
-# CLI 0.4.5 can delete an existing submission when publishing a new one.
-# Check first so we never discard an unexpected pending submission.
-$app = Read-StoreJson @(msstore apps get $env:PRODUCT_ID)
-if ($app.id -ne $env:PRODUCT_ID -or $app.packageIdentityName -cne 'bmrc.DisplayRig' -or
-    !$app.lastPublishedApplicationSubmission.id -or
-    !$app.PSObject.Properties['PendingApplicationSubmission']) {
-    throw 'Expected the published DisplayRig product.'
-}
-if ($null -ne $app.PendingApplicationSubmission) {
-    throw 'Pending submission found in Partner Center. Resolve it before retrying.'
-}
+    # The second return value is the signed Azure Blob upload URL; never log it.
+    $submissionId, $null = Update-ApplicationSubmission @updateArgs
+    Write-Host "Updated Store submission $submissionId (ReplacePackages=$([bool]$AppxPath), UpdateListings=True, PublishMode=$PublishMode)."
 
-Write-Host "Publishing $($file.Name) to Microsoft Store..."
-Invoke-StoreCli @('publish', $file.FullName, '--appId', $env:PRODUCT_ID)
+    if (-not $Commit) {
+        Write-Host "Submission $submissionId left uncommitted. Complete it via Complete-ApplicationSubmission -AppId $ProductId -SubmissionId $submissionId (do not edit in Partner Center if completing via API)."
+        return
+    }
 
-$submission = Read-StoreJson @(msstore submission get $env:PRODUCT_ID 2>$null)
-if ($submission.Status -in 'PendingCommit', 'CommitFailed') {
-    throw "Store submission did not reach certification (Status='$($submission.Status)')."
+    Complete-ApplicationSubmission -AppId $ProductId -SubmissionId $submissionId -NoStatus
+
+    $deadline = (Get-Date).AddSeconds($CommitPollTimeoutSeconds)
+    $submission = Get-ApplicationSubmission -AppId $ProductId -SubmissionId $submissionId -NoStatus
+    while ($submission.status -in @('PendingCommit', 'CommitStarted') -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 5
+        $submission = Get-ApplicationSubmission -AppId $ProductId -SubmissionId $submissionId -NoStatus
+    }
+
+    $acceptedStatuses = @('PreProcessing', 'Certification', 'Release', 'Publishing', 'Published')
+    if ($acceptedStatuses -notcontains $submission.status) {
+        $detailErrors = @()
+        if ($submission.statusDetails -and $submission.statusDetails.errors) {
+            $detailErrors = @($submission.statusDetails.errors | ForEach-Object { "$($_.code): $(Redact-Secrets $_.details)" })
+        }
+        $suffix = if ($detailErrors.Count -gt 0) { " Errors: $($detailErrors -join ' | ')" } else { '' }
+        throw "Store submission $submissionId did not enter certification (Status='$($submission.status)').$suffix"
+    }
+
+    $packages = @($submission.applicationPackages | Where-Object fileStatus -ne 'PendingDelete')
+    $pkgSummary = ($packages | ForEach-Object { "$($_.fileName) ($($_.version)/$($_.fileStatus))" }) -join ', '
+    $locales = ($submission.listings.PSObject.Properties.Name | Sort-Object) -join ', '
+    Write-Host "Store submission $submissionId committed: Status=$($submission.status); Locales=[$locales]; Packages=[$pkgSummary]"
+} catch {
+    throw (Redact-Secrets $_.Exception.Message)
 }
-$packages = @($submission.ApplicationPackages | Where-Object FileStatus -ne 'PendingDelete')
-$summary = ($packages | ForEach-Object { "$($_.FileName) ($($_.Version)/$($_.FileStatus))" }) -join ', '
-Write-Host "Store submission committed: Status=$($submission.Status); Packages=[$summary]"

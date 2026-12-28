@@ -6,14 +6,18 @@ on:
     paths:
       - 'store/**'
       - 'tools/build-store-listing.ps1'
-      - 'tools/publish-store-listing.ps1'
+      - 'tools/publish-store.ps1'
       - '.github/workflows/store-media.yml'
+      - '.github/workflows/publish-store-listing.yml'
+      - '.github/workflows/release.yml'
   pull_request:
     paths:
       - 'store/**'
       - 'tools/build-store-listing.ps1'
-      - 'tools/publish-store-listing.ps1'
+      - 'tools/publish-store.ps1'
       - '.github/workflows/store-media.yml'
+      - '.github/workflows/publish-store-listing.yml'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
 
 permissions:
@@ -37,7 +41,7 @@ jobs:
         shell: powershell
         run: |
           Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module -Name StoreBroker -Scope CurrentUser -Force
+          Install-Module -Name StoreBroker -RequiredVersion 1.21.2 -Scope CurrentUser -Force
 
       - name: Validate PDPs, screenshots, and build StoreBroker package
         shell: powershell
