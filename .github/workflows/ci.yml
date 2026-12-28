@@ -6,20 +6,28 @@ on:
     paths-ignore:
       - '**/*.md'
       - 'store/**'
+      - 'tools/build-store-listing.ps1'
+      - 'tools/publish-store-listing.ps1'
+      - 'tools/capture-store-screenshots.ps1'
       - '.claude/**'
       - 'posthog.json'
       - 'prek.toml'
       - '.github/dependabot.yml'
       - '.github/workflows/release.yml'
+      - '.github/workflows/store-media.yml'
   pull_request:
     paths-ignore:
       - '**/*.md'
       - 'store/**'
+      - 'tools/build-store-listing.ps1'
+      - 'tools/publish-store-listing.ps1'
+      - 'tools/capture-store-screenshots.ps1'
       - '.claude/**'
       - 'posthog.json'
       - 'prek.toml'
       - '.github/dependabot.yml'
       - '.github/workflows/release.yml'
+      - '.github/workflows/store-media.yml'
   workflow_dispatch:
 
 permissions:

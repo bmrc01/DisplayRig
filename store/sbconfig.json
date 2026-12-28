@@ -1,0 +1,49 @@
+{
+  "packageParameters": {
+    "PDPRootPath": "",
+    "Release": "",
+    "PDPInclude": [
+      "pdp.xml"
+    ],
+    "PDPExclude": [],
+    "LanguageExclude": [
+      "default"
+    ],
+    "ImagesRootPath": "",
+    "MediaFallbackLanguage": "media",
+    "AppxPath": [],
+    "OutPath": "",
+    "OutName": "DisplayRig",
+    "DisableAutoPackageNameFormatting": false
+  },
+  "appSubmission": {
+    "appId": "9P0VGMPCNXVK",
+    "targetPublishMode": "Manual",
+    "targetPublishDate": "1601-01-01T00:00:00.0000000Z",
+    "visibility": "Public",
+    "pricing": {
+      "priceId": "Free",
+      "trialPeriod": "NoFreeTrial",
+      "marketSpecificPricings": {},
+      "sales": []
+    },
+    "allowTargetFutureDeviceFamilies": {
+      "Xbox": false,
+      "Team": false,
+      "Holographic": false,
+      "Desktop": true,
+      "Mobile": false
+    },
+    "allowMicrosoftDecideAppAvailabilityToFutureDeviceFamilies": false,
+    "enterpriseLicensing": "OnlineAndOffline",
+    "applicationCategory": "UtilitiesAndTools",
+    "hardwarePreferences": [],
+    "hasExternalInAppProducts": false,
+    "meetAccessibilityGuidelines": false,
+    "canInstallOnRemovableMedia": true,
+    "automaticBackupEnabled": false,
+    "isGameDvrEnabled": false,
+    "gamingOptions": [],
+    "notesForCertification": "DisplayRig runs in the Windows system tray. Click the tray icon to open the brightness flyout, double-click it (or launch from Start) to open Display settings. External monitor hardware brightness and power-off require DDC/CI support; HDR and SDR content brightness use native Windows APIs."
+  }
+}

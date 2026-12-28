@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ProductDescription
+  xmlns="http://schemas.microsoft.com/appx/2012/ProductDescription"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  Release=""
+  language="en-us"
+  xml:lang="en-us">
+  <AppStoreName _locID="App_AppStoreName"></AppStoreName>
+  <Keywords>
+    <!-- Up to 7 keywords, max 40 chars each, max 21 words total -->
+    <Keyword _locID="App_keyword1">monitor brightness</Keyword>
+    <Keyword _locID="App_keyword2">display profiles</Keyword>
+    <Keyword _locID="App_keyword3">multi monitor</Keyword>
+    <Keyword _locID="App_keyword4">screen layout</Keyword>
+    <Keyword _locID="App_keyword5">HDR switch</Keyword>
+    <Keyword _locID="App_keyword6">DDC/CI</Keyword>
+    <Keyword _locID="App_keyword7">display hotkeys</Keyword>
+  </Keywords>
+  <Description _locID="App_Description">Going from a two-monitor desk to a TV across the room? Save each setup as a display profile, then switch from the Windows system tray or with a keyboard shortcut.
+
+Choose which screens are active, arrange them, and pick your main display. Set HDR to turn on for gaming, turn off for work, or stay as it is on each supported screen.
+
+Press Ctrl + Alt + Shift + P to open the profile picker. Keep the modifiers held and tap P to cycle through layouts. Release to apply or press Esc to cancel.
+
+When DisplayRig asks you to confirm a layout, it restores the previous one after 15 seconds if you don’t respond. A shortcut assigned directly to a profile applies it immediately without confirmation.
+
+Click the tray icon to adjust each monitor’s brightness, toggle HDR, or power off individual screens. With HDR on, you can also change how bright everyday apps look using the separate SDR slider. Use keyboard shortcuts to step brightness up or down with a compact on-screen indicator.
+
+External monitor brightness and power-off commands require DDC/CI support and may need to be enabled in the monitor’s menu. HDR and SDR content brightness use Windows controls and don’t require DDC/CI.</Description>
+  <ShortDescription _locID="App_ShortDescription">Switch monitor layouts with a shortcut. Adjust brightness and HDR from the Windows taskbar.</ShortDescription>
+  <ShortTitle _locID="App_ShortTitle">DisplayRig</ShortTitle>
+  <SortTitle _locID="App_SortTitle"></SortTitle>
+  <VoiceTitle _locID="App_VoiceTitle">Display Rig</VoiceTitle>
+  <DevStudio _locID="App_DevStudio"></DevStudio>
+  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.7.1
+
+• Refreshed Windows 11 Desktop Acrylic look on the tray menu, brightness flyout, profile switcher, and brightness HUD.
+• Improved brightness shortcut HUD layout and visual alignment across light and dark themes.
+• Added optional, privacy-first diagnostics and local diagnostic package export in Settings (off by default).</ReleaseNotes>
+  <ScreenshotCaptions>
+    <Caption DesktopImage="01-profiles.png" _locID="App_caption1">Desk is in use. Release the shortcut keys to switch to TV.</Caption>
+    <Caption DesktopImage="02-layout.png" _locID="App_caption2">The portrait display sits to the left of the main monitor, set to 2560 × 1440 at 144 Hz.</Caption>
+    <Caption DesktopImage="03-tray.png" _locID="App_caption3">The tray panel shows brightness for both monitors and a separate SDR slider.</Caption>
+    <Caption DesktopImage="04-hdr.png" _locID="App_caption4">With HDR on, the main monitor is at 70% brightness and SDR content is at 45%.</Caption>
+    <Caption DesktopImage="05-shortcuts.png" _locID="App_caption5">Shortcuts adjust brightness in 5% steps. The indicator shows both display levels.</Caption>
+    <Caption DesktopImage="06-settings.png" _locID="App_caption6">Choose a theme, set startup behavior, and import or export display profiles.</Caption>
+  </ScreenshotCaptions>
+  <AdditionalAssets></AdditionalAssets>
+  <Trailers></Trailers>
+  <AppFeatures>
+    <AppFeature _locID="App_feature1">Switch between saved monitor layouts from the system tray or keyboard.</AppFeature>
+    <AppFeature _locID="App_feature2">Arrange screens and choose the main display for each profile.</AppFeature>
+    <AppFeature _locID="App_feature3">Adjust brightness per monitor and power off compatible screens from the taskbar.</AppFeature>
+    <AppFeature _locID="App_feature4">Save HDR preferences for each supported display.</AppFeature>
+    <AppFeature _locID="App_feature5">Adjust SDR content brightness while HDR stays on.</AppFeature>
+    <AppFeature _locID="App_feature6">Adjust brightness with keyboard shortcuts and a compact on-screen indicator.</AppFeature>
+    <AppFeature _locID="App_feature7">Back up and restore display profiles with JSON files.</AppFeature>
+  </AppFeatures>
+  <RecommendedHardware></RecommendedHardware>
+  <MinimumHardware></MinimumHardware>
+  <CopyrightAndTrademark _locID="App_CopyrightandTrademark"></CopyrightAndTrademark>
+  <AdditionalLicenseTerms _locID="App_AdditionalLicenseTerms"></AdditionalLicenseTerms>
+  <WebsiteURL _locID="App_WebsiteURL">https://github.com/bmrc01/DisplayRig</WebsiteURL>
+  <SupportContactInfo _locID="App_SupportContactInfo">https://github.com/bmrc01/DisplayRig/issues</SupportContactInfo>
+  <PrivacyPolicyURL _locID="App_PrivacyURL">https://github.com/bmrc01/DisplayRig/blob/main/PRIVACY.md</PrivacyPolicyURL>
+</ProductDescription>

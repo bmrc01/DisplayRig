@@ -1,0 +1,53 @@
+name: Store Listing
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'store/**'
+      - 'tools/build-store-listing.ps1'
+      - 'tools/publish-store-listing.ps1'
+      - '.github/workflows/store-media.yml'
+  pull_request:
+    paths:
+      - 'store/**'
+      - 'tools/build-store-listing.ps1'
+      - 'tools/publish-store-listing.ps1'
+      - '.github/workflows/store-media.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-listing-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate & package StoreBroker listing
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install StoreBroker
+        shell: powershell
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module -Name StoreBroker -Scope CurrentUser -Force
+
+      - name: Validate PDPs, screenshots, and build StoreBroker package
+        shell: powershell
+        run: ./tools/build-store-listing.ps1
+
+      - name: Upload StoreBroker submission package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f46cd9 # v7.0.2
+        with:
+          name: DisplayRig-StoreBroker-package
+          path: |
+            target/store/DisplayRig.json
+            target/store/DisplayRig.zip
+          if-no-files-found: error

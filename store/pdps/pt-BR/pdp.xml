@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ProductDescription
+  xmlns="http://schemas.microsoft.com/appx/2012/ProductDescription"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  Release=""
+  language="pt-br"
+  xml:lang="pt-br">
+  <AppStoreName _locID="App_AppStoreName">DisplayRig</AppStoreName>
+  <Keywords>
+    <!-- Até 7 palavras-chave, máx. 40 caracteres cada, máx. 21 palavras no total -->
+    <Keyword _locID="App_keyword1">brilho do monitor</Keyword>
+    <Keyword _locID="App_keyword2">perfis de tela</Keyword>
+    <Keyword _locID="App_keyword3">múltiplos monitores</Keyword>
+    <Keyword _locID="App_keyword4">monitor e TV</Keyword>
+    <Keyword _locID="App_keyword5">controle HDR</Keyword>
+    <Keyword _locID="App_keyword6">DDC/CI</Keyword>
+    <Keyword _locID="App_keyword7">gerenciar monitores</Keyword>
+  </Keywords>
+  <Description _locID="App_Description">Você usa dois monitores na mesa e uma TV na sala? Salve cada configuração como um perfil de tela e troque entre eles pela bandeja do sistema do Windows ou por um atalho de teclado.
+
+Escolha quais telas ficam ativas, organize a posição dos monitores e defina a tela principal. Configure o HDR para ligar em perfis de jogos, desligar no perfil de trabalho ou permanecer como está em cada tela compatível.
+
+Pressione Ctrl + Alt + Shift + P para abrir o seletor de perfis. Mantenha as teclas modificadoras pressionadas, toque em P para alternar entre os layouts e solte para aplicar — ou pressione Esc para cancelar.
+
+Quando o DisplayRig pedir confirmação de um novo layout, ele restaura a configuração anterior automaticamente após 15 segundos se você não responder. Atalhos atribuídos diretamente a um perfil são aplicados na hora, sem confirmação.
+
+Clique no ícone da bandeja para ajustar o brilho de cada monitor separadamente, alternar o HDR ou desligar monitores compatíveis. Com o HDR ativado, você também pode ajustar o brilho de aplicativos do dia a dia pelo controle separado de brilho SDR. Use atalhos de teclado para subir ou baixar o brilho com um indicador compacto na tela.
+
+O controle de brilho por hardware e o desligamento de monitores externos exigem suporte a DDC/CI (pode ser necessário ativar no menu OSD do monitor). O controle de HDR e o brilho de conteúdo SDR usam recursos nativos do Windows e funcionam mesmo sem DDC/CI.
+
+Interface do aplicativo disponível em inglês.</Description>
+  <ShortDescription _locID="App_ShortDescription">Alterne perfis de monitor por atalho. Ajuste brilho e HDR direto da barra de tarefas.</ShortDescription>
+  <ShortTitle _locID="App_ShortTitle">DisplayRig</ShortTitle>
+  <SortTitle _locID="App_SortTitle"></SortTitle>
+  <VoiceTitle _locID="App_VoiceTitle">Display Rig</VoiceTitle>
+  <DevStudio _locID="App_DevStudio"></DevStudio>
+  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.7.1
+
+• Visual Desktop Acrylic nativo do Windows 11 aprimorado no menu da bandeja, no controle de brilho, no seletor de perfis e no indicador de brilho por atalho.
+• Melhorias de alinhamento e geometria nos popups e no indicador de brilho nos temas claro e escuro.
+• Agora você pode exportar um pacote de diagnóstico em Configurações. O compartilhamento de dados fica desativado por padrão.</ReleaseNotes>
+  <ScreenshotCaptions>
+    <Caption DesktopImage="01-profiles.png" _locID="App_caption1">O perfil Desk está em uso. Solte as teclas para mudar para o perfil TV.</Caption>
+    <Caption DesktopImage="02-layout.png" _locID="App_caption2">O monitor vertical fica à esquerda da tela principal, configurada em 2560 × 1440 a 144 Hz.</Caption>
+    <Caption DesktopImage="03-tray.png" _locID="App_caption3">O painel da bandeja mostra o brilho de cada monitor e um controle separado para conteúdo SDR.</Caption>
+    <Caption DesktopImage="04-hdr.png" _locID="App_caption4">Com o HDR ligado, o brilho do monitor principal está em 70% e o do conteúdo SDR em 45%.</Caption>
+    <Caption DesktopImage="05-shortcuts.png" _locID="App_caption5">Os atalhos ajustam o brilho em passos de 5%. O indicador mostra o nível de cada tela.</Caption>
+    <Caption DesktopImage="06-settings.png" _locID="App_caption6">Nas configurações, escolha o tema, a inicialização com o Windows e as opções de backup.</Caption>
+  </ScreenshotCaptions>
+  <AdditionalAssets></AdditionalAssets>
+  <Trailers></Trailers>
+  <AppFeatures>
+    <AppFeature _locID="App_feature1">Alterne entre layouts de monitores salvos pela bandeja do sistema ou pelo teclado.</AppFeature>
+    <AppFeature _locID="App_feature2">Organize a posição das telas e escolha o monitor principal em cada perfil.</AppFeature>
+    <AppFeature _locID="App_feature3">Ajuste o brilho por monitor e desligue telas compatíveis pela barra de tarefas.</AppFeature>
+    <AppFeature _locID="App_feature4">Salve preferências de HDR para cada tela compatível.</AppFeature>
+    <AppFeature _locID="App_feature5">Ajuste o brilho de conteúdo SDR mesmo com o HDR ativado.</AppFeature>
+    <AppFeature _locID="App_feature6">Controle o brilho por atalhos de teclado com indicador compacto na tela.</AppFeature>
+    <AppFeature _locID="App_feature7">Faça backup e restaure seus perfis de tela usando arquivos JSON.</AppFeature>
+  </AppFeatures>
+  <RecommendedHardware></RecommendedHardware>
+  <MinimumHardware></MinimumHardware>
+  <CopyrightAndTrademark _locID="App_CopyrightandTrademark"></CopyrightAndTrademark>
+  <AdditionalLicenseTerms _locID="App_AdditionalLicenseTerms"></AdditionalLicenseTerms>
+  <WebsiteURL _locID="App_WebsiteURL">https://github.com/bmrc01/DisplayRig</WebsiteURL>
+  <SupportContactInfo _locID="App_SupportContactInfo">https://github.com/bmrc01/DisplayRig/issues</SupportContactInfo>
+  <PrivacyPolicyURL _locID="App_PrivacyURL">https://github.com/bmrc01/DisplayRig/blob/main/PRIVACY.md</PrivacyPolicyURL>
+</ProductDescription>
