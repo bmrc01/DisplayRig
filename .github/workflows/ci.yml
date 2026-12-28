@@ -15,6 +15,7 @@ on:
       - '.github/dependabot.yml'
       - '.github/workflows/release.yml'
       - '.github/workflows/store-media.yml'
+      - '.github/workflows/publish-store-listing.yml'
   pull_request:
     paths-ignore:
       - '**/*.md'
@@ -28,6 +29,7 @@ on:
       - '.github/dependabot.yml'
       - '.github/workflows/release.yml'
       - '.github/workflows/store-media.yml'
+      - '.github/workflows/publish-store-listing.yml'
   workflow_dispatch:
 
 permissions:

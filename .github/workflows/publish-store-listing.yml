@@ -1,0 +1,58 @@
+name: Publish Store Listing
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_mode:
+        description: 'Release behavior after certification completes'
+        type: choice
+        default: 'Manual'
+        options:
+          - Manual
+          - Immediate
+      commit:
+        description: 'Commit submission for Microsoft Store certification'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: microsoft-store-submission
+  cancel-in-progress: false
+
+jobs:
+  publish-listing:
+    name: Publish Microsoft Store listings
+    environment: microsoft-store
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install StoreBroker
+        shell: powershell
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module -Name StoreBroker -Scope CurrentUser -Force
+
+      - name: Publish Store listings
+        shell: powershell
+        env:
+          MSSTORE_PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_RELEASE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_RELEASE_CLIENT_SECRET }}
+          PUBLISH_MODE: ${{ inputs.publish_mode }}
+          COMMIT_SUBMISSION: ${{ inputs.commit }}
+        run: |
+          $publishArgs = @{
+            PublishMode = $env:PUBLISH_MODE
+          }
+          if ($env:COMMIT_SUBMISSION -eq 'true') {
+            $publishArgs['Commit'] = $true
+          }
+          ./tools/publish-store-listing.ps1 @publishArgs

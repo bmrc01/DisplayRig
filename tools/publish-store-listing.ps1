@@ -1,5 +1,5 @@
 # Publishes DisplayRig Microsoft Store listings using StoreBroker.
-# Updates ONLY listings by default (preserving pricing, markets, and packages) with Manual publish mode.
+# Updates ONLY listings by default (preserving pricing, markets, visibility, and packages) with Manual publish mode.
 param(
     [string]$ProductId = $(if ($env:MSSTORE_PRODUCT_ID) { $env:MSSTORE_PRODUCT_ID } else { '9P0VGMPCNXVK' }),
     [string]$TenantId = $env:MSSTORE_TENANT_ID,
@@ -27,7 +27,7 @@ $secureSecret = ConvertTo-SecureString $ClientSecret -AsPlainText -Force
 $credential = New-Object System.Management.Automation.PSCredential($ClientId, $secureSecret)
 Set-StoreBrokerAuthentication -TenantId $TenantId -Credential $credential
 
-$app = Get-Application -AppId $ProductId
+$app = Get-Application -AppId $ProductId -NoStatus
 if ($app.id -ne $ProductId -or $app.packageIdentityName -cne 'bmrc.DisplayRig') {
     throw "Unexpected Partner Center product: $($app.id) / $($app.packageIdentityName)"
 }
@@ -40,18 +40,20 @@ $fullOutPath = Join-Path $repoRoot $OutPath
 $jsonPath = Join-Path $fullOutPath "$OutName.json"
 $zipPath = Join-Path $fullOutPath "$OutName.zip"
 
-$submissionId, $submissionUrl = Update-ApplicationSubmission `
+# The second return value is the signed Azure Blob upload URL; never log it.
+$submissionId, $null = Update-ApplicationSubmission `
     -AppId $ProductId `
     -SubmissionDataPath $jsonPath `
     -PackagePath $zipPath `
     -UpdateListings `
-    -TargetPublishMode $PublishMode
+    -TargetPublishMode $PublishMode `
+    -NoStatus
 
-Write-Host "Updated Store submission $submissionId ($submissionUrl)"
+Write-Host "Updated Store submission $submissionId (PublishMode=$PublishMode)."
 
 if ($Commit) {
-    Complete-ApplicationSubmission -AppId $ProductId -SubmissionId $submissionId
-    Write-Host "Committed Store submission $submissionId (PublishMode=$PublishMode)."
+    Complete-ApplicationSubmission -AppId $ProductId -SubmissionId $submissionId -NoStatus
+    Write-Host "Committed Store submission $submissionId for certification (PublishMode=$PublishMode)."
 } else {
-    Write-Host 'Submission left uncommitted (pass -Commit to submit for certification).'
+    Write-Host "Submission $submissionId left uncommitted (pass -Commit to submit for certification)."
 }
