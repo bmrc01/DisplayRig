@@ -34,11 +34,10 @@ Interface do aplicativo disponível em inglês.</Description>
   <SortTitle _locID="App_SortTitle"></SortTitle>
   <VoiceTitle _locID="App_VoiceTitle">Display Rig</VoiceTitle>
   <DevStudio _locID="App_DevStudio"></DevStudio>
-  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.7.1
+  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.7.2
 
-• Visual Desktop Acrylic nativo do Windows 11 aprimorado no menu da bandeja, no controle de brilho, no seletor de perfis e no indicador de brilho por atalho.
-• Melhorias de alinhamento e geometria nos popups e no indicador de brilho nos temas claro e escuro.
-• Agora você pode exportar um pacote de diagnóstico em Configurações. O compartilhamento de dados fica desativado por padrão.</ReleaseNotes>
+• Seção Sobre em Configurações adaptada para a versão da Microsoft Store, com atalhos para a página da loja, avaliação e novidades.
+• Melhorias no alinhamento visual das bordas entre cartões e painéis em Configurações.</ReleaseNotes>
   <ScreenshotCaptions>
     <Caption DesktopImage="01-profiles.png" _locID="App_caption1">O perfil Desk está em uso. Solte as teclas para mudar para o perfil TV.</Caption>
     <Caption DesktopImage="02-layout.png" _locID="App_caption2">O monitor vertical fica à esquerda da tela principal, configurada em 2560 × 1440 a 144 Hz.</Caption>

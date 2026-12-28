@@ -32,11 +32,10 @@ External monitor brightness and power-off commands require DDC/CI support and ma
   <SortTitle _locID="App_SortTitle"></SortTitle>
   <VoiceTitle _locID="App_VoiceTitle">Display Rig</VoiceTitle>
   <DevStudio _locID="App_DevStudio"></DevStudio>
-  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.7.1
+  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.7.2
 
-• Refreshed Windows 11 Desktop Acrylic look on the tray menu, brightness flyout, profile switcher, and brightness HUD.
-• Improved brightness shortcut HUD layout and visual alignment across light and dark themes.
-• Added optional, privacy-first diagnostics and local diagnostic package export in Settings (off by default).</ReleaseNotes>
+• Tailored the About section in Settings for Microsoft Store builds, with quick links to the Store listing, rating, and release notes.
+• Improved visual border alignment across Settings cards and expanders.</ReleaseNotes>
   <ScreenshotCaptions>
     <Caption DesktopImage="01-profiles.png" _locID="App_caption1">Desk is in use. Release the shortcut keys to switch to TV.</Caption>
     <Caption DesktopImage="02-layout.png" _locID="App_caption2">The portrait display sits to the left of the main monitor, set to 2560 × 1440 at 144 Hz.</Caption>
