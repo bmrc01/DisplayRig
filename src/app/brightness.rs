@@ -32,6 +32,9 @@ fn merge_brightness(current: &mut [Display], scanned: Vec<Display>) -> bool {
             if fresh.brightness.is_some() || fresh.brightness_error.is_some() {
                 old.brightness_error = fresh.brightness_error;
             }
+            if fresh.brightness.is_some() {
+                old.had_brightness = true;
+            }
             old.brightness = fresh.brightness;
             old.brightness_control = fresh.brightness_control;
         }
@@ -296,18 +299,10 @@ impl DisplayPanel {
         );
     }
 
-    pub(super) fn brightness_hint(&self, display: &Display, compact: bool) -> String {
-        if self.brightness_attempt < RECOVERY_DELAYS_MS.len() || self.brightness_retry.is_some() {
-            tr!("reconnect_brightness").into()
-        } else if compact {
-            tr!("check_ddc").into()
-        } else {
-            let reason = display
-                .brightness_error
-                .as_deref()
-                .unwrap_or(tr!("no_control"));
-            tr!("brightness_help", reason = reason)
-        }
+    pub(super) fn is_brightness_checking(&self) -> bool {
+        !self.preview_mock
+            && (self.brightness_attempt < RECOVERY_DELAYS_MS.len()
+                || self.brightness_retry.is_some())
     }
 
     pub(super) fn schedule_brightness_recovery(&mut self, cx: &mut Context<Self>) {

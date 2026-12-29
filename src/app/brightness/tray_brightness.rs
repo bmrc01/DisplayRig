@@ -608,6 +608,7 @@ impl Render for TrayBrightness {
         };
         let global_tooltip = global_label.clone();
         let global_panel = self.controls.downgrade();
+        let help_send = send.clone();
         let rows = self.controls.update(cx, |panel, cx| {
             div()
                 .id("active-displays")
@@ -711,35 +712,76 @@ impl Render for TrayBrightness {
                                     ))
                                 }),
                         );
-                    let row =
-                        if let Some(level) = display.brightness {
-                            row.child(
-                                div()
-                                    .h(px(32.))
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .w(px(28.))
-                                            .flex_shrink_0()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_color(theme.secondary)
-                                            .child(icon(ICON_BRIGHTNESS, 16.)),
-                                    )
-                                    .child(panel.brightness_control(display, level, theme, cx)),
-                            )
-                        } else if display.settings.hdr_enabled != Some(true) {
-                            row.child(
-                                div().h(px(32.)).flex().items_center().child(
-                                    theme.muted().child(panel.brightness_hint(display, true)),
-                                ),
-                            )
+                    let row = if let Some(level) = display.brightness {
+                        row.child(
+                            div()
+                                .h(px(32.))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .w(px(28.))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_color(theme.secondary)
+                                        .child(icon(ICON_BRIGHTNESS, 16.)),
+                                )
+                                .child(panel.brightness_control(display, level, theme, cx)),
+                        )
+                    } else if display.settings.hdr_enabled != Some(true) {
+                        let checking = panel.is_brightness_checking();
+                        let hint = if checking {
+                            if display.had_brightness {
+                                tr!("reconnect_brightness")
+                            } else {
+                                tr!("checking_brightness")
+                            }
                         } else {
-                            row
+                            tr!("brightness_unavailable")
                         };
+                        let help_send = help_send.clone();
+                        let help_id = display.id.clone();
+                        let help_panel = panel_view.clone();
+                        row.child(
+                            div()
+                                .h(px(32.))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(theme.muted().truncate().child(hint))
+                                .when(!checking, |el| {
+                                    el.child(
+                                        theme
+                                            .styled_button(
+                                                gpui::SharedString::from(format!(
+                                                    "tray-help-{}",
+                                                    display.id
+                                                )),
+                                                ButtonStyle::Subtle,
+                                                !mock,
+                                                move |_, _, cx| {
+                                                    let _ = help_panel.update(cx, |panel, _| {
+                                                        panel
+                                                            .brightness_help_open
+                                                            .insert(help_id.clone());
+                                                    });
+                                                    let _ = help_send.try_send(Command::OpenHome);
+                                                },
+                                            )
+                                            .label(tr!("learn_more"))
+                                            .customize(|el| {
+                                                el.h(px(24.)).px_2().py_0().text_size(px(12.))
+                                            }),
+                                    )
+                                }),
+                        )
+                    } else {
+                        row
+                    };
                     if display.settings.hdr_enabled != Some(true) {
                         return row;
                     }

@@ -1,6 +1,6 @@
 //! Shared panel state and coordination between application features.
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::{
     Arc, LazyLock,
@@ -201,6 +201,8 @@ struct DisplayPanel {
     color_watch: Option<gpui::Task<()>>,
     brightness_retry: Option<gpui::Task<()>>,
     brightness_attempt: usize,
+    brightness_help_open: BTreeSet<String>,
+    brightness_details_open: BTreeSet<String>,
     refresh_pending: bool,
     refresh_pending_power_only: bool,
     refresh_in_flight: bool,

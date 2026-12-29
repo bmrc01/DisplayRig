@@ -6,9 +6,89 @@ use crate::app::theme::{
 use crate::app::{BrightnessTarget, DisplayPanel};
 use crate::displays::Display;
 use crate::profiles::layout_matches;
-use gpui::{Context, Div, ElementId, SharedString, div, prelude::*, px};
+use gpui::{Context, Div, ElementId, FontWeight, SharedString, div, prelude::*, px};
 
 impl DisplayPanel {
+    fn brightness_help_footer(&self, display: &Display, theme: Theme, cx: &Context<Self>) -> Div {
+        let id = display.id.clone();
+        let details_id = id.clone();
+        let details_open = self.brightness_details_open.contains(&id);
+        let reason = display
+            .brightness_error
+            .clone()
+            .unwrap_or_else(|| tr!("no_control").to_owned());
+        let owner = cx.entity().downgrade();
+        let retry_enabled = !self.busy && !self.switching;
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .mx_4()
+            .py_3()
+            .border_t_1()
+            .border_color(theme.stroke)
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr!("brightness_help_title")),
+            );
+        if display.is_internal {
+            body = body.child(
+                div()
+                    .text_color(theme.secondary)
+                    .child(tr!("brightness_help_internal")),
+            );
+        } else {
+            body = body
+                .child(
+                    div()
+                        .text_color(theme.secondary)
+                        .child(tr!("brightness_help_external_intro")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .pl_2()
+                        .text_color(theme.secondary)
+                        .child(tr!("brightness_help_step_menu"))
+                        .child(tr!("brightness_help_step_ddc"))
+                        .child(tr!("brightness_help_step_adapter")),
+                );
+        }
+        body.child(
+            div().flex().pt_1().child(
+                theme
+                    .button(
+                        SharedString::from(format!("retry-brightness-{id}")),
+                        tr!("retry"),
+                        retry_enabled,
+                        cx.listener(|panel, _, _, cx| panel.request_refresh(cx)),
+                    )
+                    .icon(icon("\u{e72c}", 14.)),
+            ),
+        )
+        .child(
+            fluent_gpui::Expander::new(
+                SharedString::from(format!("brightness-details-{id}")),
+                tr!("technical_details"),
+                theme.muted().child(reason),
+            )
+            .expanded(details_open)
+            .light_theme(theme.light)
+            .on_changed(move |expanded, _, cx| {
+                let _ = owner.update(cx, |panel, cx| {
+                    if expanded {
+                        panel.brightness_details_open.insert(details_id.clone());
+                    } else {
+                        panel.brightness_details_open.remove(&details_id);
+                    }
+                    cx.notify();
+                });
+            }),
+        )
+    }
     fn hdr_controls(
         &self,
         display: &Display,
@@ -85,6 +165,23 @@ impl DisplayPanel {
         )
         .header_icon(icon(ICON_DISPLAY, 20.))
         .light_theme(theme.light);
+        if let Some((width, height)) = display.settings.resolution() {
+            let mut detail = tr!("dimensions", width = width, height = height);
+            if let Some(rate) = display
+                .settings
+                .refresh_rate
+                .filter(|rate| rate.denominator > 0)
+            {
+                detail.push_str(&format!(
+                    " · {}",
+                    super::profile_editor::format_refresh_rate(rate)
+                ));
+            }
+            if display.settings.mode.is_some_and(|m| m.is_primary()) {
+                detail.push_str(tr!("primary_suffix"));
+            }
+            row = row.description(detail);
+        }
         let ready = self.power_ready();
         let can_power_off = display.can_power_off();
         let id = display.id.clone();
@@ -98,31 +195,48 @@ impl DisplayPanel {
                 cx.listener(move |panel, _, _, cx| panel.power_off(Some(id.clone()), cx)),
             )
         });
+        let checking_brightness = display.brightness.is_none() && self.is_brightness_checking();
+        let help_open = display.brightness.is_none()
+            && !checking_brightness
+            && self.brightness_help_open.contains(&display.id);
         let mut control = div().flex().items_center().justify_end().gap_2();
         if let Some(level) = display.brightness {
-            if let Some((width, height)) = display.settings.resolution() {
-                let mut detail = tr!("dimensions", width = width, height = height);
-                if let Some(rate) = display
-                    .settings
-                    .refresh_rate
-                    .filter(|rate| rate.denominator > 0)
-                {
-                    detail.push_str(&format!(
-                        " · {}",
-                        super::profile_editor::format_refresh_rate(rate)
-                    ));
-                }
-                if display.settings.mode.is_some_and(|m| m.is_primary()) {
-                    detail.push_str(tr!("primary_suffix"));
-                }
-                row = row.description(detail);
-            }
             control = control.child(self.brightness_control(display, level, theme, cx));
+        } else if checking_brightness {
+            control = control.child(theme.muted().child(if display.had_brightness {
+                tr!("reconnect_brightness")
+            } else {
+                tr!("checking_brightness")
+            }));
         } else {
-            row = row.description(self.brightness_hint(display, false));
+            let toggle_id = display.id.clone();
+            control = control
+                .child(theme.muted().child(tr!("brightness_unavailable")))
+                .child(
+                    theme
+                        .styled_button(
+                            SharedString::from(format!("brightness-help-{}", display.id)),
+                            ButtonStyle::Subtle,
+                            true,
+                            cx.listener(move |panel, _, _, cx| {
+                                if !panel.brightness_help_open.remove(&toggle_id) {
+                                    panel.brightness_help_open.insert(toggle_id.clone());
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .label(if help_open {
+                            tr!("hide_details")
+                        } else {
+                            tr!("learn_more")
+                        })
+                        .customize(|el| el.px_2().text_size(px(12.))),
+                );
         }
-        let recovering = display.brightness.is_none() && self.brightness_retry.is_some();
-        if recovering || display.settings.hdr_enabled.is_some() {
+        let recovering = display.brightness.is_none()
+            && display.had_brightness
+            && self.brightness_retry.is_some();
+        if recovering || help_open || display.settings.hdr_enabled.is_some() {
             let footer = div()
                 .flex()
                 .flex_col()
@@ -137,6 +251,9 @@ impl DisplayPanel {
                             .with_accent(theme.accent),
                         ),
                     )
+                })
+                .when(help_open, |el| {
+                    el.child(self.brightness_help_footer(display, theme, cx))
                 })
                 .when_some(display.settings.hdr_enabled, |el, active| {
                     el.child(self.hdr_controls(display, active, wide, theme, cx))
