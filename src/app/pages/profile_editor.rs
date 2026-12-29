@@ -31,6 +31,22 @@ enum Change {
     Refresh(Option<(RefreshRate, bool)>),
 }
 
+pub(in crate::app) fn format_refresh_rate(rate: RefreshRate) -> String {
+    let hz = rate.hz();
+    let centihertz = (hz * 100.0).round() as u64;
+    if centihertz.is_multiple_of(100) {
+        tr!("frequency", rate = centihertz / 100)
+    } else {
+        tr!("frequency", rate = crate::i18n::decimal(hz))
+    }
+}
+
+fn nominal_matches(nominal: RefreshRate, precise: RefreshRate) -> bool {
+    let (n, p) = (nominal.hz(), precise.hz());
+    // GDI truncates fractional timings to their integer floor (e.g. 59.94 -> 59, 165.153 -> 165).
+    (p - n).abs() < 0.05 || p.floor() == n
+}
+
 fn current_profile_layout() -> Result<Layout> {
     let mut layout = displays::current_layout()?;
     for settings in layout.values_mut() {
@@ -64,25 +80,29 @@ impl Editor {
         profiles: &Profiles,
     ) -> Self {
         let mut remembered = Layout::new();
-        let mut add = |id: &str, settings: DisplaySettings| {
+        for display in displays.iter().filter(|display| display.active) {
+            let settings = display.settings;
             if let Some(mode) = settings.mode {
-                remembered.entry(id.to_owned()).or_insert(settings);
+                remembered.insert(display.id.clone(), settings);
                 if let Some(rate) = settings.refresh_rate {
-                    modes.entry(id.to_owned()).or_default().push(VideoMode {
-                        width: mode.width,
-                        height: mode.height,
-                        rate,
-                        nominal: settings.nominal_refresh_rate,
-                    });
+                    modes
+                        .entry(display.id.clone())
+                        .or_default()
+                        .push(VideoMode {
+                            width: mode.width,
+                            height: mode.height,
+                            rate,
+                            nominal: settings.nominal_refresh_rate,
+                        });
                 }
             }
-        };
-        for display in displays {
-            add(&display.id, display.settings);
         }
+        // Saved layouts can seed an inactive display, but don't advertise capabilities.
         for layout in profiles.entries.values() {
             for (id, settings) in layout {
-                add(id, *settings);
+                if settings.mode.is_some() {
+                    remembered.entry(id.clone()).or_insert(*settings);
+                }
             }
         }
 
@@ -194,7 +214,11 @@ impl Editor {
                         modes.iter().any(|choice| {
                             (choice.width, choice.height) == (width, height)
                                 && settings.refresh_rate.is_some_and(|rate| {
-                                    (choice.rate.hz() - rate.hz()).abs() < 0.001
+                                    match (choice.nominal, settings.nominal_refresh_rate) {
+                                        (true, false) => nominal_matches(choice.rate, rate),
+                                        (false, true) => nominal_matches(rate, choice.rate),
+                                        _ => (choice.rate.hz() - rate.hz()).abs() < 0.001,
+                                    }
                                 })
                         })
                     });

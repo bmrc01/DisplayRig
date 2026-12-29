@@ -41,6 +41,8 @@ windows = { version = "0.101", features = [
     "Win32_Devices_Display",
     "Win32_Globalization",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_System_LibraryLoader",

@@ -51,7 +51,7 @@ pub(crate) fn text(key: &'static str) -> &'static str {
 }
 
 pub(crate) fn decimal(value: f64) -> String {
-    let number = format!("{value:.3}");
+    let number = format!("{value:.2}");
     if &*rust_i18n::locale() == "pt-BR" {
         number.replace('.', ",")
     } else {

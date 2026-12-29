@@ -105,7 +105,7 @@ impl DisplayPanel {
                 {
                     detail.push_str(&format!(
                         " · {}",
-                        tr!("frequency", rate = format!("{:.0}", rate.hz()))
+                        super::profile_editor::format_refresh_rate(rate)
                     ));
                 }
                 if display.settings.mode.is_some_and(|m| m.is_primary()) {

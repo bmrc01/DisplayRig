@@ -20,13 +20,13 @@ fn live_language_switch() {
     assert_eq!(Language::System.label(), "Usar padrão do sistema");
     assert_eq!(Language::English.label(), "English");
     assert_eq!(tr!("display_count", count = 2), "2 telas");
-    assert_eq!(tr!("frequency", rate = i18n::decimal(59.94)), "59,940 Hz");
+    assert_eq!(tr!("frequency", rate = i18n::decimal(59.94)), "59,94 Hz");
     assert_eq!(tr!("apply_named", name = "Desk 1"), "Aplicar Desk 1");
     Language::English.apply();
     assert_eq!(tr!("settings"), "Settings");
     assert_eq!(Language::System.label(), "Use system setting");
     assert_eq!(Language::Portuguese.label(), "Português (Brasil)");
-    assert_eq!(i18n::decimal(59.94), "59.940");
+    assert_eq!(i18n::decimal(59.94), "59.94");
     Language::System.apply();
     assert!(matches!(&*rust_i18n::locale(), "en" | "pt-BR"));
 }

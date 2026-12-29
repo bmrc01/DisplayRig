@@ -1,10 +1,10 @@
 //! Mode, refresh rate, rotation and scale choices for the selected display.
-use super::{Change, Editor};
+use super::{Change, Editor, format_refresh_rate};
 use crate::app::DisplayPanel;
 use crate::app::components::dropdown::Dropdown;
 use crate::app::theme::{ICON_DISPLAY, ICON_HDR, Theme, icon};
 use crate::displays::SCALE_PERCENTAGES;
-use crate::profiles::{DisplaySettings, Orientation, RefreshRate};
+use crate::profiles::{DisplaySettings, Orientation};
 use gpui::{Context, Div, Window, div, prelude::*};
 use std::collections::BTreeSet;
 
@@ -80,7 +80,7 @@ impl DisplayPanel {
                 tr!("refresh_rate"),
                 settings
                     .refresh_rate
-                    .map_or(tr!("windows_default").into(), rate_label),
+                    .map_or(tr!("windows_default").into(), format_refresh_rate),
                 refresh,
             ),
         ];
@@ -199,13 +199,23 @@ fn mode_options(
     let mut refresh = vec![(tr!("windows_default").into(), Change::Refresh(None))];
     for (rate, nominal) in &candidates {
         if *nominal
-            && candidates
-                .iter()
-                .any(|(precise, is_nominal)| !is_nominal && precise.hz().round() == rate.hz())
+            && candidates.iter().any(|(precise, is_nominal)| {
+                if *is_nominal || !super::nominal_matches(*rate, *precise) {
+                    return false;
+                }
+                // When both 23 and 24 are advertised for 23.976, replace only 23.
+                let floor = precise.hz().floor();
+                rate.hz() == floor
+                    || (precise.hz() - rate.hz()).abs() < 0.01
+                    || precise.hz().fract() < 0.5
+                    || !candidates
+                        .iter()
+                        .any(|(other, nominal)| *nominal && other.hz() == floor)
+            })
         {
             continue;
         }
-        let label = rate_label(*rate);
+        let label = format_refresh_rate(*rate);
         if shown.insert(label.clone()) {
             refresh.push((label, Change::Refresh(Some((*rate, *nominal)))));
         }
@@ -213,10 +223,149 @@ fn mode_options(
     (orientation, resolution, refresh)
 }
 
-fn rate_label(rate: RefreshRate) -> String {
-    if rate.hz().fract() == 0. {
-        tr!("frequency", rate = format!("{:.0}", rate.hz()))
-    } else {
-        tr!("frequency", rate = crate::i18n::decimal(rate.hz()))
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::displays::VideoMode;
+    use crate::profiles::{DesktopMode, Layout, Profiles, RefreshRate, arrangement::Draft};
+
+    fn rate(millihertz: u32) -> RefreshRate {
+        RefreshRate {
+            numerator: millihertz,
+            denominator: 1000,
+        }
+    }
+
+    fn editor(rates: &[(u32, bool)], profiles: &Profiles) -> Editor {
+        let settings = DisplaySettings {
+            mode: Some(DesktopMode {
+                width: 1920,
+                height: 1080,
+                x: 0,
+                y: 0,
+            }),
+            ..Default::default()
+        };
+        let draft = Draft {
+            layout: Layout::from([("1".into(), settings)]),
+            ..Default::default()
+        };
+        let modes = rates
+            .iter()
+            .map(|&(mhz, nominal)| VideoMode {
+                width: 1920,
+                height: 1080,
+                rate: rate(mhz),
+                nominal,
+            })
+            .collect();
+        Editor::new(draft, [("1".into(), modes)].into(), &[], profiles)
+    }
+
+    fn choices(editor: &Editor) -> Vec<(String, RefreshRate, bool)> {
+        mode_options(editor, "1", editor.draft.layout["1"])
+            .2
+            .into_iter()
+            .filter_map(|(label, change)| match change {
+                Change::Refresh(Some((rate, nominal))) => Some((label, rate, nominal)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn truncated_nominals_leave_true_integer_timings_available() {
+        for (low, precise, high, expected_precise) in [
+            (59, 59940, 60, "59.94"),
+            (23, 23976, 24, "23.98"),
+            (29, 29970, 30, "29.97"),
+            (119, 119880, 120, "119.88"),
+            (143, 143850, 144, "143.85"),
+        ] {
+            let editor = editor(
+                &[(low * 1000, true), (high * 1000, true), (precise, false)],
+                &Profiles::default(),
+            );
+            let expected = [
+                (tr!("frequency", rate = high), rate(high * 1000), true),
+                (
+                    tr!("frequency", rate = expected_precise),
+                    rate(precise),
+                    false,
+                ),
+            ];
+            assert_eq!(choices(&editor), expected);
+        }
+    }
+
+    #[test]
+    fn fractional_above_integer_suppresses_truncated_nominal_and_formats_two_decimals() {
+        for (nominal, precise, expected) in [
+            (165, 165153, "165.15"),
+            (144, 144006, "144.01"),
+            (144, 144001, "144"),
+            (59, 59951, "59.95"),
+        ] {
+            let editor = editor(
+                &[(nominal * 1000, true), (precise, false)],
+                &Profiles::default(),
+            );
+            assert_eq!(
+                choices(&editor),
+                [(tr!("frequency", rate = expected), rate(precise), false)]
+            );
+        }
+    }
+
+    #[test]
+    fn near_integer_label_retains_precise_timing() {
+        for precise in [59998, 60002] {
+            let editor = editor(&[(60000, true), (precise, false)], &Profiles::default());
+            assert_eq!(
+                choices(&editor),
+                [(tr!("frequency", rate = 60), rate(precise), false)]
+            );
+        }
+    }
+
+    #[test]
+    fn resolution_change_checks_nominal_equivalence_in_both_directions() {
+        for (selected, nominal, available, keep) in [
+            (59940, false, 59000, true),
+            (59940, false, 60000, false),
+            (60000, true, 60002, true),
+        ] {
+            let mut editor = editor(&[(available, !nominal)], &Profiles::default());
+            editor
+                .draft
+                .layout
+                .get_mut("1")
+                .unwrap()
+                .mode
+                .as_mut()
+                .unwrap()
+                .width = 1280;
+            editor.change("1", Change::Refresh(Some((rate(selected), nominal))));
+            editor.change("1", Change::Resolution(1920, 1080));
+            assert_eq!(
+                editor.draft.layout["1"].refresh_rate,
+                keep.then_some(rate(selected))
+            );
+        }
+    }
+
+    #[test]
+    fn historical_rates_only_appear_when_selected_in_the_draft() {
+        let mut profiles = Profiles::default();
+        let mut saved = editor(&[], &profiles).draft.layout;
+        saved.get_mut("1").unwrap().refresh_rate = Some(rate(75000));
+        profiles.entries.insert("1".into(), saved);
+        let mut editor = editor(&[], &profiles);
+        assert!(choices(&editor).is_empty());
+        editor.change("1", Change::Refresh(Some((rate(75000), false))));
+        assert_eq!(
+            choices(&editor),
+            [(tr!("frequency", rate = 75), rate(75000), false)]
+        );
     }
 }
