@@ -341,20 +341,11 @@ impl DisplayPanel {
                         }
                         if action == 0 {
                             editor.draft.make_primary(&id);
-                            editor.replace_main = false;
                             panel.status.clear();
                         } else if editor.draft.layout.len() > 1 {
-                            if editor.draft.primary() == Some(id.as_str())
-                                && !editor.draft.layout.iter().any(|(other, mode)| {
-                                    other != &id && mode.mode.is_some_and(DesktopMode::is_primary)
-                                })
-                            {
-                                editor.replace_main = true;
-                            } else {
-                                match editor.disable(&id) {
-                                    Ok(()) => panel.status.clear(),
-                                    Err(error) => panel.report_error(error),
-                                }
+                            match editor.disable(&id) {
+                                Ok(()) => panel.status.clear(),
+                                Err(error) => panel.report_error(error),
                             }
                         }
                         cx.notify();

@@ -5,7 +5,7 @@ use crate::app::components::dropdown::Dropdown;
 use crate::app::theme::{ICON_DISPLAY, ICON_HDR, Theme, icon};
 use crate::displays::SCALE_PERCENTAGES;
 use crate::profiles::{DisplaySettings, Orientation, RefreshRate};
-use gpui::{Context, Div, ElementId, Window, div, prelude::*};
+use gpui::{Context, Div, Window, div, prelude::*};
 use std::collections::BTreeSet;
 
 impl DisplayPanel {
@@ -44,59 +44,6 @@ impl DisplayPanel {
                     .map(|percent| (format!("{percent}%"), Change::Scale(Some(percent)))),
             )
             .collect();
-        let section = editor.replace_main.then(|| {
-            theme
-                .card()
-                .child(
-                    theme
-                        .muted()
-                        .child("Choose a new main display to disable this one."),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .children(
-                            editor
-                                .draft
-                                .layout
-                                .iter()
-                                .filter(|(other, mode)| other.as_str() != id && mode.mode.is_some())
-                                .map(|(other, _)| {
-                                    let replacement = other.clone();
-                                    let disabled = id.to_owned();
-                                    theme.button(
-                                        (ElementId::from(other.clone()), "replacement"),
-                                        &self.display_name(other),
-                                        !self.busy,
-                                        cx.listener(move |panel, _, _, cx| {
-                                            if let Some(editor) = panel.editor.as_mut() {
-                                                editor.draft.make_primary(&replacement);
-                                                if let Err(error) = editor.disable(&disabled) {
-                                                    panel.report_error(error);
-                                                } else {
-                                                    panel.status.clear();
-                                                }
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                }),
-                        )
-                        .child(theme.button(
-                            "cancel-main-replacement",
-                            "Cancel",
-                            !self.busy,
-                            cx.listener(|panel, _, _, cx| {
-                                if let Some(editor) = panel.editor.as_mut() {
-                                    editor.replace_main = false;
-                                    cx.notify();
-                                }
-                            }),
-                        )),
-                )
-        });
         let mut controls = vec![
             (
                 "\u{e7ad}",
@@ -174,7 +121,6 @@ impl DisplayPanel {
                     .truncate()
                     .mb_1(),
             )
-            .children(section)
             .children(controls.into_iter().map(|(glyph, label, value, options)| {
                 let target = id.to_owned();
                 let control = Dropdown {

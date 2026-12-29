@@ -57,9 +57,16 @@ impl Draft {
     }
 
     pub fn repair(&mut self) {
-        let primary = self
-            .primary()
-            .or_else(|| self.layout.keys().next().map(String::as_str));
+        let primary = self.primary().or_else(|| {
+            self.layout
+                .iter()
+                .filter_map(|(id, settings)| settings.mode.map(|mode| (id.as_str(), mode)))
+                .min_by_key(|(id, mode)| {
+                    let distance = i64::from(mode.x).pow(2) + i64::from(mode.y).pow(2);
+                    (distance, mode.x, mode.y, *id)
+                })
+                .map(|(id, _)| id)
+        });
         let Some(primary) = primary.map(str::to_owned) else {
             return;
         };
@@ -259,5 +266,30 @@ mod tests {
         draft.make_primary("left");
         assert_eq!(draft.primary(), Some("left"));
         assert_eq!(draft.layout["right"].mode.unwrap().x, 1920);
+    }
+
+    #[test]
+    fn repair_promotes_nearest_active_mode_when_primary_is_missing() {
+        let settings = |x| DisplaySettings {
+            mode: Some(DesktopMode {
+                width: 1920,
+                height: 1080,
+                x,
+                y: 0,
+            }),
+            ..Default::default()
+        };
+        let mut draft = Draft {
+            layout: Layout::from([
+                ("a_legacy".into(), DisplaySettings::default()),
+                ("b_far".into(), settings(3840)),
+                ("c_near".into(), settings(1920)),
+            ]),
+            ..Default::default()
+        };
+        draft.repair();
+        assert_eq!(draft.primary(), Some("c_near"));
+        assert_eq!(draft.layout["c_near"].mode.unwrap().x, 0);
+        assert_eq!(draft.layout["b_far"].mode.unwrap().x, 1920);
     }
 }

@@ -20,7 +20,6 @@ pub(in crate::app) struct Editor {
     shortcut_change: Option<Option<Chord>>,
     modes: BTreeMap<String, Vec<VideoMode>>,
     drop_target: Option<Rect>,
-    replace_main: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -122,15 +121,11 @@ impl Editor {
             draft,
             shortcut_change: None,
             modes,
-            replace_main: false,
             drop_target: None,
         }
     }
 
     fn select(&mut self, id: &str) {
-        if self.draft.selected.as_deref() != Some(id) {
-            self.replace_main = false;
-        }
         self.draft.selected = Some(id.to_owned());
     }
 
@@ -172,8 +167,11 @@ impl Editor {
             self.draft.disabled.insert(id.to_owned(), settings);
             self.draft.repair();
         }
-        self.replace_main = false;
-        self.draft.selected = self.draft.primary().map(str::to_owned);
+        self.draft.selected = self
+            .draft
+            .primary()
+            .or_else(|| self.draft.layout.keys().next().map(String::as_str))
+            .map(str::to_owned);
         Ok(())
     }
 
@@ -619,5 +617,92 @@ impl DisplayPanel {
                 },
                 |display| display.name.clone(),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen(x: i32) -> DisplaySettings {
+        DisplaySettings {
+            mode: Some(DesktopMode {
+                width: 1920,
+                height: 1080,
+                x,
+                y: 0,
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn disabling_primary_moves_primary_to_another_active_display() -> Result<()> {
+        let mut editor = Editor::new(
+            Draft {
+                layout: Layout::from([("main".into(), screen(0)), ("side".into(), screen(1920))]),
+                disabled: Layout::from([("off".into(), screen(0))]),
+                ..Default::default()
+            },
+            BTreeMap::new(),
+            &[],
+            &Profiles::default(),
+        );
+
+        editor.disable("main")?;
+
+        assert!(!editor.draft.layout.contains_key("main"));
+        assert!(editor.draft.disabled.contains_key("main"));
+        assert!(editor.draft.disabled.contains_key("off"));
+        assert_eq!(editor.draft.primary(), Some("side"));
+        assert_eq!(editor.draft.selected.as_deref(), Some("side"));
+        assert_eq!(editor.draft.layout["side"].mode.unwrap().x, 0);
+
+        // Re-enabling the former primary must keep the new primary intact.
+        editor.enable("main", None);
+        assert_eq!(editor.draft.primary(), Some("side"));
+        assert_eq!(editor.draft.layout["main"].mode.unwrap().x, 1920);
+        Ok(())
+    }
+
+    #[test]
+    fn disabling_middle_primary_promotes_active_display_and_closes_gap() -> Result<()> {
+        let mut editor = Editor::new(
+            Draft {
+                layout: Layout::from([
+                    ("left".into(), screen(-1920)),
+                    ("main".into(), screen(0)),
+                    ("right".into(), screen(1920)),
+                ]),
+                ..Default::default()
+            },
+            BTreeMap::new(),
+            &[],
+            &Profiles::default(),
+        );
+
+        editor.disable("main")?;
+
+        assert_eq!(editor.draft.primary(), Some("left"));
+        assert_eq!(editor.draft.selected.as_deref(), Some("left"));
+        assert_eq!(editor.draft.layout["left"].mode.unwrap().x, 0);
+        assert_eq!(editor.draft.layout["right"].mode.unwrap().x, 1920);
+        Ok(())
+    }
+
+    #[test]
+    fn cannot_disable_the_last_active_display() {
+        let mut editor = Editor::new(
+            Draft {
+                layout: Layout::from([("main".into(), screen(0))]),
+                ..Default::default()
+            },
+            BTreeMap::new(),
+            &[],
+            &Profiles::default(),
+        );
+
+        assert!(editor.disable("main").is_err());
+        assert_eq!(editor.draft.primary(), Some("main"));
     }
 }
