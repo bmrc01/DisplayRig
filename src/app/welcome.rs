@@ -37,9 +37,9 @@ struct Presentation {
 impl Presentation {
     fn height(self) -> f32 {
         match (self.onboarding, self.ask) {
-            (true, true) => 590.,
+            (true, true) => 448.,
             (false, true) => 282.,
-            _ => 414.,
+            _ => 348.,
         }
     }
 }
@@ -146,6 +146,7 @@ async fn open_window(
                         mica: MicaChrome::default(),
                         presentation,
                         opened_revision,
+                        share_diagnostics: true,
                         commands,
                     }
                 })
@@ -162,6 +163,7 @@ struct Welcome {
     mica: MicaChrome,
     presentation: Presentation,
     opened_revision: u64,
+    share_diagnostics: bool,
     commands: Option<async_channel::Sender<Command>>,
 }
 
@@ -238,11 +240,33 @@ impl Render for Welcome {
                 )
                 .label(label)
         };
+        let privacy_link = || {
+            div().flex().child(
+                div()
+                    .id("welcome-privacy")
+                    .cursor_pointer()
+                    .track_focus(&self.privacy)
+                    .tab_stop(true)
+                    .role(gpui::Role::Link)
+                    .focus_visible(|style| style.bg(theme.selection))
+                    .on_key_down(|event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.key == "enter" {
+                            cx.stop_propagation();
+                            cx.open_url(crate::analytics::POLICY);
+                        }
+                    })
+                    .text_size(px(13.))
+                    .text_color(theme.accent)
+                    .underline()
+                    .child(tr!("privacy"))
+                    .on_click(|_, _, cx| cx.open_url(crate::analytics::POLICY)),
+            )
+        };
         let mut body = div().flex().flex_col().flex_1().gap_3().p_6();
+        let mut buttons = div().mt_auto().flex().justify_end().gap_2();
         if onboarding {
             body = body
                 .child(heading(tr!("welcome_title")))
-                .child(description(tr!("welcome_features")))
                 .child(description(tr!("welcome_hint")))
                 .child(
                     div()
@@ -256,44 +280,68 @@ impl Render for Welcome {
                         .border_color(theme.stroke)
                         .bg(theme.content_layer)
                         .child(img(TRAY_IMAGE.clone()).w(px(264.)).h(px(109.))),
+                )
+                .child(
+                    theme
+                        .muted()
+                        .text_center()
+                        .child(tr!("welcome_overflow_hint")),
                 );
-        }
-        let mut buttons = div().mt_auto().flex().justify_end().gap_2();
-        if ask {
+            if ask {
+                let checked = if self.share_diagnostics {
+                    fluent_gpui::CheckState::Checked
+                } else {
+                    fluent_gpui::CheckState::Unchecked
+                };
+                let owner = cx.entity().downgrade();
+                body = body.child(
+                    div()
+                        .mt_2()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            fluent_gpui::CheckBox::new(
+                                "welcome-share-diagnostics",
+                                tr!("consent_checkbox"),
+                            )
+                            .state(checked)
+                            .light_theme(theme.light)
+                            .with_accent(theme.accent)
+                            .on_state_changed(move |state, _, cx| {
+                                let _ = owner.update(cx, |view, cx| {
+                                    view.share_diagnostics =
+                                        state == fluent_gpui::CheckState::Checked;
+                                    cx.notify();
+                                });
+                            }),
+                        )
+                        .child(div().pl(px(28.)).child(privacy_link())),
+                );
+                buttons = buttons.child(
+                    theme
+                        .styled_button(
+                            "welcome-open",
+                            ButtonStyle::Accent,
+                            true,
+                            cx.listener(move |view, _, window, cx| {
+                                view.finish(Some(view.share_diagnostics), window, cx);
+                            }),
+                        )
+                        .label(tr!("open_displayrig")),
+                );
+            } else {
+                buttons = buttons.child(action("welcome-ok", tr!("open_displayrig"), None));
+            }
+        } else if ask {
             body = body
                 .child(heading(tr!("improve")))
                 .child(description(tr!("consent_hint")))
                 .child(description(tr!("consent_default")))
-                .child(
-                    div().flex().child(
-                        div()
-                            .id("welcome-privacy")
-                            .cursor_pointer()
-                            .track_focus(&self.privacy)
-                            .tab_stop(true)
-                            .role(gpui::Role::Link)
-                            .focus_visible(|style| style.bg(theme.selection))
-                            .on_key_down(|event: &KeyDownEvent, _, cx| {
-                                if event.keystroke.key == "enter" {
-                                    cx.stop_propagation();
-                                    cx.open_url(crate::analytics::POLICY);
-                                }
-                            })
-                            .text_size(px(14.))
-                            .text_color(theme.accent)
-                            .underline()
-                            .child(tr!("privacy"))
-                            .on_click(|_, _, cx| cx.open_url(crate::analytics::POLICY)),
-                    ),
-                );
-            let (decline, allow) = if onboarding {
-                (tr!("open_without_sharing"), tr!("allow_and_open"))
-            } else {
-                (tr!("decline"), tr!("allow"))
-            };
+                .child(privacy_link());
             buttons = buttons
-                .child(action("decline-diagnostics", decline, Some(false)))
-                .child(action("allow-diagnostics", allow, Some(true)));
+                .child(action("decline-diagnostics", tr!("decline"), Some(false)))
+                .child(action("allow-diagnostics", tr!("allow"), Some(true)));
         } else {
             buttons = buttons.child(action("welcome-ok", tr!("open_displayrig"), None));
         }

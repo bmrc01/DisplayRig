@@ -1,12 +1,12 @@
 # DisplayRig privacy policy
 
-Updated December 23, 2026
+Updated December 29, 2026
 
-DisplayRig works without an account. **Sharing usage and diagnostic data is optional and off by default.** All display controls, profiles, and shortcuts work normally without sharing any data.
+DisplayRig works without an account. **Sharing usage and diagnostic data is optional.** All display controls, profiles, and shortcuts work normally without sharing any data.
 
 ## Your choices
 
-When DisplayRig asks for permission, choose **Allow** or **No thanks** (closing the window keeps sharing off). You can change your choice anytime in **Settings → Diagnostics & feedback → Diagnostic data**.
+On first launch, DisplayRig shows a welcome window with an option to share usage and crash diagnostics (selected by default; uncheck it before clicking **Open DisplayRig** to keep sharing off). When shown a standalone consent prompt, choose **Allow** or **No thanks**. Closing either window without confirming keeps sharing off. You can change your choice anytime in **Settings → Diagnostics & feedback → Diagnostic data**.
 
 Turning sharing off immediately stops new reports, clears pending local telemetry, and removes your random installation ID. Turning it back on creates a new ID.
 

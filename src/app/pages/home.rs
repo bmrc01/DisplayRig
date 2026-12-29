@@ -1,4 +1,3 @@
-use super::quick_guide::GuideTip;
 use crate::app::components::monitor_power;
 use crate::app::theme::{
     ButtonStyle, ICON_DISPLAY, ICON_HDR, Theme, icon, in_use_badge, page, section_title,
@@ -321,7 +320,6 @@ impl DisplayPanel {
                             .label(tr!("refresh")),
                     ),
             )
-            .children(self.guide_tip(GuideTip::Brightness, theme, cx))
             .when(
                 !self.busy && !self.displays.iter().any(|display| display.active),
                 |el| {
@@ -352,21 +350,19 @@ impl DisplayPanel {
                                 el.child(theme.muted().child(tr!("custom_layout")))
                             }),
                     )
-                    .child(
-                        theme
-                            .styled_button(
-                                "new-profile",
-                                if no_profiles {
-                                    ButtonStyle::Standard
-                                } else {
-                                    ButtonStyle::Accent
-                                },
-                                enabled && self.active.is_some() && self.profiles.is_some(),
-                                cx.listener(|panel, _, _, cx| panel.open_editor(None, cx)),
-                            )
-                            .icon(icon("\u{e710}", 14.))
-                            .label(tr!("new_profile")),
-                    ),
+                    .when(!no_profiles, |el| {
+                        el.child(
+                            theme
+                                .styled_button(
+                                    "new-profile",
+                                    ButtonStyle::Accent,
+                                    enabled && self.active.is_some() && self.profiles.is_some(),
+                                    cx.listener(|panel, _, _, cx| panel.open_editor(None, cx)),
+                                )
+                                .icon(icon("\u{e710}", 14.))
+                                .label(tr!("new_profile")),
+                        )
+                    }),
             )
             .when(no_profiles, |el| {
                 el.child(
@@ -375,7 +371,7 @@ impl DisplayPanel {
                         .items_start()
                         .child(
                             div()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .child(tr!("first_profile_title")),
                         )
                         .child(
@@ -384,18 +380,32 @@ impl DisplayPanel {
                                 .child(tr!("first_profile_hint")),
                         )
                         .child(
-                            theme
-                                .styled_button(
-                                    "save-current-layout",
-                                    ButtonStyle::Accent,
-                                    can_save,
-                                    cx.listener(|panel, _, _, cx| panel.save_current_profile(cx)),
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .pt_1()
+                                .child(
+                                    theme
+                                        .styled_button(
+                                            "save-current-layout",
+                                            ButtonStyle::Accent,
+                                            can_save,
+                                            cx.listener(|panel, _, _, cx| {
+                                                panel.save_current_profile(cx)
+                                            }),
+                                        )
+                                        .label(tr!("save_current_layout")),
                                 )
-                                .label(tr!("save_current_layout")),
+                                .child(theme.button(
+                                    "customize-first-profile",
+                                    tr!("customize_first"),
+                                    enabled && self.active.is_some() && self.profiles.is_some(),
+                                    cx.listener(|panel, _, _, cx| panel.open_editor(None, cx)),
+                                )),
                         ),
                 )
             })
-            .children(self.guide_tip(GuideTip::Profiles, theme, cx))
             .children(
                 self.profiles
                     .iter()

@@ -4,8 +4,6 @@ use gpui::{Context, Div, div, point, prelude::*, px};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum GuideTip {
-    Brightness,
-    Profiles,
     Shortcuts,
 }
 
@@ -14,27 +12,17 @@ pub(in crate::app) struct QuickGuide(Vec<GuideTip>);
 
 impl QuickGuide {
     pub(in crate::app) fn enabled() -> Self {
-        Self(vec![
-            GuideTip::Brightness,
-            GuideTip::Profiles,
-            GuideTip::Shortcuts,
-        ])
+        Self(vec![GuideTip::Shortcuts])
     }
 }
 
 impl DisplayPanel {
     pub(super) fn show_quick_guide(&mut self, cx: &mut Context<Self>) {
         self.quick_guide = QuickGuide::enabled();
-        self.home_scroll.scroll.set_offset(point(px(0.), px(0.)));
         self.shortcuts_scroll
             .scroll
             .set_offset(point(px(0.), px(0.)));
-        let page = if self.editor.is_some() {
-            Page::Shortcuts
-        } else {
-            Page::Home
-        };
-        self.navigate(page, cx);
+        self.navigate(Page::Shortcuts, cx);
     }
 
     pub(super) fn guide_tip(&self, tip: GuideTip, theme: Theme, cx: &Context<Self>) -> Option<Div> {
@@ -42,16 +30,6 @@ impl DisplayPanel {
             return None;
         }
         let (id, title, text) = match tip {
-            GuideTip::Brightness => (
-                "brightness-tip",
-                tr!("brightness_tip_title"),
-                tr!("brightness_tip_body"),
-            ),
-            GuideTip::Profiles => (
-                "profiles-tip",
-                tr!("profiles_tip_title"),
-                tr!("profiles_tip_body"),
-            ),
             GuideTip::Shortcuts => (
                 "shortcuts-tip",
                 tr!("shortcuts_tip_title"),

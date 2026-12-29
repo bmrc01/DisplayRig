@@ -893,27 +893,32 @@ impl Render for TrayBrightness {
                                 }),
                         )
                     })
-                    .child(
-                        theme
+                    .child({
+                        let open = theme
                             .styled_button("settings", ButtonStyle::Subtle, true, move |_, _, _| {
                                 let _ = send.try_send(Command::OpenHome);
                             })
                             .customize(move |el| {
-                                el.w(px(32.))
-                                    .px_0()
-                                    .aria_label(tr!("display_settings"))
+                                el.when(show_global_power, |el| el.w(px(32.)).px_0())
+                                    .when(!show_global_power, |el| el.px_2().text_size(px(12.)))
+                                    .aria_label(tr!("open_displayrig"))
                                     .tooltip(move |_, cx| {
                                         cx.new(|_| {
                                             fluent_gpui::FluentTooltip::new(
-                                                tr!("display_settings"),
+                                                tr!("open_displayrig"),
                                                 theme.light,
                                             )
                                         })
                                         .into()
                                     })
                             })
-                            .icon(icon(ICON_SETTINGS, 16.)),
-                    ),
+                            .icon(icon(ICON_SETTINGS, 16.));
+                        if show_global_power {
+                            open
+                        } else {
+                            open.label(tr!("open_displayrig"))
+                        }
+                    }),
             )
     }
 }

@@ -13,7 +13,7 @@ use crate::app::theme::ThemeChoice;
 use crate::displays;
 use crate::profiles::{Profiles, layout_matches};
 
-const ICON_SETTINGS: char = '\u{e713}';
+const ICON_OPEN: char = '\u{e7f4}';
 const ICON_PROFILES: char = '\u{e8fd}';
 const ICON_QUIT: char = '\u{e711}';
 
@@ -71,7 +71,7 @@ fn build_menu_items(
     }
 
     let items = vec![
-        MenuFlyoutItem::new(ID_OPEN_HOME, tr!("settings")).icon(ICON_SETTINGS),
+        MenuFlyoutItem::new(ID_OPEN_HOME, tr!("open_displayrig")).icon(ICON_OPEN),
         MenuFlyoutItem::sub_menu(tr!("profiles"), profile_items).icon(ICON_PROFILES),
         MenuFlyoutItem::separator(),
         MenuFlyoutItem::new(ID_QUIT, tr!("quit")).icon(ICON_QUIT),
