@@ -86,14 +86,18 @@ impl DisplayPanel {
         .header_icon(icon(ICON_DISPLAY, 20.))
         .light_theme(theme.light);
         let ready = self.power_ready();
+        let can_power_off = display.can_power_off();
         let id = display.id.clone();
-        let power = monitor_power::monitor_off_button(
-            SharedString::from(format!("home-monitor-off-{id}")),
-            theme,
-            ready,
-            monitor_power::monitor_off_label(display, ready),
-            cx.listener(move |panel, _, _, cx| panel.power_off(Some(id.clone()), cx)),
-        );
+        let power = can_power_off.then(|| {
+            let id = id.clone();
+            monitor_power::monitor_off_button(
+                SharedString::from(format!("home-monitor-off-{id}")),
+                theme,
+                ready,
+                monitor_power::monitor_off_label(display, ready),
+                cx.listener(move |panel, _, _, cx| panel.power_off(Some(id.clone()), cx)),
+            )
+        });
         let mut control = div().flex().items_center().justify_end().gap_2();
         if let Some(level) = display.brightness {
             if let Some((width, height)) = display.settings.resolution() {
@@ -139,7 +143,9 @@ impl DisplayPanel {
                 });
             row = row.footer(footer);
         }
-        control = control.child(power);
+        if let Some(power) = power {
+            control = control.child(power);
+        }
         if display.brightness.is_none() {
             row = row.content(control);
         } else if wide {

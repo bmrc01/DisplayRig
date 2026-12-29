@@ -33,9 +33,12 @@ pub(super) fn enumerate(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Result<DisplayPath
                     id: id.clone(),
                     name: name.clone(),
                     active: false,
+                    is_internal: false,
+                    unique_active_source: false,
                     settings: DisplaySettings::default(),
                     scaling: None,
                     brightness: None,
+                    had_brightness: false,
                     sdr_brightness: None,
                     brightness_error: None,
                     brightness_control: None,
@@ -45,6 +48,9 @@ pub(super) fn enumerate(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Result<DisplayPath
                 Vec::new(),
             )
         });
+        if super::is_internal_output(path.targetInfo.outputTechnology) {
+            display.is_internal = true;
+        }
         if active {
             display.active = true;
             display.settings = read_settings(&path, &modes);
@@ -57,6 +63,32 @@ pub(super) fn enumerate(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Result<DisplayPath
             display.settings.scale_percent = display.scaling.map(Scaling::current);
         }
         candidates.push(path);
+    }
+    for (display, candidates) in result.displays.values_mut() {
+        if !display.active {
+            continue;
+        }
+        let mut active_candidates = candidates
+            .iter()
+            .filter(|path| path.flags & PATH_ACTIVE != 0);
+        if let Some(path) = active_candidates.next()
+            && active_candidates.next().is_none()
+        {
+            let src = source(path);
+            let tgt = target(path);
+            display.unique_active_source = result
+                .active_paths
+                .iter()
+                .filter(|(s, t)| *s == src && *t == tgt)
+                .count()
+                == 1
+                && result
+                    .active_paths
+                    .iter()
+                    .filter(|(s, _)| *s == src)
+                    .count()
+                    == 1;
+        }
     }
     Ok(result)
 }

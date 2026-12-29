@@ -153,7 +153,7 @@ fn open_physical_monitor(
     id: &str,
 ) -> Result<PhysicalMonitor> {
     ensure!(
-        path.targetInfo.outputTechnology != DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL,
+        !super::is_internal_output(path.targetInfo.outputTechnology),
         tr!("internal")
     );
     let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {

@@ -33,7 +33,7 @@ impl DisplayPanel {
         }
         let selected: Vec<_> = self
             .active_displays()
-            .filter(|d| target.as_ref().is_none_or(|id| *id == d.id))
+            .filter(|d| d.can_power_off() && target.as_ref().is_none_or(|id| *id == d.id))
             .map(|d| (d.name.clone(), d.id.clone()))
             .collect();
         if selected.is_empty() {
@@ -106,5 +106,16 @@ mod tests {
         assert_eq!(called, vec![1, 2, 3]);
         assert_eq!(failures, ["rejected: monitor rejected power off"]);
         assert_eq!(info, Some(FailureInfo::unknown()));
+    }
+
+    #[test]
+    fn power_off_target_selection_skips_internal_panels() {
+        let displays = crate::displays::preview_displays();
+        let selected: Vec<_> = displays
+            .iter()
+            .filter(|d| d.active && d.can_power_off())
+            .map(|d| d.id.as_str())
+            .collect();
+        assert_eq!(selected, vec!["preview-1"]);
     }
 }

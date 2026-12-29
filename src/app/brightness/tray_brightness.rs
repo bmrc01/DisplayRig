@@ -578,15 +578,31 @@ impl Render for TrayBrightness {
         let mock_view = cx.entity().downgrade();
         let mock_message = self.mock_message.clone();
         let panel_view = self.controls.downgrade();
-        let (ready, total) = {
+        let (ready, total, power_eligible, has_internal) = {
             let panel = self.controls.read(cx);
-            (panel.power_ready(), panel.active_displays().count())
+            (
+                panel.power_ready(),
+                panel.active_displays().count(),
+                panel
+                    .active_displays()
+                    .filter(|d| d.can_power_off())
+                    .count(),
+                panel.active_displays().any(|d| d.is_internal),
+            )
         };
-        let global_enabled = ready && total > 0;
+        let show_global_power = power_eligible > 0;
+        let global_enabled = ready && show_global_power;
+        let global_button_label = if has_internal {
+            tr!("turn_off_external")
+        } else {
+            tr!("turn_off_all")
+        };
         let global_label: String = if !ready {
             tr!("power_busy").into()
-        } else if total == 0 {
+        } else if power_eligible == 0 {
             tr!("no_monitors").into()
+        } else if has_internal {
+            tr!("power_external_all").into()
         } else {
             tr!("power_all").into()
         };
@@ -669,25 +685,31 @@ impl Render for TrayBrightness {
                                             }),
                                     )
                                 })
-                                .child(monitor_off_button(
-                                    gpui::SharedString::from(format!("monitor-off-{}", display.id)),
-                                    theme,
-                                    enabled,
-                                    label,
-                                    move |_, _, cx| {
-                                        if mock {
-                                            let _ = view.update(cx, |popover, cx| {
-                                                popover.mock_message =
-                                                    Some(tr!("preview_single").into());
-                                                cx.notify();
-                                            });
-                                        } else {
-                                            let _ = panel_view.update(cx, |panel, cx| {
-                                                panel.power_off(Some(id.clone()), cx)
-                                            });
-                                        }
-                                    },
-                                )),
+                                .when(display.can_power_off(), |header| {
+                                    let power_panel = panel_view.clone();
+                                    header.child(monitor_off_button(
+                                        gpui::SharedString::from(format!(
+                                            "monitor-off-{}",
+                                            display.id
+                                        )),
+                                        theme,
+                                        enabled,
+                                        label,
+                                        move |_, _, cx| {
+                                            if mock {
+                                                let _ = view.update(cx, |popover, cx| {
+                                                    popover.mock_message =
+                                                        Some(tr!("preview_single").into());
+                                                    cx.notify();
+                                                });
+                                            } else {
+                                                let _ = power_panel.update(cx, |panel, cx| {
+                                                    panel.power_off(Some(id.clone()), cx)
+                                                });
+                                            }
+                                        },
+                                    ))
+                                }),
                         );
                     let row =
                         if let Some(level) = display.brightness {
@@ -787,44 +809,48 @@ impl Render for TrayBrightness {
             .child(self.scrollbar.wrap(rows, theme))
             .child(
                 popover::footer(FOOTER_HEIGHT, tokens)
-                    .justify_between()
+                    .when(show_global_power, |el| el.justify_between())
+                    .when(!show_global_power, |el| el.justify_end())
                     .px(px(BODY_PADDING))
                     .gap_2()
-                    .child(
-                        theme
-                            .styled_button(
-                                "turn-off-all",
-                                ButtonStyle::Subtle,
-                                global_enabled,
-                                move |_, _, cx| {
-                                    if mock {
-                                        let _ = mock_view.update(cx, |popover, cx| {
-                                            popover.mock_message = Some(tr!("preview_all").into());
-                                            cx.notify();
-                                        });
-                                    } else {
-                                        let _ = global_panel
-                                            .update(cx, |panel, cx| panel.power_off(None, cx));
-                                    }
-                                },
-                            )
-                            .icon(monitor_off_icon())
-                            .label(tr!("turn_off_all"))
-                            .customize(move |el| {
-                                el.px_2()
-                                    .text_size(px(12.))
-                                    .aria_label(global_label)
-                                    .tooltip(move |_, cx| {
-                                        cx.new(|_| {
-                                            fluent_gpui::FluentTooltip::new(
-                                                global_tooltip.clone(),
-                                                theme.light,
-                                            )
+                    .when(show_global_power, |el| {
+                        el.child(
+                            theme
+                                .styled_button(
+                                    "turn-off-all",
+                                    ButtonStyle::Subtle,
+                                    global_enabled,
+                                    move |_, _, cx| {
+                                        if mock {
+                                            let _ = mock_view.update(cx, |popover, cx| {
+                                                popover.mock_message =
+                                                    Some(tr!("preview_all").into());
+                                                cx.notify();
+                                            });
+                                        } else {
+                                            let _ = global_panel
+                                                .update(cx, |panel, cx| panel.power_off(None, cx));
+                                        }
+                                    },
+                                )
+                                .icon(monitor_off_icon())
+                                .label(global_button_label)
+                                .customize(move |el| {
+                                    el.px_2()
+                                        .text_size(px(12.))
+                                        .aria_label(global_label)
+                                        .tooltip(move |_, cx| {
+                                            cx.new(|_| {
+                                                fluent_gpui::FluentTooltip::new(
+                                                    global_tooltip.clone(),
+                                                    theme.light,
+                                                )
+                                            })
+                                            .into()
                                         })
-                                        .into()
-                                    })
-                            }),
-                    )
+                                }),
+                        )
+                    })
                     .child(
                         theme
                             .styled_button("settings", ButtonStyle::Subtle, true, move |_, _, _| {

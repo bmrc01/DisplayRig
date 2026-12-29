@@ -34,9 +34,12 @@ pub(crate) struct Display {
     pub id: String,
     pub name: String,
     pub active: bool,
+    pub is_internal: bool,
+    pub unique_active_source: bool,
     pub settings: DisplaySettings,
     scaling: Option<Scaling>,
     pub brightness: Option<u32>,
+    pub had_brightness: bool,
     pub sdr_brightness: Option<u32>,
     pub brightness_error: Option<String>,
     pub brightness_control: Option<Arc<BrightnessControl>>,
@@ -44,7 +47,21 @@ pub(crate) struct Display {
     pub power_on: bool,
 }
 
+pub(crate) fn is_internal_output(technology: DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY) -> bool {
+    matches!(
+        technology,
+        DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL
+            | DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED
+            | DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS
+            | DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED
+    )
+}
+
 impl Display {
+    pub fn can_power_off(&self) -> bool {
+        self.active && !self.is_internal && self.unique_active_source
+    }
+
     pub fn scale_options(&self) -> &'static [u32] {
         if self.active {
             self.scaling.map(Scaling::options).unwrap_or_default()
@@ -66,9 +83,12 @@ impl Display {
             id: id.into(),
             name: name.into(),
             active,
+            is_internal: false,
+            unique_active_source: active,
             settings,
             scaling: Some(Scaling::preview_default()),
             brightness,
+            had_brightness: brightness.is_some(),
             sdr_brightness,
             brightness_error: None,
             brightness_control: None,
@@ -87,17 +107,20 @@ impl Display {
 #[cfg(any(test, debug_assertions))]
 pub(crate) fn preview_displays() -> Vec<Display> {
     [
-        ("preview-1", "Dell UltraSharp", 70),
-        ("preview-2", "Laptop display", 45),
+        ("preview-1", "Dell UltraSharp", 70, false),
+        ("preview-2", "Laptop display", 45, true),
     ]
     .into_iter()
-    .map(|(id, name, level)| Display {
+    .map(|(id, name, level, is_internal)| Display {
         id: id.into(),
         name: name.into(),
         active: true,
+        is_internal,
+        unique_active_source: true,
         settings: DisplaySettings::default(),
         scaling: None,
         brightness: Some(level),
+        had_brightness: true,
         sdr_brightness: None,
         brightness_error: None,
         brightness_control: None,
@@ -273,6 +296,7 @@ fn populate_brightness(
             };
             display.brightness_error = None;
             display.brightness = Some(level);
+            display.had_brightness = true;
             display.brightness_control = Some(Arc::new(control));
         }
     }
@@ -308,7 +332,7 @@ fn scan_internal(
                 return None;
             }
             let path = *paths.iter().find(|path| path.flags & PATH_ACTIVE != 0)?;
-            if path.targetInfo.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL
+            if is_internal_output(path.targetInfo.outputTechnology)
                 || active_paths
                     .iter()
                     .filter(|(endpoint, _)| *endpoint == source(&path))
@@ -492,5 +516,17 @@ mod tests {
         assert!(!display.power_eligible());
         display.power_on = true;
         assert!(display.power_eligible());
+    }
+
+    #[test]
+    fn internal_and_non_unique_displays_cannot_power_off() {
+        let mut displays = preview_displays();
+        assert!(displays[0].can_power_off());
+        assert!(!displays[1].can_power_off());
+        displays[0].unique_active_source = false;
+        assert!(!displays[0].can_power_off());
+        displays[0].unique_active_source = true;
+        displays[0].active = false;
+        assert!(!displays[0].can_power_off());
     }
 }
