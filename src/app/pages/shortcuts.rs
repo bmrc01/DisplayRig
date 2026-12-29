@@ -486,6 +486,7 @@ impl DisplayPanel {
             .as_ref()
             .map_or(&defaults, |profiles| &profiles.shortcuts);
         page(tr!("shortcuts"))
+            .children(self.guide_tip(super::quick_guide::GuideTip::Shortcuts, theme, cx))
             .when_some(self.shortcut_service_error.as_ref(), |el, error| {
                 el.child(theme.muted().text_color(theme.error).child(error.clone()))
             })

@@ -76,6 +76,22 @@ impl DisplayPanel {
         page(tr!("settings"))
             .child(section_title(tr!("about")).mb_1())
             .child(self.version_card(theme, cx))
+            .child(
+                theme.control_card(
+                    theme
+                        .control_row(
+                            icon("\u{e897}", 20.),
+                            tr!("quick_guide"),
+                            Some(tr!("quick_guide_hint").into()),
+                        )
+                        .child(theme.button(
+                            "show-quick-guide",
+                            tr!("show_tips"),
+                            !self.busy && !self.switching,
+                            cx.listener(|panel, _, _, cx| panel.show_quick_guide(cx)),
+                        )),
+                ),
+            )
             .child(section_title(tr!("appearance")).mt_5().mb_1())
             .child(
                 theme.control_card(

@@ -173,7 +173,8 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                 let onboarding = first_run || (packaged && welcome::should_show_packaged());
                 if onboarding || crate::analytics::needs_choice() {
                     let result = match warmed {
-                        Ok(()) => match welcome::open(packaged, onboarding, cx).await {
+                        Ok(()) => match welcome::open(packaged, onboarding, send.clone(), cx).await
+                        {
                             Ok(()) => {
                                 ui.borrow_mut().renderer_needs_recycle = true;
                                 Ok(())
@@ -234,6 +235,7 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                             matches!(
                                 command,
                                 Command::OpenHome
+                                    | Command::OpenOnboarding
                                     | Command::ToggleTrayBrightness(_)
                                     | Command::ToggleTrayMenu(..)
                                     | Command::PreviewProfile(_)
@@ -461,12 +463,17 @@ impl WindowManager {
                     this.tray_menu = Some(handle);
                 });
             }
-            Command::OpenHome => {
+            Command::OpenHome | Command::OpenOnboarding => {
                 cx.update(|cx| {
                     let mut this = ui.borrow_mut();
                     this.destroy_tray_menu(cx);
                     this.destroy_tray_brightness(cx);
                     this.destroy_brightness_hud(cx);
+                    if matches!(command, Command::OpenOnboarding) {
+                        this.panel(cx).update(cx, |panel, _| {
+                            panel.quick_guide = super::pages::QuickGuide::enabled();
+                        });
+                    }
                 });
                 Self::open_main(ui, Page::Home, cx).await?;
             }

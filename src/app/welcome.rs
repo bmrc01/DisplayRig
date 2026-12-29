@@ -6,7 +6,7 @@ use gpui::{
 use std::sync::{Arc, LazyLock};
 
 use super::theme::ButtonStyle;
-use super::{APP_ICON, BODY_FONT, MicaChrome, Theme, ThemeChoice, WINDOW_BACKDROP};
+use super::{APP_ICON, BODY_FONT, Command, MicaChrome, Theme, ThemeChoice, WINDOW_BACKDROP};
 
 // A cropped Windows 11 capture of the tray overflow, bundled with the executable.
 static TRAY_IMAGE: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -37,14 +37,19 @@ struct Presentation {
 impl Presentation {
     fn height(self) -> f32 {
         match (self.onboarding, self.ask) {
-            (true, true) => 550.,
+            (true, true) => 590.,
             (false, true) => 282.,
-            _ => 366.,
+            _ => 414.,
         }
     }
 }
 
-pub(super) async fn open(packaged: bool, onboarding: bool, cx: &mut gpui::AsyncApp) -> Result<()> {
+pub(super) async fn open(
+    packaged: bool,
+    onboarding: bool,
+    commands: async_channel::Sender<Command>,
+    cx: &mut gpui::AsyncApp,
+) -> Result<()> {
     open_window(
         ThemeChoice::load(),
         Presentation {
@@ -53,6 +58,7 @@ pub(super) async fn open(packaged: bool, onboarding: bool, cx: &mut gpui::AsyncA
             ask: crate::analytics::needs_choice(),
             preview: false,
         },
+        onboarding.then_some(commands),
         true,
         cx,
     )
@@ -74,6 +80,7 @@ pub(super) async fn open_with_theme(
             ask: true,
             preview: true,
         },
+        None,
         true,
         cx,
     )
@@ -84,6 +91,7 @@ pub(super) async fn open_with_theme(
 async fn open_window(
     choice: ThemeChoice,
     presentation: Presentation,
+    commands: Option<async_channel::Sender<Command>>,
     show: bool,
     cx: &mut gpui::AsyncApp,
 ) -> Result<gpui::AnyWindowHandle> {
@@ -138,6 +146,7 @@ async fn open_window(
                         mica: MicaChrome::default(),
                         presentation,
                         opened_revision,
+                        commands,
                     }
                 })
             },
@@ -153,6 +162,7 @@ struct Welcome {
     mica: MicaChrome,
     presentation: Presentation,
     opened_revision: u64,
+    commands: Option<async_channel::Sender<Command>>,
 }
 
 impl Welcome {
@@ -173,6 +183,12 @@ impl Welcome {
                 "welcome_acknowledged",
                 [("packaged", self.presentation.packaged.into())],
             );
+            if let Some(commands) = &self.commands
+                && commands.try_send(Command::OpenOnboarding).is_err()
+            {
+                crate::tray::show_error(tr!("could_not_open_displayrig"));
+                return;
+            }
         }
         window.remove_window();
     }
@@ -206,7 +222,7 @@ impl Render for Welcome {
                 .child(text)
         };
         let action = |id: &'static str, label: &'static str, allow: Option<bool>| {
-            let style = if allow == Some(true) {
+            let style = if allow == Some(true) || allow.is_none() {
                 ButtonStyle::Accent
             } else {
                 ButtonStyle::Standard
@@ -221,25 +237,25 @@ impl Render for Welcome {
                     }),
                 )
                 .label(label)
-                .customize(|button| button.w(px(120.)))
         };
         let mut body = div().flex().flex_col().flex_1().gap_3().p_6();
         if onboarding {
             body = body
                 .child(heading(tr!("welcome_title")))
+                .child(description(tr!("welcome_features")))
                 .child(description(tr!("welcome_hint")))
                 .child(
                     div()
                         .flex()
                         .justify_center()
                         .items_center()
-                        .h(px(150.))
+                        .h(px(116.))
                         .flex_shrink_0()
                         .rounded(px(8.))
                         .border_1()
                         .border_color(theme.stroke)
                         .bg(theme.content_layer)
-                        .child(img(TRAY_IMAGE.clone()).w(px(340.)).h(px(140.))),
+                        .child(img(TRAY_IMAGE.clone()).w(px(264.)).h(px(109.))),
                 );
         }
         let mut buttons = div().mt_auto().flex().justify_end().gap_2();
@@ -270,11 +286,16 @@ impl Render for Welcome {
                             .on_click(|_, _, cx| cx.open_url(crate::analytics::POLICY)),
                     ),
                 );
+            let (decline, allow) = if onboarding {
+                (tr!("open_without_sharing"), tr!("allow_and_open"))
+            } else {
+                (tr!("decline"), tr!("allow"))
+            };
             buttons = buttons
-                .child(action("decline-diagnostics", tr!("decline"), Some(false)))
-                .child(action("allow-diagnostics", tr!("allow"), Some(true)));
+                .child(action("decline-diagnostics", decline, Some(false)))
+                .child(action("allow-diagnostics", allow, Some(true)));
         } else {
-            buttons = buttons.child(action("welcome-ok", tr!("ok"), None));
+            buttons = buttons.child(action("welcome-ok", tr!("open_displayrig"), None));
         }
         div()
             .id("welcome")
@@ -317,7 +338,9 @@ pub(super) async fn capture_fixtures(cx: &mut gpui::AsyncApp) {
             packaged: false,
             preview: true,
         };
-        let handle = open_window(choice, presentation, false, cx).await.unwrap();
+        let handle = open_window(choice, presentation, None, false, cx)
+            .await
+            .unwrap();
         cx.update(|cx| {
             handle
                 .update(cx, |_, w, cx| {

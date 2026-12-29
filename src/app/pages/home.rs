@@ -1,3 +1,4 @@
+use super::quick_guide::GuideTip;
 use crate::app::components::monitor_power;
 use crate::app::theme::{
     ButtonStyle, ICON_DISPLAY, ICON_HDR, Theme, icon, in_use_badge, page, section_title,
@@ -158,6 +159,15 @@ impl DisplayPanel {
         cx: &Context<Self>,
     ) -> Div {
         let enabled = !self.busy && !self.switching;
+        let can_save = enabled
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|layout| !layout.is_empty());
+        let no_profiles = self
+            .profiles
+            .as_ref()
+            .is_some_and(|profiles| profiles.entries.is_empty());
         let wide = content_width >= 610.;
         let custom = self
             .active
@@ -188,6 +198,7 @@ impl DisplayPanel {
                             .label(tr!("refresh")),
                     ),
             )
+            .children(self.guide_tip(GuideTip::Brightness, theme, cx))
             .when(
                 !self.busy && !self.displays.iter().any(|display| display.active),
                 |el| {
@@ -222,7 +233,11 @@ impl DisplayPanel {
                         theme
                             .styled_button(
                                 "new-profile",
-                                ButtonStyle::Accent,
+                                if no_profiles {
+                                    ButtonStyle::Standard
+                                } else {
+                                    ButtonStyle::Accent
+                                },
                                 enabled && self.active.is_some() && self.profiles.is_some(),
                                 cx.listener(|panel, _, _, cx| panel.open_editor(None, cx)),
                             )
@@ -230,18 +245,34 @@ impl DisplayPanel {
                             .label(tr!("new_profile")),
                     ),
             )
-            .when(
-                self.profiles
-                    .as_ref()
-                    .is_some_and(|profiles| profiles.entries.is_empty()),
-                |el| {
-                    el.child(theme.control_card(theme.control_row(
-                        icon("\u{e8a5}", 20.),
-                        tr!("no_profiles"),
-                        Some(tr!("create_hint").into()),
-                    )))
-                },
-            )
+            .when(no_profiles, |el| {
+                el.child(
+                    theme
+                        .card()
+                        .items_start()
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(tr!("first_profile_title")),
+                        )
+                        .child(
+                            div()
+                                .text_color(theme.secondary)
+                                .child(tr!("first_profile_hint")),
+                        )
+                        .child(
+                            theme
+                                .styled_button(
+                                    "save-current-layout",
+                                    ButtonStyle::Accent,
+                                    can_save,
+                                    cx.listener(|panel, _, _, cx| panel.save_current_profile(cx)),
+                                )
+                                .label(tr!("save_current_layout")),
+                        ),
+                )
+            })
+            .children(self.guide_tip(GuideTip::Profiles, theme, cx))
             .children(
                 self.profiles
                     .iter()

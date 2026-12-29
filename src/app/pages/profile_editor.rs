@@ -31,6 +31,14 @@ enum Change {
     Refresh(Option<(RefreshRate, bool)>),
 }
 
+fn current_profile_layout() -> Result<Layout> {
+    let mut layout = displays::current_layout()?;
+    for settings in layout.values_mut() {
+        settings.hdr_enabled = None;
+    }
+    Ok(layout)
+}
+
 impl Editor {
     pub(in crate::app) fn dirty(&self, profiles: Option<&Profiles>) -> bool {
         self.initial.0 != self.draft.name
@@ -335,11 +343,7 @@ impl DisplayPanel {
                 Ok((
                     displays::editor_modes()?,
                     if name.is_none() {
-                        let mut current = displays::current_layout()?;
-                        for settings in current.values_mut() {
-                            settings.hdr_enabled = None;
-                        }
-                        current
+                        current_profile_layout()?
                     } else {
                         layout
                     },
@@ -453,16 +457,41 @@ impl DisplayPanel {
         let original = editor.draft.original_name.clone();
         let layout = editor.draft.layout.clone();
         let shortcut_change = editor.shortcut_change;
+        self.save_profile(name, original, move || Ok(layout), shortcut_change, cx);
+    }
+
+    pub(super) fn save_current_profile(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.switching || self.editor.is_some() {
+            return;
+        }
+        self.save_profile(
+            tr!("current_layout_name").into(),
+            None,
+            current_profile_layout,
+            None,
+            cx,
+        );
+    }
+
+    fn save_profile(
+        &mut self,
+        name: String,
+        original: Option<String>,
+        layout: impl FnOnce() -> Result<Layout> + Send + 'static,
+        shortcut_change: Option<Option<Chord>>,
+        cx: &mut Context<Self>,
+    ) {
         let shortcut_to_register = shortcut_change.flatten();
         // Keep the registered owner until the profile rename is saved.
         let registration_action =
             ShortcutAction::Profile(original.clone().unwrap_or_else(|| name.clone()));
         let message = tr!("saved", name = name);
         let is_new = original.is_none();
-        let display_count = layout.len();
         self.work(
             tr!("saving_profile"),
             move || {
+                let layout = layout()?;
+                let display_count = layout.len();
                 let mut profiles = Profiles::load()?;
                 if let Some(original) = original {
                     ensure!(
@@ -485,9 +514,9 @@ impl DisplayPanel {
                 if shortcut_to_register.is_none() {
                     profiles.save()?;
                 }
-                Ok(profiles)
+                Ok((profiles, display_count))
             },
-            move |panel, profiles, _| {
+            move |panel, (profiles, display_count), _| {
                 if let Some(chord) = shortcut_to_register
                     && let Err(error) =
                         panel.save_with_shortcut(&profiles, &registration_action, chord)
