@@ -321,7 +321,6 @@
   "nothing_to_import": "No profiles to import.",
   "invalid_display": "Invalid display settings in %{name}.",
   "read_file": "Could not read %{path}",
-  "numbered_profile": "Profile %{number}",
   "open_file": "Could not open %{path}",
   "one_per_profile": "Keep at least one display enabled in each profile.",
   "save_file": "Could not save %{path}",

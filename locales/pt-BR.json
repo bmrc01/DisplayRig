@@ -321,7 +321,6 @@
   "nothing_to_import": "Nenhum perfil para importar.",
   "invalid_display": "Configurações de tela inválidas em %{name}.",
   "read_file": "Não foi possível ler %{path}",
-  "numbered_profile": "Perfil %{number}",
   "open_file": "Não foi possível abrir %{path}",
   "one_per_profile": "Mantenha pelo menos uma tela ativada em cada perfil.",
   "save_file": "Não foi possível salvar %{path}",

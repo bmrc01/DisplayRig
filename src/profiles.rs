@@ -203,8 +203,11 @@ impl Profiles {
     }
 
     pub fn load() -> Result<Self> {
-        let path = profile_path()?;
-        match File::open(&path) {
+        Self::load_from(&profile_path()?)
+    }
+
+    fn load_from(path: &Path) -> Result<Self> {
+        match File::open(path) {
             Ok(file) => {
                 let profiles = serde_json::from_reader(BufReader::new(file))
                     .with_context(|| tr!("read_file", path = path.display()))?;
@@ -216,10 +219,8 @@ impl Profiles {
                             .enumerate()
                             .filter_map(|(index, slot)| {
                                 slot.map(|ids| {
-                                    (
-                                        tr!("numbered_profile", number = index + 1),
-                                        legacy_layout(ids),
-                                    )
+                                    // Preserve the legacy name used as the profile key.
+                                    (format!("Profile {}", index + 1), legacy_layout(ids))
                                 })
                             })
                             .collect(),
@@ -402,20 +403,18 @@ mod tests {
     }
 
     #[test]
-    fn reads_legacy_slots_without_inventing_orientations() -> Result<()> {
-        let decoded = serde_json::from_str(r#"{"slots":[["aoc"],["tv"],null]}"#)?;
-        let ProfileFile::Legacy {
-            slots: [Some(mesa), Some(tv), None],
-        } = decoded
-        else {
-            panic!("expected legacy slots");
-        };
+    fn reads_legacy_slots_with_their_original_names_and_no_orientations() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("profiles.json");
+        fs::write(&path, r#"{"slots":[["aoc"],null,["tv"]]}"#)?;
+        let profiles = Profiles::load_from(&path)?;
+        assert_eq!(profiles.entries.len(), 2);
         assert_eq!(
-            legacy_layout(mesa),
+            profiles.entries["Profile 1"],
             Layout::from([("aoc".into(), DisplaySettings::default())])
         );
         assert_eq!(
-            legacy_layout(tv),
+            profiles.entries["Profile 3"],
             Layout::from([("tv".into(), DisplaySettings::default())])
         );
         Ok(())
