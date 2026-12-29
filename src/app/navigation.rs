@@ -92,10 +92,10 @@ impl DisplayPanel {
         .pane_open(Some(self.navigation.is_open()))
         .is_pane_toggle_button_visible(false)
         .menu_items([
-            item(Page::Home, "Home", "\u{e80f}"),
-            item(Page::Shortcuts, "Shortcuts", "\u{e765}"),
+            item(Page::Home, tr!("home"), "\u{e80f}"),
+            item(Page::Shortcuts, tr!("shortcuts"), "\u{e765}"),
         ])
-        .footer_menu_items([NavigationViewItem::new(Page::Settings, "Settings").icon(gear)])
+        .footer_menu_items([NavigationViewItem::new(Page::Settings, tr!("settings")).icon(gear)])
         .selected(Some(self.page))
         .on_item_invoked(move |page, _, cx| {
             let _ = owner.update(cx, |panel, cx| panel.navigate(page, cx));

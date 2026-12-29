@@ -1015,9 +1015,9 @@ impl<Id: Clone + Eq + 'static> RenderOnce for NavigationView<Id> {
             .id("toggle-pane")
             .role(Role::Button)
             .aria_label(if open {
-                "Collapse navigation"
+                rust_i18n::t!("collapse_navigation").into_owned()
             } else {
-                "Expand navigation"
+                rust_i18n::t!("expand_navigation").into_owned()
             })
             .h(px(36.))
             .w(px(40.))

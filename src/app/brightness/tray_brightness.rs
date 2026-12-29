@@ -10,7 +10,7 @@ mod fixtures;
 mod tests;
 use crate::app::Command;
 use crate::app::components::{
-    monitor_power::{POWER_WARNING, monitor_off_button, monitor_off_icon, monitor_off_label},
+    monitor_power::{monitor_off_button, monitor_off_icon, monitor_off_label},
     popover::{
         self, FLUENT_ENTRANCE_DURATION, PopoverBackdrop, PopoverChrome, PopoverTokens,
         fluent_decelerate, move_native_by, wait_for_frame,
@@ -135,6 +135,7 @@ pub(in crate::app) async fn open(
                     popover.entrance.1 = offset;
                 }
                 if !created {
+                    window.set_window_title(tr!("tray_brightness"));
                     show_native(window)?;
                 }
                 popover.kept_visible();
@@ -187,7 +188,7 @@ async fn open_at(
                 ..Default::default()
             },
             move |window, cx| {
-                window.set_window_title("DisplayRig brightness");
+                window.set_window_title(tr!("tray_brightness"));
                 cx.new(|cx| {
                     let focus = cx.focus_handle();
                     if reveal {
@@ -528,9 +529,9 @@ fn animate_entrance(
 
 fn native_hwnd(window: &Window) -> anyhow::Result<windows::Win32::Foundation::HWND> {
     let handle = raw_window_handle::HasWindowHandle::window_handle(window)
-        .map_err(|error| anyhow::anyhow!("Could not get the popover window handle: {error}"))?;
+        .map_err(|error| anyhow::anyhow!(tr!("popover_error", error = error)))?;
     let raw_window_handle::RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        anyhow::bail!("DisplayRig requires a Windows window.");
+        anyhow::bail!(tr!("windows_required"));
     };
     Ok(windows::Win32::Foundation::HWND(handle.hwnd.get() as _))
 }
@@ -582,12 +583,12 @@ impl Render for TrayBrightness {
             (panel.power_ready(), panel.active_displays().count())
         };
         let global_enabled = ready && total > 0;
-        let global_label = if !ready {
-            "Turn off monitors is temporarily unavailable".into()
+        let global_label: String = if !ready {
+            tr!("power_busy").into()
         } else if total == 0 {
-            "No active monitors".into()
+            tr!("no_monitors").into()
         } else {
-            format!("Turn off all monitors. {POWER_WARNING}")
+            tr!("power_all").into()
         };
         let global_tooltip = global_label.clone();
         let global_panel = self.controls.downgrade();
@@ -627,11 +628,12 @@ impl Render for TrayBrightness {
                                 .when_some(display.settings.hdr_enabled, |header, active| {
                                     let target = display.id.clone();
                                     let action = if active {
-                                        "Turn HDR off"
+                                        tr!("hdr_off")
                                     } else {
-                                        "Turn HDR on"
+                                        tr!("hdr_on")
                                     };
-                                    let label = format!("{action} for {}", display.name);
+                                    let label =
+                                        tr!("hdr_action", action = action, name = display.name);
                                     let style = if active {
                                         ButtonStyle::Accent
                                     } else {
@@ -647,7 +649,7 @@ impl Render for TrayBrightness {
                                                     panel.toggle_hdr(target.clone(), !active, cx);
                                                 }),
                                             )
-                                            .label("HDR")
+                                            .label(tr!("hdr"))
                                             .customize(move |el| {
                                                 el.h(px(24.))
                                                     .px_2()
@@ -676,7 +678,7 @@ impl Render for TrayBrightness {
                                         if mock {
                                             let _ = view.update(cx, |popover, cx| {
                                                 popover.mock_message =
-                                                    Some("Preview: individual action only".into());
+                                                    Some(tr!("preview_single").into());
                                                 cx.notify();
                                             });
                                         } else {
@@ -725,7 +727,7 @@ impl Render for TrayBrightness {
                                 .h(px(32.))
                                 .flex()
                                 .items_center()
-                                .child(theme.muted().child("SDR content brightness unavailable")),
+                                .child(theme.muted().child(tr!("sdr_unavailable"))),
                         );
                     };
                     row.child(
@@ -748,11 +750,11 @@ impl Render for TrayBrightness {
                                     .line_height(px(12.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.secondary)
-                                    .child("SDR"),
+                                    .child(tr!("sdr")),
                             )
                             .child(panel.level_control(
                                 BrightnessTarget::Sdr(display.id.clone()),
-                                format!("{} SDR content brightness", display.name),
+                                tr!("sdr_on", name = display.name),
                                 level,
                                 theme,
                                 cx,
@@ -797,8 +799,7 @@ impl Render for TrayBrightness {
                                 move |_, _, cx| {
                                     if mock {
                                         let _ = mock_view.update(cx, |popover, cx| {
-                                            popover.mock_message =
-                                                Some("Preview: global action only".into());
+                                            popover.mock_message = Some(tr!("preview_all").into());
                                             cx.notify();
                                         });
                                     } else {
@@ -808,7 +809,7 @@ impl Render for TrayBrightness {
                                 },
                             )
                             .icon(monitor_off_icon())
-                            .label("Turn off all")
+                            .label(tr!("turn_off_all"))
                             .customize(move |el| {
                                 el.px_2()
                                     .text_size(px(12.))
@@ -830,17 +831,18 @@ impl Render for TrayBrightness {
                                 let _ = send.try_send(Command::OpenHome);
                             })
                             .customize(move |el| {
-                                el.w(px(32.)).px_0().aria_label("Display settings").tooltip(
-                                    move |_, cx| {
+                                el.w(px(32.))
+                                    .px_0()
+                                    .aria_label(tr!("display_settings"))
+                                    .tooltip(move |_, cx| {
                                         cx.new(|_| {
                                             fluent_gpui::FluentTooltip::new(
-                                                "Display settings",
+                                                tr!("display_settings"),
                                                 theme.light,
                                             )
                                         })
                                         .into()
-                                    },
-                                )
+                                    })
                             })
                             .icon(icon(ICON_SETTINGS, 16.)),
                     ),

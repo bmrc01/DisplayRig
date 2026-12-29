@@ -56,24 +56,25 @@ fn build_menu_items(
                 profile_names.push(name.clone());
                 let mut item = MenuFlyoutItem::radio(id, name.clone(), in_use);
                 if !available {
-                    item = item.disabled().accelerator("Disconnected");
+                    item = item.disabled().accelerator(tr!("disconnected"));
                 }
                 profile_items.push(item);
             }
         }
         Some(_) => {
-            profile_items.push(MenuFlyoutItem::new(ID_EMPTY, "No saved profiles").disabled());
+            profile_items.push(MenuFlyoutItem::new(ID_EMPTY, tr!("no_profiles")).disabled());
         }
         None => {
-            profile_items.push(MenuFlyoutItem::new(ID_EMPTY, "Profiles unavailable").disabled());
+            profile_items
+                .push(MenuFlyoutItem::new(ID_EMPTY, tr!("profiles_unavailable")).disabled());
         }
     }
 
     let items = vec![
-        MenuFlyoutItem::new(ID_OPEN_HOME, "Settings").icon(ICON_SETTINGS),
-        MenuFlyoutItem::sub_menu("Profiles", profile_items).icon(ICON_PROFILES),
+        MenuFlyoutItem::new(ID_OPEN_HOME, tr!("settings")).icon(ICON_SETTINGS),
+        MenuFlyoutItem::sub_menu(tr!("profiles"), profile_items).icon(ICON_PROFILES),
         MenuFlyoutItem::separator(),
-        MenuFlyoutItem::new(ID_QUIT, "Quit").icon(ICON_QUIT),
+        MenuFlyoutItem::new(ID_QUIT, tr!("quit")).icon(ICON_QUIT),
     ];
     (items, profile_names)
 }
@@ -102,7 +103,7 @@ pub(in crate::app) fn open(
         ThemeChoice::System => None,
     };
     MenuFlyout::open_standalone(
-        "DisplayRig",
+        tr!("brand"),
         items,
         rect,
         light,

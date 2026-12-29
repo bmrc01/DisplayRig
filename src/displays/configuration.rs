@@ -22,7 +22,7 @@ struct Configuration {
 impl Configuration {
     fn capture() -> Result<Self> {
         let (paths, modes) = topology::query_paths(QDC_ONLY_ACTIVE_PATHS)?;
-        ensure!(!paths.is_empty(), "Windows reported no active displays.");
+        ensure!(!paths.is_empty(), tr!("windows_no_active"));
         Ok(Self { paths, modes })
     }
 
@@ -75,11 +75,9 @@ impl Preview {
         if let Some(current) = &self.current
             && let Err(error) = current.apply(true)
         {
-            self.restore().with_context(|| {
-                format!("Could not keep changes. {error:#}. Could not restore the previous display settings")
-            })?;
-            return Err(error
-                .context("Could not keep changes. The previous display settings were restored."));
+            self.restore()
+                .with_context(|| tr!("keep_restore_failed", error = format!("{error:#}")))?;
+            return Err(error.context(tr!("keep_failed")));
         }
         Ok(())
     }
@@ -110,11 +108,11 @@ fn verify_display_state(
             let layout = topology.active_layout()?;
             ensure!(
                 topology_matches(requested, &layout),
-                "Windows applied a different display layout."
+                tr!("different_layout")
             );
             ensure!(
                 !verify_settings || layout_matches(requested, &layout),
-                "Windows applied different display settings."
+                tr!("different_settings")
             );
             Ok((topology, layout))
         });
@@ -127,7 +125,7 @@ fn verify_display_state(
 }
 
 pub(crate) fn preview(enabled: &Layout) -> Result<Option<Preview>> {
-    ensure!(!enabled.is_empty(), "Keep at least one display enabled.");
+    ensure!(!enabled.is_empty(), tr!("keep_one"));
     let topology = enumerate(QDC_ALL_PATHS)?;
     let active = topology.active_layout()?;
     if layout_matches(enabled, &active) {
@@ -142,11 +140,9 @@ pub(crate) fn preview(enabled: &Layout) -> Result<Option<Preview>> {
         let updated;
         let (topology, mut layout) = if topology_changed {
             let (paths, modes) = build_paths(enabled, &topology)?;
-            set_config(&paths, &modes, SDC_VALIDATE)
-                .context("Windows rejected this display configuration")?;
+            set_config(&paths, &modes, SDC_VALIDATE).context(tr!("config_rejected"))?;
             previous = Some(Configuration::capture()?);
-            set_config(&paths, &modes, SDC_APPLY)
-                .context("Windows could not apply the display configuration")?;
+            set_config(&paths, &modes, SDC_APPLY).context(tr!("apply_failed"))?;
             let (readback, layout) =
                 verify_display_state(enabled, false, &DISPLAY_READBACK_DELAYS_MS, || {
                     enumerate(QDC_ONLY_ACTIVE_PATHS)
@@ -157,8 +153,7 @@ pub(crate) fn preview(enabled: &Layout) -> Result<Option<Preview>> {
             (&topology, active.clone())
         };
         for change in plan_scaling(enabled, topology)? {
-            scaling::set(change.source, change.requested)
-                .context("Windows could not apply the display scale")?;
+            scaling::set(change.source, change.requested).context(tr!("scale_failed"))?;
             scaling_changes.push(change);
         }
         for (id, settings) in enabled {
@@ -167,12 +162,9 @@ pub(crate) fn preview(enabled: &Layout) -> Result<Option<Preview>> {
             };
             let (target, state) = active_hdr(topology, id)?;
             if state.active != requested {
-                state.set(target, requested).with_context(|| {
-                    format!(
-                        "Windows could not change HDR for {}.",
-                        topology.displays[id].0.name
-                    )
-                })?;
+                state
+                    .set(target, requested)
+                    .with_context(|| tr!("hdr_change", name = topology.displays[id].0.name))?;
                 hdr_changes.push(HdrChange {
                     id: id.clone(),
                     previous: state.preference,
@@ -184,10 +176,7 @@ pub(crate) fn preview(enabled: &Layout) -> Result<Option<Preview>> {
                 enumerate(QDC_ONLY_ACTIVE_PATHS)
             })?;
         }
-        ensure!(
-            layout_matches(enabled, &layout),
-            "Windows applied different display settings."
-        );
+        ensure!(layout_matches(enabled, &layout), tr!("different_settings"));
         let current = topology_changed.then(Configuration::capture).transpose()?;
         Ok((current, layout))
     })();
@@ -204,10 +193,9 @@ pub(crate) fn preview(enabled: &Layout) -> Result<Option<Preview>> {
             if previous.is_none() && scaling_changes.is_empty() && hdr_changes.is_empty() {
                 return Err(error);
             }
-            restore(previous.as_ref(), &scaling_changes, &hdr_changes).with_context(|| {
-                format!("{error:#} Windows could not restore the previous display settings")
-            })?;
-            Err(error.context("The display change was reverted"))
+            restore(previous.as_ref(), &scaling_changes, &hdr_changes)
+                .with_context(|| tr!("rollback_failed", error = format!("{error:#}")))?;
+            Err(error.context(tr!("reverted")))
         }
     }
 }
@@ -221,21 +209,13 @@ fn active_hdr(
     topology: &DisplayPaths,
     id: &str,
 ) -> Result<(DISPLAYCONFIG_PATH_TARGET_INFO, hdr::State)> {
-    let (display, paths) = topology
-        .displays
-        .get(id)
-        .context("The HDR display disconnected.")?;
+    let (display, paths) = topology.displays.get(id).context(tr!("hdr_disconnected"))?;
     let target = paths
         .iter()
         .find(|path| path.flags & PATH_ACTIVE != 0)
-        .context("The HDR display has no active path.")?
+        .context(tr!("hdr_path"))?
         .targetInfo;
-    let state = hdr::read(target).with_context(|| {
-        format!(
-            "HDR is unavailable for {} in this display mode.",
-            display.name
-        )
-    })?;
+    let state = hdr::read(target).with_context(|| tr!("hdr_mode", name = display.name))?;
     Ok((target, state))
 }
 
@@ -245,9 +225,7 @@ pub(crate) fn set_hdr(id: &str, enabled: bool) -> Result<()> {
     if state.active == enabled {
         return Ok(());
     }
-    state
-        .set(target, enabled)
-        .context("Windows could not switch HDR")?;
+    state.set(target, enabled).context(tr!("hdr_failed"))?;
     for delay in DISPLAY_READBACK_DELAYS_MS {
         std::thread::sleep(Duration::from_millis(delay));
         if hdr::read(target).is_some_and(|state| state.active == enabled) {
@@ -259,8 +237,8 @@ pub(crate) fn set_hdr(id: &str, enabled: bool) -> Result<()> {
         previous: state.preference,
     }
     .restore()
-    .context("HDR switching failed and Windows could not restore the previous preference")?;
-    anyhow::bail!("Windows did not activate the requested HDR mode.")
+    .context(tr!("hdr_rollback"))?;
+    anyhow::bail!(tr!("hdr_not_active"))
 }
 
 impl HdrChange {
@@ -277,7 +255,7 @@ impl HdrChange {
         }
         ensure!(
             hdr::read(target).is_some_and(|state| state.preference == self.previous),
-            "Windows did not restore the previous HDR preference."
+            tr!("hdr_not_restored")
         );
         Ok(())
     }
@@ -300,29 +278,20 @@ fn plan_scaling(enabled: &Layout, topology: &DisplayPaths) -> Result<Vec<ScaleCh
         let path = paths
             .iter()
             .find(|path| path.flags & PATH_ACTIVE != 0)
-            .context("The display has no active path for scaling.")?;
-        let scaling = display.scaling.with_context(|| {
-            format!(
-                "Windows did not report scaling options for {}.",
-                display.name
-            )
-        })?;
-        let requested = scaling.relative(percent).with_context(|| {
-            format!(
-                "{percent}% scaling is unavailable for {} in this display mode.",
-                display.name
-            )
-        })?;
+            .context(tr!("scaling_path"))?;
+        let scaling = display
+            .scaling
+            .with_context(|| tr!("no_scale", name = display.name))?;
+        let requested = scaling
+            .relative(percent)
+            .with_context(|| tr!("invalid_scale", percent = percent, name = display.name))?;
         let change = by_source.entry(source(path)).or_insert(ScaleChange {
             source: path.sourceInfo,
             previous: scaling.current_relative(),
             requested,
             already_applied: scaling.current() == percent,
         });
-        ensure!(
-            change.requested == requested,
-            "Mirrored displays must use the same scale."
-        );
+        ensure!(change.requested == requested, tr!("mirrored"));
     }
     Ok(by_source
         .into_values()
@@ -346,19 +315,19 @@ fn restore(
     // The old topology may disable a newly activated TV.
     for change in hdr_changes.iter().rev() {
         if let Err(error) = change.restore() {
-            record("Could not restore HDR.", error);
+            record(tr!("restore_hdr"), error);
         }
     }
     // Undo DPI changes while their sources still refer to the previewed displays.
     for change in scaling_changes.iter().rev() {
         if let Err(error) = scaling::set(change.source, change.previous) {
-            record("Could not restore display scaling.", error);
+            record(tr!("restore_scale"), error);
         }
     }
     if let Some(previous) = previous
         && let Err(error) = previous.apply(false)
     {
-        record("Could not restore the previous layout.", error);
+        record(tr!("restore_layout"), error);
     }
     if let Some(cause) = primary_cause {
         return Err(cause.context(errors.join(" ")));
@@ -373,10 +342,8 @@ fn build_paths(
     let mut selected: Vec<_> = enabled
         .iter()
         .map(|(id, settings)| {
-            let (display, candidates) = topology
-                .displays
-                .get(id)
-                .context("A selected display is disconnected. Reconnect it and try again.")?;
+            let (display, candidates) =
+                topology.displays.get(id).context(tr!("reconnect_screen"))?;
             Ok((
                 candidates,
                 DisplaySettings {
@@ -431,8 +398,7 @@ fn build_paths(
                 .collect()
         })
         .collect();
-    let sources =
-        assign_sources(&choices).context("Windows cannot route this combination of displays.")?;
+    let sources = assign_sources(&choices).context(tr!("routing"))?;
     let mut paths = Vec::with_capacity(selected.len());
     let mut modes = Vec::new();
     for (group, assigned_source) in groups.into_iter().zip(sources) {
@@ -442,7 +408,7 @@ fn build_paths(
             let mut path = *candidates
                 .iter()
                 .find(|path| source(path) == assigned_source)
-                .context("The selected display path is unavailable.")?;
+                .context(tr!("unavailable_path"))?;
             if let Some(mode) = settings.mode
                 && mode_index == PATH_MODE_IDX_INVALID
             {

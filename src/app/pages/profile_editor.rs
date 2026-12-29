@@ -159,10 +159,7 @@ impl Editor {
     }
 
     fn disable(&mut self, id: &str) -> Result<()> {
-        ensure!(
-            self.draft.layout.len() > 1,
-            "Keep at least one display enabled."
-        );
+        ensure!(self.draft.layout.len() > 1, tr!("keep_one"));
         if let Some(settings) = self.draft.layout.remove(id) {
             self.draft.disabled.insert(id.to_owned(), settings);
             self.draft.repair();
@@ -333,7 +330,7 @@ impl DisplayPanel {
         };
         let Some(layout) = layout else { return };
         self.work(
-            "Reading display modes…",
+            tr!("reading_modes"),
             move || {
                 Ok((
                     displays::editor_modes()?,
@@ -377,8 +374,8 @@ impl DisplayPanel {
             let value = editor.draft.name.clone();
             let field = cx.new(|cx| {
                 fluent_gpui::TextBox::new(value, cx)
-                    .header("Profile name")
-                    .placeholder("Enter a name")
+                    .header(tr!("profile_name"))
+                    .placeholder(tr!("name_placeholder"))
             });
             cx.observe(&field, |_, _, cx| cx.notify()).detach();
             self.profile_name = Some((field, save));
@@ -405,13 +402,13 @@ impl DisplayPanel {
                     .muted()
                     .mt_2()
                     .text_color(theme.error)
-                    .child("Use 80 characters or fewer."),
+                    .child(tr!("name_limit")),
             )
         });
         Some(
             fluent_gpui::ContentDialog::new(
                 ("profile-name", field.entity_id()),
-                "Name profile",
+                tr!("name_profile"),
                 content,
                 move |action, _, cx| {
                     let _ = owner.update(cx, |panel, cx| {
@@ -434,7 +431,7 @@ impl DisplayPanel {
                     });
                 },
             )
-            .labels("OK", "Cancel")
+            .labels(tr!("ok"), tr!("cancel"))
             .primary_enabled(valid)
             .default_button(fluent_gpui::DialogAction::Primary)
             .initial_focus(&focus)
@@ -460,24 +457,21 @@ impl DisplayPanel {
         // Keep the registered owner until the profile rename is saved.
         let registration_action =
             ShortcutAction::Profile(original.clone().unwrap_or_else(|| name.clone()));
-        let message = format!("{name} saved.");
+        let message = tr!("saved", name = name);
         let is_new = original.is_none();
         let display_count = layout.len();
         self.work(
-            "Saving profile…",
+            tr!("saving_profile"),
             move || {
                 let mut profiles = Profiles::load()?;
                 if let Some(original) = original {
                     ensure!(
                         profiles.entries.contains_key(&original),
-                        "The profile could not be found."
+                        tr!("profile_not_found")
                     );
                     profiles.rename(&original, name.clone())?;
                 } else {
-                    ensure!(
-                        !profiles.entries.contains_key(&name),
-                        "A profile with that name already exists."
-                    );
+                    ensure!(!profiles.entries.contains_key(&name), tr!("name_taken"));
                 }
                 if let Some(chord) = shortcut_change {
                     profiles
@@ -531,7 +525,7 @@ impl DisplayPanel {
             .shortcut_change
             .unwrap_or_else(|| editor.saved_shortcut(self.profiles.as_ref()));
         let title = if editor.draft.name.is_empty() {
-            "New profile"
+            tr!("new_profile")
         } else {
             &editor.draft.name
         };
@@ -552,7 +546,7 @@ impl DisplayPanel {
                             .max_w_full()
                             .child(page_title(title).truncate())
                             .when(editor.dirty(self.profiles.as_ref()), |el| {
-                                el.child(theme.muted().child("Unsaved changes"))
+                                el.child(theme.muted().child(tr!("unsaved")))
                             }),
                     )
                     .child(
@@ -562,16 +556,16 @@ impl DisplayPanel {
                             .child(theme.button(
                                 "editor-name",
                                 if editor.draft.name.is_empty() {
-                                    "Name profile"
+                                    tr!("name_profile")
                                 } else {
-                                    "Rename"
+                                    tr!("rename")
                                 },
                                 can_edit,
                                 cx.listener(|panel, _, _, cx| panel.ask_name(false, cx)),
                             ))
                             .child(theme.button(
                                 "editor-cancel",
-                                "Cancel",
+                                tr!("cancel"),
                                 can_edit,
                                 cx.listener(|panel, _, _, cx| {
                                     panel.cancel_editor(crate::app::DiscardAction::Cancel, cx);
@@ -585,7 +579,7 @@ impl DisplayPanel {
                                         can_edit && !editor.draft.layout.is_empty(),
                                         cx.listener(|panel, _, _, cx| panel.save_editor(cx)),
                                     )
-                                    .label("Save"),
+                                    .label(tr!("save")),
                             ),
                     ),
             )
@@ -611,7 +605,7 @@ impl DisplayPanel {
                         .nth(1)
                         .filter(|name| !name.is_empty())
                         .map_or_else(
-                            || "Disconnected display".into(),
+                            || tr!("missing_display").into(),
                             |name| name.to_ascii_uppercase(),
                         )
                 },

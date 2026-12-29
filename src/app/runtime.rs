@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 const RENDERER_IDLE_GRACE: Duration = Duration::from_secs(60);
 
 pub(crate) fn run(first_run: bool, packaged: bool) {
+    let settings = AppSettings::load();
+    settings.language.apply();
     gpui_platform::application()
         .with_windowing(WindowingRequest::Headless)
         .with_quit_mode(QuitMode::Explicit)
@@ -40,13 +42,14 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
             let icon = match tray::create(send.clone()) {
                 Ok(icon) => icon,
                 Err(error) => {
-                    show_error(&format!("Could not start DisplayRig.\n\n{error:#}"));
+                    show_error(&tr!("start_error", error = format!("{error:#}")));
                     cx.quit();
                     return;
                 }
             };
             let ui = Rc::new(RefCell::new(WindowManager {
                 packaged,
+                initial_settings: settings,
                 updates: if packaged { None } else { Updates::start(cx) },
                 ..WindowManager::default()
             }));
@@ -254,7 +257,7 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                     }
                     .await;
                     if let Err(error) = result {
-                        show_error(&format!("Could not complete the tray action.\n\n{error:#}"));
+                        show_error(&tr!("tray_error", error = format!("{error:#}")));
                     }
                 }
             })
@@ -479,7 +482,7 @@ impl WindowManager {
                     let layout = Profiles::load()?
                         .entries
                         .remove(&name)
-                        .with_context(|| format!("The profile {name:?} could not be found."))?;
+                        .with_context(|| tr!("unknown_profile", name = format!("{name:?}")))?;
                     this.close_profile_confirmation(cx);
                     this.destroy_tray_brightness(cx);
                     this.destroy_tray_menu(cx);
@@ -505,7 +508,7 @@ impl WindowManager {
                     let layout = Profiles::load()?
                         .entries
                         .remove(&name)
-                        .with_context(|| format!("The profile {name:?} could not be found."))?;
+                        .with_context(|| tr!("unknown_profile", name = format!("{name:?}")))?;
                     this.close_profile_picker(cx);
                     let headless = this.main_window.is_none();
                     this.panel(cx).update(cx, |panel, cx| {
@@ -633,7 +636,7 @@ impl WindowManager {
                     packaged: self.packaged,
                     updates: self.updates.clone(),
                     theme_choice: ThemeChoice::load(),
-                    app_settings: AppSettings::load(),
+                    app_settings: self.initial_settings,
                     profiles: Profiles::load().ok(),
                     ..DisplayPanel::default()
                 }

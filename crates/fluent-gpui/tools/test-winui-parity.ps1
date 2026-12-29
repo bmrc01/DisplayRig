@@ -3,6 +3,7 @@ param([string]$TargetDir, [string]$GallerySourceDir)
 
 $ErrorActionPreference = 'Stop'
 & (Join-Path $PSScriptRoot 'test-winui-xaml.ps1')
+& (Join-Path $PSScriptRoot 'test-winui-locales.ps1')
 & (Join-Path $PSScriptRoot 'export-winui-navigation.ps1') -Check
 & (Join-Path $PSScriptRoot 'import-winui-pane-tests.ps1') -Check
 & (Join-Path $PSScriptRoot 'export-winui-button.ps1') -Check

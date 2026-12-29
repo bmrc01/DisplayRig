@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 fn main() {
+    println!("cargo:rerun-if-changed=locales");
     println!("cargo:rerun-if-changed=assets/app.rc");
     println!("cargo:rerun-if-changed=assets/displayrig.ico");
     println!("cargo:rerun-if-changed=assets/displayrig-tray.ico");

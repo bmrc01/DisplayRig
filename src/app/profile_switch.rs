@@ -172,7 +172,7 @@ impl DisplayPanel {
         self.switching = true;
         let display_count = layout.len();
         self.work(
-            "Applying profile…",
+            tr!("applying"),
             move || Ok(mode.run(&layout)),
             move |panel, result, cx| match result {
                 Ok((Some(preview), _)) => {
@@ -186,7 +186,7 @@ impl DisplayPanel {
                             ("display_count", display_count.into()),
                         ],
                     );
-                    panel.refresh_completed_profile("Profile applied.", false, cx)
+                    panel.refresh_completed_profile(tr!("applied"), false, cx)
                 }
                 Ok((None, false)) => {
                     panel.finish_profile_noop(confirmation_window_id);
@@ -242,7 +242,7 @@ impl DisplayPanel {
         if let Some(id) = confirmation_window_id {
             cx.spawn(async move |panel, cx| {
                 let hwnd = cx.update(|cx| {
-                    let owner = panel.upgrade().context("The DisplayRig panel closed")?;
+                    let owner = panel.upgrade().context(tr!("panel_closed"))?;
                     if !owner
                         .read(cx)
                         .pending
@@ -255,7 +255,7 @@ impl DisplayPanel {
                         .windows()
                         .into_iter()
                         .find(|window| window.window_id() == id)
-                        .context("The profile confirmation window closed")?;
+                        .context(tr!("confirmation_closed"))?;
                     Ok(Some(
                         handle.update(cx, |_, window, _| native_window(window))??,
                     ))
@@ -337,14 +337,18 @@ impl DisplayPanel {
         let timed_out = Instant::now() >= deadline;
         let display_count = preview.layout.len();
         let progress = if keep {
-            "Keeping changes…"
+            tr!("keeping")
         } else {
-            "Restoring previous layout…"
+            tr!("restoring_previous")
         };
         if let Some((id, status)) = &mut self.confirmation_status
             && Some(*id) == confirmation_window_id
         {
-            *status = ConfirmationStatus::Working(progress);
+            *status = if keep {
+                ConfirmationStatus::Working(progress)
+            } else {
+                ConfirmationStatus::Restoring
+            };
         }
         self.work(
             progress,
@@ -352,9 +356,9 @@ impl DisplayPanel {
                 let result = if keep {
                     preview.commit()
                 } else {
-                    preview.restore().map_err(|error| {
-                        error.context("Could not restore the previous display settings")
-                    })
+                    preview
+                        .restore()
+                        .map_err(|error| error.context(tr!("restore_failed")))
                 };
                 // Keep the old refresh and error ordering on failure.
                 Ok(result.map_err(|error| (error, switch_io::scan())))
@@ -396,11 +400,7 @@ impl DisplayPanel {
                         );
                     }
                     panel.finish_confirmation_window(confirmation_window_id, None);
-                    let message = if keep {
-                        "Changes kept."
-                    } else {
-                        "Previous layout restored."
-                    };
+                    let message = if keep { tr!("kept") } else { tr!("restored") };
                     panel.refresh_completed_profile(message, !keep, cx);
                 }
             },
@@ -448,7 +448,10 @@ impl DisplayPanel {
     pub(super) fn confirmation_in_progress(&self) -> bool {
         matches!(
             self.confirmation_status,
-            Some((_, ConfirmationStatus::Working(_)))
+            Some((
+                _,
+                ConfirmationStatus::Working(_) | ConfirmationStatus::Restoring
+            ))
         )
     }
 
@@ -504,7 +507,7 @@ impl DisplayPanel {
         let message = std::mem::take(&mut self.status);
         let expected = self.expected_brightness();
         self.work(
-            "Reading displays…",
+            tr!("scanning"),
             move || {
                 Ok(brightness::scan_after_rollback(
                     &expected,

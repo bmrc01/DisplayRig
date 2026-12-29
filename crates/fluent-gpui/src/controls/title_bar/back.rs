@@ -17,7 +17,7 @@ pub(super) fn button(theme: NavigationTheme, action: Option<Action>, height: f32
         .enabled(action.is_some())
         .state_icon(|state, color| BackIcon { state, color }.into_any_element())
         .customize(move |el| {
-            el.aria_label("Back")
+            el.aria_label(rust_i18n::t!("back").into_owned())
                 .m(px(metrics::BACK_MARGIN))
                 .w(px(metrics::BACK_WIDTH))
                 .h(px(height - 2. * metrics::BACK_MARGIN))

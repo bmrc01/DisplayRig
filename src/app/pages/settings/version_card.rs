@@ -24,11 +24,11 @@ enum Action {
 impl DisplayPanel {
     pub(in crate::app) fn version_card(&self, theme: Theme, cx: &Context<Self>) -> Div {
         let version = if self.packaged {
-            concat!("Version ", env!("CARGO_PKG_VERSION"), " · Microsoft Store")
+            tr!("store_version", version = env!("CARGO_PKG_VERSION"))
         } else {
-            concat!("Version ", env!("CARGO_PKG_VERSION"))
+            tr!("version", version = env!("CARGO_PKG_VERSION"))
         };
-        let mut expander = fluent_gpui::SettingsExpander::new("about-settings", "DisplayRig")
+        let mut expander = fluent_gpui::SettingsExpander::new("about-settings", tr!("brand"))
             .bitmap_header_icon(img(APP_ICON.clone()).size(px(20.)).flex_shrink_0())
             .content(div().text_color(theme.secondary).child(version))
             .light_theme(theme.light)
@@ -37,19 +37,19 @@ impl DisplayPanel {
         if self.packaged {
             expander = expander
                 .item(
-                    fluent_gpui::SettingsCard::new("store-updates", "Managed by Microsoft Store")
-                        .description("Updates are delivered automatically through Microsoft Store.")
+                    fluent_gpui::SettingsCard::new("store-updates", tr!("store_managed"))
+                        .description(tr!("store_auto"))
                         .content(theme.button(
                             "open-store",
-                            "Open Microsoft Store",
+                            tr!("open_store"),
                             true,
                             |_, _, cx| cx.open_url(STORE_PRODUCT_URL),
                         )),
                 )
                 .item(
-                    fluent_gpui::SettingsCard::new("store-review", "Rate DisplayRig")
-                        .description("Leave a review on Microsoft Store.")
-                        .content(theme.button("rate-app", "Rate app", true, |_, _, cx| {
+                    fluent_gpui::SettingsCard::new("store-review", tr!("rate_displayrig"))
+                        .description(tr!("store_review"))
+                        .content(theme.button("rate-app", tr!("rate_app"), true, |_, _, cx| {
                             cx.open_url(STORE_REVIEW_URL)
                         })),
                 );
@@ -58,8 +58,8 @@ impl DisplayPanel {
         }
 
         expander = expander.item(
-            fluent_gpui::SettingsCard::new("release-notes", "What's new")
-                .description("Read the release notes for this version.")
+            fluent_gpui::SettingsCard::new("release-notes", tr!("whats_new"))
+                .description(tr!("notes"))
                 .action_icon(icon(ICON_OPEN_EXTERNAL, 13.))
                 .on_click(|_, _, cx| cx.open_url(RELEASE_NOTES_URL)),
         );
@@ -77,68 +77,57 @@ impl DisplayPanel {
         let state = self.updates.as_ref().map(|updates| &updates.read(cx).state);
         let can_restart = self.can_restart_for_update();
         let (title, detail, button): (&str, Option<SharedString>, _) = match state {
-            None => (
-                "App updates",
-                Some("Install DisplayRig from Setup to receive updates.".into()),
-                None,
-            ),
-            Some(State::Checking) => ("Checking for updates…", None, None),
+            None => (tr!("updates"), Some(tr!("setup").into()), None),
+            Some(State::Checking) => (tr!("checking_updates"), None, None),
             Some(State::Current) => (
-                "You're up to date",
+                tr!("up_to_date"),
                 None,
-                Some((Action::Check, "Check for updates")),
+                Some((Action::Check, tr!("check_updates"))),
             ),
             Some(State::CheckFailed) => (
-                "Couldn't check for updates",
-                Some("Try again when you're connected.".into()),
-                Some((Action::Check, "Retry")),
+                tr!("check_failed"),
+                Some(tr!("retry_online").into()),
+                Some((Action::Check, tr!("retry"))),
             ),
             Some(State::Available { update, failed }) => {
                 let version = &update.TargetFullRelease.Version;
                 if *failed {
                     (
-                        "Couldn't download the update",
-                        Some(format!("DisplayRig {version} is available.").into()),
-                        Some((Action::Download, "Retry download")),
+                        tr!("download_failed"),
+                        Some(tr!("available_version", version = version).into()),
+                        Some((Action::Download, tr!("retry_download"))),
                     )
                 } else {
                     (
-                        "Update available",
-                        Some(format!("DisplayRig {version} is available.").into()),
-                        Some((Action::Download, "Download")),
+                        tr!("available"),
+                        Some(tr!("available_version", version = version).into()),
+                        Some((Action::Download, tr!("download"))),
                     )
                 }
             }
             Some(State::Downloading { version, percent }) => {
                 let detail = match percent {
-                    Some(100) => format!("Verifying DisplayRig {version}…"),
-                    Some(percent) => format!("DisplayRig {version} · {percent}% downloaded"),
-                    None => format!("Starting download of DisplayRig {version}…"),
+                    Some(100) => tr!("verifying", version = version),
+                    Some(percent) => tr!("download_progress", version = version, percent = percent),
+                    None => tr!("starting_download", version = version),
                 };
-                ("Downloading update", Some(detail.into()), None)
+                (tr!("downloading"), Some(detail.into()), None)
             }
             Some(State::Ready { asset, failed }) => {
                 let detail = if !can_restart {
-                    "Finish the current display changes to restart.".into()
+                    tr!("finish_changes").into()
                 } else if *failed {
-                    "Couldn't restart for the update. Try again.".into()
+                    tr!("restart_failed").into()
                 } else {
-                    format!(
-                        "DisplayRig {} will install the next time you launch the app.",
-                        asset.Version
-                    )
+                    tr!("next_launch", version = asset.Version)
                 };
                 (
-                    "Ready to install",
+                    tr!("ready"),
                     Some(detail.into()),
-                    Some((Action::Restart, "Restart to update")),
+                    Some((Action::Restart, tr!("restart"))),
                 )
             }
-            Some(State::Restarting) => (
-                "Restarting to update…",
-                Some("DisplayRig will reopen after the update is installed.".into()),
-                None,
-            ),
+            Some(State::Restarting) => (tr!("restarting"), Some(tr!("reopen").into()), None),
         };
         // SettingsExpander already aligns the item with the header text.
         let mut updates = fluent_gpui::SettingsCard::new("app-updates", title);
@@ -180,7 +169,7 @@ impl DisplayPanel {
                 ..
             }) if *percent < 100 => Some(fluent_gpui::ProgressBar::new(
                 "update-progress",
-                "Update download",
+                tr!("update_download"),
                 f32::from(*percent),
             )),
             Some(State::Checking | State::Downloading { .. } | State::Restarting) => Some(

@@ -194,10 +194,7 @@ pub(crate) fn init(first_run: bool, packaged: bool) {
 }
 
 pub(crate) fn set_enabled(on: bool) -> Result<()> {
-    ensure!(
-        !on || available(),
-        "Analytics is unavailable in this build."
-    );
+    ensure!(!on || available(), tr!("analytics_unavailable"));
     let result = CONTROLLER.set_enabled(on, channel());
     if result.is_ok() {
         CONSENT_REVISION.fetch_add(1, Ordering::AcqRel);
@@ -561,8 +558,7 @@ impl AnalyticsController {
             }
             Ok(())
         } else {
-            file_result
-                .context("Could not save your privacy choice. Analytics is off for this session.")
+            file_result.context(tr!("privacy_session"))
         }
     }
 
@@ -573,18 +569,12 @@ impl AnalyticsController {
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
             inner.channel = channel;
-            let dir = inner
-                .dir
-                .clone()
-                .context("Analytics storage is not configured.")?;
+            let dir = inner.dir.clone().context(tr!("analytics_storage"))?;
             let revocation = inner
                 .revocation
                 .clone()
-                .context("Analytics revocation store is not configured.")?;
-            let factory = inner
-                .transport_factory
-                .clone()
-                .context("Analytics transport is not configured.")?;
+                .context(tr!("revocation_storage"))?;
+            let factory = inner.transport_factory.clone().context(tr!("transport"))?;
             (
                 dir,
                 revocation,
@@ -603,7 +593,7 @@ impl AnalyticsController {
         // so any crash or failure mid-enable fails closed on restart.
         revocation
             .set_revoked(true)
-            .context("Could not prepare analytics revocation state.")?;
+            .context(tr!("prepare_privacy"))?;
 
         // Purge any leftover crash/activity data from earlier identities.
         {
@@ -616,7 +606,7 @@ impl AnalyticsController {
         }
 
         // Step 2: Persist the new grant file while the revocation barrier is active.
-        save_choice(&dir, &choice).context("Could not save your privacy choice.")?;
+        save_choice(&dir, &choice).context(tr!("save_privacy"))?;
 
         // Step 3: Spawn worker before committing.
         let worker = match spawn_worker_if_needed(
@@ -638,7 +628,7 @@ impl AnalyticsController {
                 worker.stop_discard();
             }
             let _ = save_choice(&dir, &Choice::decided(false));
-            return Err(error).context("Could not update analytics revocation state.");
+            return Err(error).context(tr!("update_privacy"));
         }
 
         let generation = consent.effective_generation();

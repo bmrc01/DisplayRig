@@ -122,10 +122,7 @@ fn read_white_level(target: DISPLAYCONFIG_PATH_TARGET_INFO) -> Result<u32> {
     };
     // SAFETY: Windows writes the initialized packet starting with its header.
     check(unsafe { DisplayConfigGetDeviceInfo(std::ptr::from_mut(&mut packet).cast()) })?;
-    ensure!(
-        packet.SDRWhiteLevel > 0,
-        "SDR content brightness is unavailable."
-    );
+    ensure!(packet.SDRWhiteLevel > 0, tr!("sdr_missing"));
     Ok(packet.SDRWhiteLevel)
 }
 
@@ -151,7 +148,7 @@ fn write_white_level(target: DISPLAYCONFIG_PATH_TARGET_INFO, raw: u32) -> Result
     };
     // SAFETY: The header is first and declares the full initialized packet size.
     check(unsafe { DisplayConfigSetDeviceInfo(std::ptr::from_ref(&packet).cast()) })
-        .context("Windows could not set SDR content brightness")
+        .context(tr!("sdr_failed"))
 }
 
 fn active_target(id: &str) -> Result<DISPLAYCONFIG_PATH_TARGET_INFO> {
@@ -160,14 +157,14 @@ fn active_target(id: &str) -> Result<DISPLAYCONFIG_PATH_TARGET_INFO> {
         .iter()
         .find(|path| topology::identify(path).is_some_and(|(name, _)| name == id))
         .map(|path| path.targetInfo)
-        .context("The HDR display disconnected.")
+        .context(tr!("hdr_disconnected"))
 }
 
 pub(crate) fn sdr_brightness(id: &str, requested: Option<u32>) -> Result<u32> {
     let target = active_target(id)?;
     ensure!(
         read(target).is_some_and(|state| state.active),
-        "HDR is no longer active."
+        tr!("hdr_inactive")
     );
     if let Some(level) = requested {
         write_white_level(target, white_level(level))?;
@@ -186,7 +183,7 @@ pub(crate) fn tray_levels() -> Result<Vec<TrayLevel>> {
     let (paths, _) = topology::query_paths(QDC_ONLY_ACTIVE_PATHS)?;
     let mut levels = Vec::new();
     for path in paths {
-        let (id, _) = topology::identify(&path).context("Waiting for display identification.")?;
+        let (id, _) = topology::identify(&path).context(tr!("identifying"))?;
         let active = read(path.targetInfo).map(|state| state.active);
         let level = if active == Some(true) {
             read_sdr(path.targetInfo).ok()

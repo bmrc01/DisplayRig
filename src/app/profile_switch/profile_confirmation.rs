@@ -27,6 +27,7 @@ const FOOTER_HEIGHT: f32 = 64.;
 
 pub(in crate::app) enum ConfirmationStatus {
     Working(&'static str),
+    Restoring,
     Failed(String),
 }
 
@@ -62,10 +63,10 @@ pub(in crate::app) async fn open_with_visibility(
     let handle = cx
         .open_window(options, move |window, cx| {
             let id = window.window_handle().window_id();
-            window.set_window_title("DisplayRig profile confirmation");
+            window.set_window_title(tr!("confirmation_window"));
             panel.update(cx, |panel, cx| {
                 panel.confirmation_status =
-                    Some((id, ConfirmationStatus::Working("Applying profile…")));
+                    Some((id, ConfirmationStatus::Working(tr!("applying"))));
                 cx.notify();
             });
             let on_close = panel.downgrade();
@@ -142,7 +143,7 @@ pub(in crate::app) fn show_on_display(hwnd: HWND, position: Option<(i32, i32)>) 
             };
             ensure!(
                 GetMonitorInfoW(monitor, &mut info).as_bool(),
-                "Windows could not locate the display for confirmation."
+                tr!("confirmation_screen")
             );
             // Let Windows deliver WM_DPICHANGED before measuring the destination
             // frame. Its suggested rectangle can still reflect the old layout.
@@ -167,10 +168,7 @@ pub(in crate::app) fn show_on_display(hwnd: HWND, position: Option<(i32, i32)>) 
             None
         };
         let dpi = GetDpiForWindow(hwnd);
-        ensure!(
-            dpi != 0,
-            "Windows could not read the confirmation window DPI."
-        );
+        ensure!(dpi != 0, tr!("confirmation_dpi"));
         let mut client = RECT::default();
         GetClientRect(hwnd, &mut client)?;
         let (w, h) = physical_size(dpi);
@@ -235,21 +233,22 @@ impl Render for ProfileConfirmation {
             ConfirmationStatus::Working(progress) => (
                 seconds.map_or_else(
                     || (*progress).to_owned(),
-                    |seconds| format!("Reverting to previous layout in {seconds}s"),
+                    |seconds| tr!("revert_timer", seconds = seconds),
                 ),
                 false,
             ),
+            ConfirmationStatus::Restoring => (tr!("restoring_previous").into(), false),
             ConfirmationStatus::Failed(error) => (error.clone(), true),
         };
         let ready = seconds.is_some();
         let title = if ready {
-            "Keep display changes?"
+            tr!("keep_prompt")
         } else if failed {
-            "Could not switch profile"
-        } else if description.starts_with("Restoring") {
-            "Restoring layout"
+            tr!("switch_failed")
+        } else if matches!(status, ConfirmationStatus::Restoring) {
+            tr!("restoring")
         } else {
-            "Switching profile"
+            tr!("switching")
         };
         let revert_focused = self.revert_focus.is_focused(window);
         let keep_style = if ready && !revert_focused {
@@ -298,7 +297,7 @@ impl Render for ProfileConfirmation {
                         .line_height(px(16.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.accent)
-                        .child(format!("{remaining}s")),
+                        .child(tr!("seconds", seconds = remaining)),
                 )
             });
 
@@ -316,7 +315,7 @@ impl Render for ProfileConfirmation {
                                 cx.listener(|popup, _, _, cx| popup.resolve(true, cx)),
                             )
                             .focus(&self.keep_focus)
-                            .label("Keep changes"),
+                            .label(tr!("keep")),
                     ),
                 )
                 .child(
@@ -329,11 +328,11 @@ impl Render for ProfileConfirmation {
                                 cx.listener(|popup, _, _, cx| popup.resolve(false, cx)),
                             )
                             .focus(&self.revert_focus)
-                            .label("Revert"),
+                            .label(tr!("revert")),
                     ),
                 )
         } else {
-            let close_label = if failed { "Close" } else { "Cancel" };
+            let close_label = if failed { tr!("close") } else { tr!("cancel") };
             popover::footer(FOOTER_HEIGHT, tokens)
                 .px_5()
                 .gap_2()
@@ -440,7 +439,7 @@ impl Render for ProfileConfirmation {
                                 .child(if let Some(remaining) = seconds {
                                     fluent_gpui::ProgressBar::new(
                                         "revert-progress",
-                                        "Time remaining before restoring displays",
+                                        tr!("time_left"),
                                         remaining as f32 * 100. / super::CONFIRMATION.as_secs_f32(),
                                     )
                                     .light_theme(theme.light)

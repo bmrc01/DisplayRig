@@ -51,7 +51,7 @@ pub(super) async fn create_panel_window(
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(fluent_gpui::TitleBar::window_options("DisplayRig")),
+            titlebar: Some(fluent_gpui::TitleBar::window_options(tr!("brand"))),
             window_background: WINDOW_BACKDROP,
             show,
             focus: show,
@@ -176,7 +176,7 @@ impl Render for DisplayPanel {
                 }),
             )
             .child(
-                fluent_gpui::TitleBar::new("DisplayRig")
+                fluent_gpui::TitleBar::new(tr!("brand"))
                     .force_expanded_height(true)
                     .theme(theme.navigation_theme())
                     .icon(img(APP_ICON.clone()).size(px(16.)))
@@ -208,7 +208,7 @@ impl Render for DisplayPanel {
                         .id("profile-confirmation")
                         .track_focus(&pending.focus)
                         .role(Role::Group)
-                        .aria_label("Keep display changes")
+                        .aria_label(tr!("keep_title"))
                         .on_key_down(cx.listener(
                             |panel, event: &gpui::KeyDownEvent, window, cx| {
                                 if event.keystroke.key == "enter"
@@ -235,8 +235,8 @@ impl Render for DisplayPanel {
                             div().flex_1().min_w(px(220.)).child(
                                 fluent_gpui::InfoBar::new(
                                     "profile-countdown",
-                                    "Keep display changes?",
-                                    format!("Reverting in {seconds}s"),
+                                    tr!("keep_prompt"),
+                                    tr!("reverting", seconds = seconds),
                                 )
                                 .severity(fluent_gpui::InfoSeverity::Warning)
                                 .light_theme(theme.light),
@@ -256,11 +256,11 @@ impl Render for DisplayPanel {
                                                 panel.finish_preview(true, cx)
                                             }),
                                         )
-                                        .label("Keep changes"),
+                                        .label(tr!("keep")),
                                 )
                                 .child(theme.button(
                                     "revert",
-                                    "Revert",
+                                    tr!("revert"),
                                     true,
                                     cx.listener(|panel, _, _, cx| panel.finish_preview(false, cx)),
                                 )),
@@ -331,11 +331,11 @@ impl Render for DisplayPanel {
                                             .customize(move |el| {
                                                 el.w(px(32.))
                                                     .px_0()
-                                                    .aria_label("Dismiss notification")
+                                                    .aria_label(tr!("dismiss_notification"))
                                                     .tooltip(move |_, cx| {
                                                         cx.new(|_| {
                                                             fluent_gpui::FluentTooltip::new(
-                                                                "Dismiss",
+                                                                tr!("dismiss"),
                                                                 theme.light,
                                                             )
                                                         })

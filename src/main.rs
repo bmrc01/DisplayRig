@@ -9,6 +9,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+rust_i18n::i18n!("locales", fallback = "en");
+#[cfg(windows)]
+#[macro_use]
+mod i18n;
+#[cfg(windows)]
 mod analytics;
 #[cfg(windows)]
 mod app;
@@ -69,9 +74,9 @@ fn run(first_run: bool, packaged: bool) {
 fn data_dir() -> anyhow::Result<std::path::PathBuf> {
     use anyhow::{Context, ensure};
 
-    let local = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is unavailable")?;
+    let local = std::env::var_os("LOCALAPPDATA").context(tr!("data_missing"))?;
     let local = std::path::PathBuf::from(local);
-    ensure!(local.is_absolute(), "LOCALAPPDATA is not an absolute path.");
+    ensure!(local.is_absolute(), tr!("data_path"));
     Ok(local.join("DisplayRig"))
 }
 
@@ -145,7 +150,7 @@ fn main() {
         match instance {
             Ok(Some(_instance)) => run(false, true),
             Ok(None) => {}
-            Err(error) => tray::show_error(&format!("Could not run DisplayRig.\n\n{error:#}")),
+            Err(error) => tray::show_error(&tr!("run_error", error = format!("{error:#}"))),
         }
         return;
     }
@@ -161,7 +166,7 @@ fn main() {
     match instance {
         Ok(Some(_instance)) => run(first_run, false),
         Ok(None) => {}
-        Err(error) => tray::show_error(&format!("Could not run DisplayRig.\n\n{error:#}")),
+        Err(error) => tray::show_error(&tr!("run_error", error = format!("{error:#}"))),
     }
 }
 

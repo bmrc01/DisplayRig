@@ -88,7 +88,7 @@ impl Profiles {
         let index = names
             .iter()
             .position(|n| n == name)
-            .context("Profile not found.")?;
+            .context(tr!("missing_profile"))?;
         let target = index.saturating_add_signed(delta).min(names.len() - 1);
         names.swap(index, target);
         self.order = names;
@@ -96,7 +96,7 @@ impl Profiles {
     }
 
     pub fn delete(&mut self, name: &str) -> Result<()> {
-        self.entries.remove(name).context("Profile not found.")?;
+        self.entries.remove(name).context(tr!("missing_profile"))?;
         self.shortcuts.profiles.remove(name);
         self.order.retain(|n| n != name);
         Ok(())
@@ -108,9 +108,9 @@ impl Profiles {
             !name.is_empty()
                 && name.encode_utf16().count() <= 80
                 && !name.chars().any(char::is_control),
-            "Invalid profile name."
+            tr!("invalid_name")
         );
-        ensure!(!layout.is_empty(), "Empty profile.");
+        ensure!(!layout.is_empty(), tr!("empty"));
         let mut candidate = name.to_string();
         for i in 2.. {
             if !self.entries.contains_key(&candidate) {
@@ -138,7 +138,7 @@ impl Profiles {
                 && (!path.try_exists()?
                     || !live.try_exists()?
                     || fs::canonicalize(path)? != fs::canonicalize(&live)?),
-            "Choose a different file from the live profile store."
+            tr!("different_file")
         );
         Self {
             entries: self.entries.clone(),
@@ -150,13 +150,10 @@ impl Profiles {
 
     pub fn import(&mut self, path: &Path) -> Result<usize> {
         let file = File::open(path)?;
-        ensure!(
-            file.metadata()?.len() <= 4_194_304,
-            "Profile file is too large."
-        );
+        ensure!(file.metadata()?.len() <= 4_194_304, tr!("too_large"));
         let source: Self =
-            serde_json::from_reader(BufReader::new(file)).context("Invalid profile file")?;
-        ensure!(!source.entries.is_empty(), "No profiles to import.");
+            serde_json::from_reader(BufReader::new(file)).context(tr!("invalid_file"))?;
+        ensure!(!source.entries.is_empty(), tr!("nothing_to_import"));
         // Stage the whole import before exposing any of it, including to callers
         // that may retain this value after an invalid entry.
         let mut staged = Self {
@@ -178,7 +175,7 @@ impl Profiles {
                     && settings
                         .refresh_rate
                         .is_none_or(|r| r.denominator != 0 && r.numerator != 0)),
-                "Invalid display settings in {name}."
+                tr!("invalid_display", name = name)
             );
             staged.add_copy(name, layout.clone())?;
         }
@@ -191,14 +188,8 @@ impl Profiles {
         if old == new {
             return Ok(());
         }
-        ensure!(
-            !self.entries.contains_key(&new),
-            "A profile with that name already exists."
-        );
-        let layout = self
-            .entries
-            .remove(old)
-            .context("The profile could not be found.")?;
+        ensure!(!self.entries.contains_key(&new), tr!("name_taken"));
+        let layout = self.entries.remove(old).context(tr!("profile_not_found"))?;
         if let Some(shortcut) = self.shortcuts.profiles.remove(old) {
             self.shortcuts.profiles.insert(new.clone(), shortcut);
         }
@@ -216,7 +207,7 @@ impl Profiles {
         match File::open(&path) {
             Ok(file) => {
                 let profiles = serde_json::from_reader(BufReader::new(file))
-                    .with_context(|| format!("Could not read {}", path.display()))?;
+                    .with_context(|| tr!("read_file", path = path.display()))?;
                 Ok(match profiles {
                     ProfileFile::Named(profiles) => profiles,
                     ProfileFile::Legacy { slots } => Self {
@@ -225,7 +216,10 @@ impl Profiles {
                             .enumerate()
                             .filter_map(|(index, slot)| {
                                 slot.map(|ids| {
-                                    (format!("Profile {}", index + 1), legacy_layout(ids))
+                                    (
+                                        tr!("numbered_profile", number = index + 1),
+                                        legacy_layout(ids),
+                                    )
                                 })
                             })
                             .collect(),
@@ -235,22 +229,22 @@ impl Profiles {
                 })
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error).with_context(|| format!("Could not open {}", path.display())),
+            Err(error) => Err(error).with_context(|| tr!("open_file", path = path.display())),
         }
     }
 
     pub fn save(&self) -> Result<()> {
         ensure!(
             self.entries.values().all(|layout| !layout.is_empty()),
-            "Keep at least one display enabled in each profile."
+            tr!("one_per_profile")
         );
         let path = profile_path()?;
         self.write(&path)
-            .with_context(|| format!("Could not save {}", path.display()))
+            .with_context(|| tr!("save_file", path = path.display()))
     }
 
     fn write(&self, path: &Path) -> Result<()> {
-        let folder = path.parent().context("Missing profile folder")?;
+        let folder = path.parent().context(tr!("profile_folder"))?;
         fs::create_dir_all(folder)?;
         let mut temp = NamedTempFile::new_in(folder)?;
         serde_json::to_writer_pretty(&mut temp, self)?;

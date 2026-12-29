@@ -189,9 +189,9 @@ impl RenderOnce for NavigationViewItemPresenter {
                     .id("disclosure")
                     .role(Role::Button)
                     .aria_label(if expanded {
-                        "Collapse group"
+                        rust_i18n::t!("collapse_group").into_owned()
                     } else {
-                        "Expand group"
+                        rust_i18n::t!("expand_group").into_owned()
                     })
                     .relative()
                     .w(px(40.))

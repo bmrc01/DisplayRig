@@ -67,7 +67,7 @@ impl Scaling {
             min <= 0
                 && max >= 0
                 && i64::from(max) - i64::from(min) < SCALE_PERCENTAGES.len() as i64,
-            "Windows reported an unrecognized display scaling range."
+            tr!("scale_range")
         );
         Ok(Self {
             recommended: (-min) as usize,

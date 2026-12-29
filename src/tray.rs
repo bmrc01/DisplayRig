@@ -8,20 +8,21 @@ use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
     MB_ICONERROR, MB_OK, MessageBoxW, SM_CXSMICON, SM_CYSMICON,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::PCWSTR;
 
 use crate::app::Command;
 
 const TRAY_ICON_RESOURCE: u16 = 2;
 
 pub(crate) fn show_error(message: &str) {
+    let title: Vec<_> = tr!("brand").encode_utf16().chain([0]).collect();
     let wide: Vec<_> = message.encode_utf16().chain([0]).collect();
     // SAFETY: The message buffer and title are NUL terminated and stay valid for the call.
     unsafe {
         MessageBoxW(
             None,
             PCWSTR(wide.as_ptr()),
-            w!("DisplayRig"),
+            PCWSTR(title.as_ptr()),
             MB_OK | MB_ICONERROR,
         )
     };
@@ -36,14 +37,14 @@ pub(crate) fn create(send: Sender<Command>) -> Result<TrayIcon> {
             GetSystemMetricsForDpi(SM_CYSMICON, dpi) as u32,
         )
     };
-    let icon = Icon::from_resource(TRAY_ICON_RESOURCE, Some((width, height)))
-        .context("Could not load the DisplayRig tray icon")?;
+    let icon =
+        Icon::from_resource(TRAY_ICON_RESOURCE, Some((width, height))).context(tr!("tray_icon"))?;
     let tray = TrayIconBuilder::new()
-        .with_tooltip("DisplayRig")
+        .with_tooltip(tr!("brand"))
         .with_icon(icon)
         .with_menu_on_left_click(false)
         .build()
-        .context("Could not create the system tray icon")?;
+        .context(tr!("tray_create"))?;
 
     let tray_id = tray.id().clone();
     let suppress_next_left_up = AtomicBool::new(false);

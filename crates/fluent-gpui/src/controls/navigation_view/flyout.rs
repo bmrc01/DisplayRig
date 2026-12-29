@@ -124,7 +124,7 @@ impl RenderOnce for NavigationFlyout {
         let root = div()
             .id("navigation-flyout")
             .role(Role::Group)
-            .aria_label("Child navigation items")
+            .aria_label(rust_i18n::t!("child_navigation_items").into_owned())
             .track_focus(&focus)
             .occlude()
             .w(px(width))

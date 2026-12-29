@@ -220,6 +220,7 @@ pub(in crate::app) async fn show(
                     hud.was_loading = loading;
                     let was_visible = hud.visible.get();
                     if !was_visible {
+                        window.set_window_title(tr!("brightness_indicator"));
                         hud.chrome.invalidate();
                     }
                     let was_exiting = hud.exiting;
@@ -337,7 +338,7 @@ async fn open_window(
             ..Default::default()
         },
         move |window, cx| {
-            window.set_window_title("DisplayRig brightness indicator");
+            window.set_window_title(tr!("brightness_indicator"));
             cx.new(|cx| {
                 cx.observe_in(
                     &controls,
@@ -751,7 +752,7 @@ impl Render for BrightnessHud {
 
         match entries.as_slice() {
             [(_, name, level)] => container
-                .aria_label(format!("{name} brightness {level}%"))
+                .aria_label(tr!("brightness_value", name = name, level = level))
                 .pl(px(12.))
                 .pr(px(6.))
                 .child(
@@ -777,25 +778,28 @@ impl Render for BrightnessHud {
                                 .child(level.to_string()),
                         ),
                 ),
-            [] if loading => container.aria_label("Reading brightness").px_4().child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(icon(ICON_BRIGHTNESS, 16.))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            fluent_gpui::ProgressBar::indeterminate(
-                                "brightness-hud-loading",
-                                "Reading brightness",
-                            )
-                            .light_theme(theme.light)
-                            .with_accent(theme.accent),
+            [] if loading => container
+                .aria_label(tr!("reading_brightness"))
+                .px_4()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(icon(ICON_BRIGHTNESS, 16.))
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                fluent_gpui::ProgressBar::indeterminate(
+                                    "brightness-hud-loading",
+                                    tr!("reading_brightness"),
+                                )
+                                .light_theme(theme.light)
+                                .with_accent(theme.accent),
+                            ),
                         ),
-                    ),
-            ),
+                ),
             [] => container
-                .aria_label("Brightness unavailable")
+                .aria_label(tr!("brightness_unavailable"))
                 .px(px(10.))
                 .child(
                     div()
@@ -808,13 +812,13 @@ impl Render for BrightnessHud {
                                 .muted()
                                 .text_size(px(12.))
                                 .truncate()
-                                .child("Brightness unavailable"),
+                                .child(tr!("brightness_unavailable")),
                         ),
                 ),
             many => {
                 let shown = &many[..many.len().min(MAX_MULTI_ROWS)];
                 container
-                    .aria_label("Display brightness")
+                    .aria_label(tr!("display_brightness"))
                     .px_4()
                     .py(px(MULTI_PADDING_Y))
                     .gap(px(MULTI_ROW_GAP))
@@ -848,7 +852,7 @@ impl Render for BrightnessHud {
                                             .text_right()
                                             .text_size(px(12.))
                                             .line_height(px(16.))
-                                            .child(format!("{level}%")),
+                                            .child(tr!("percentage", value = level)),
                                     ),
                             )
                             .child(level_bar(*level, theme))

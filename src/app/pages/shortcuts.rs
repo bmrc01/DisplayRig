@@ -256,10 +256,7 @@ impl DisplayPanel {
     }
 
     fn save_shortcut(&mut self, action: &Action, chord: Option<Chord>) -> Result<()> {
-        ensure!(
-            !self.busy && !self.switching,
-            "Wait for the current display operation, then try again."
-        );
+        ensure!(!self.busy && !self.switching, tr!("wait_display"));
         let mut profiles = Profiles::load()?;
         profiles.shortcuts.set(action, chord)?;
         if let Some(chord) = chord {
@@ -289,10 +286,7 @@ impl DisplayPanel {
         action: &Action,
         chord: Chord,
     ) -> Result<()> {
-        let hotkeys = self
-            .hotkeys
-            .as_mut()
-            .context("Global shortcuts are unavailable.")?;
+        let hotkeys = self.hotkeys.as_mut().context(tr!("no_shortcuts"))?;
         let added = hotkeys.action(chord).is_none();
         hotkeys.register(action, chord)?;
         let result = profiles.save();
@@ -344,103 +338,93 @@ impl DisplayPanel {
                 .icon(icon(glyph, 12.))
                 .label(label)
         };
-        let content =
-            div()
-                .on_key_down(cx.listener(move |panel, event: &KeyDownEvent, window, cx| {
-                    if event.is_held
-                        || !panel
-                            .shortcut_capture
-                            .as_ref()
-                            .is_some_and(|capture| capture.input.is_focused(window))
-                    {
-                        return;
-                    }
-                    match event.keystroke.key.as_str() {
-                        "enter" => panel.save_captured_shortcut(window, cx),
-                        "space" => {
-                            if let Some(capture) = &mut panel.shortcut_capture {
-                                capture.draft = Some(Chord::space());
-                                capture.modifier_preview = None;
-                                capture.error = None;
-                                cx.notify();
-                            }
+        let content = div()
+            .on_key_down(cx.listener(move |panel, event: &KeyDownEvent, window, cx| {
+                if event.is_held
+                    || !panel
+                        .shortcut_capture
+                        .as_ref()
+                        .is_some_and(|capture| capture.input.is_focused(window))
+                {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "enter" => panel.save_captured_shortcut(window, cx),
+                    "space" => {
+                        if let Some(capture) = &mut panel.shortcut_capture {
+                            capture.draft = Some(Chord::space());
+                            capture.modifier_preview = None;
+                            capture.error = None;
+                            cx.notify();
                         }
-                        _ => return,
                     }
-                    cx.stop_propagation();
-                }))
-                .flex()
-                .flex_col()
-                .w(px(415.))
-                .child(
-                    div()
-                        .mt_3()
-                        .child("A shortcut must start with Windows, Ctrl, Alt, or Shift."),
-                )
-                .child(
-                    div()
-                        .id("shortcut-recording-area")
-                        .track_focus(&capture.input)
-                        .role(Role::Group)
-                        .aria_label("Press a key combination to change this shortcut")
-                        .mt_6()
-                        .min_h(px(88.))
-                        .px_2()
-                        .py_2()
-                        .rounded(px(8.))
-                        .bg(theme.inset)
-                        .border_1()
-                        .border_color(theme.inset)
-                        .focus_visible(move |el| el.border_color(theme.accent))
-                        .flex()
-                        .flex_wrap()
-                        .justify_center()
-                        .items_center()
-                        .gap_2()
-                        .when_some(draft, |el, chord| {
-                            el.children(chord.key_labels().map(|label| {
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .flex()
+            .flex_col()
+            .w(px(415.))
+            .child(div().mt_3().child(tr!("shortcut_modifier")))
+            .child(
+                div()
+                    .id("shortcut-recording-area")
+                    .track_focus(&capture.input)
+                    .role(Role::Group)
+                    .aria_label(tr!("press_keys"))
+                    .mt_6()
+                    .min_h(px(88.))
+                    .px_2()
+                    .py_2()
+                    .rounded(px(8.))
+                    .bg(theme.inset)
+                    .border_1()
+                    .border_color(theme.inset)
+                    .focus_visible(move |el| el.border_color(theme.accent))
+                    .flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .items_center()
+                    .gap_2()
+                    .when_some(draft, |el, chord| {
+                        el.children(
+                            chord.key_labels().map(|label| {
                                 shortcut_keycap(label, theme, invalid.is_some(), true)
-                            }))
-                        })
-                        .when(draft.is_none(), |el| {
-                            el.child(
-                                theme
-                                    .muted()
-                                    .text_center()
-                                    .child("Press a key combination to change this shortcut"),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .mt_1()
-                        .flex()
-                        .justify_center()
-                        .gap_2()
-                        .child(action(
-                            "reset-shortcut",
-                            "\u{e777}",
-                            "Reset",
-                            &capture.reset,
-                            default,
-                        ))
-                        .when(draft.is_some(), |el| {
-                            el.child(action(
-                                "clear-shortcut",
-                                "\u{e894}",
-                                "Clear",
-                                &capture.clear,
-                                None,
-                            ))
-                        }),
-                )
-                .child(div().min_h(px(52.)).pt_3().when_some(
-                    error.map(|message| (message.as_str(), true)).or_else(|| {
-                        warning.then_some((
-                            "Ctrl+Alt can interfere with AltGr on some keyboard layouts.",
-                            false,
+                            }),
+                        )
+                    })
+                    .when(draft.is_none(), |el| {
+                        el.child(theme.muted().text_center().child(tr!("press_keys")))
+                    }),
+            )
+            .child(
+                div()
+                    .mt_1()
+                    .flex()
+                    .justify_center()
+                    .gap_2()
+                    .child(action(
+                        "reset-shortcut",
+                        "\u{e777}",
+                        tr!("reset"),
+                        &capture.reset,
+                        default,
+                    ))
+                    .when(draft.is_some(), |el| {
+                        el.child(action(
+                            "clear-shortcut",
+                            "\u{e894}",
+                            tr!("clear"),
+                            &capture.clear,
+                            None,
                         ))
                     }),
+            )
+            .child(
+                div().min_h(px(52.)).pt_3().when_some(
+                    error
+                        .map(|message| (message.as_str(), true))
+                        .or_else(|| warning.then_some((tr!("altgr"), false))),
                     |el, (message, failed)| {
                         el.child(
                             fluent_gpui::InfoBar::new("shortcut-feedback", "", message.to_owned())
@@ -452,13 +436,14 @@ impl DisplayPanel {
                                 .light_theme(theme.light),
                         )
                     },
-                ));
+                ),
+            );
         let owner = cx.entity().downgrade();
         let token = capture.token;
         Some(
             fluent_gpui::ContentDialog::new(
                 ("shortcut-dialog", token as usize),
-                "Activation shortcut",
+                tr!("activation"),
                 content,
                 move |action, window, cx| {
                     let _ = owner.update(cx, |panel, cx| {
@@ -477,7 +462,7 @@ impl DisplayPanel {
                     });
                 },
             )
-            .labels("Save", "Cancel")
+            .labels(tr!("save"), tr!("cancel"))
             .primary_enabled(can_save)
             .auto_close_primary(false)
             .initial_focus(&capture.input)
@@ -500,11 +485,11 @@ impl DisplayPanel {
             .profiles
             .as_ref()
             .map_or(&defaults, |profiles| &profiles.shortcuts);
-        page("Shortcuts")
+        page(tr!("shortcuts"))
             .when_some(self.shortcut_service_error.as_ref(), |el, error| {
                 el.child(theme.muted().text_color(theme.error).child(error.clone()))
             })
-            .child(section_title("Brightness").mb_1())
+            .child(section_title(tr!("brightness")).mb_1())
             .children([Action::Decrease, Action::Increase].map(|action| {
                 let chord = settings.chord(&action);
                 self.shortcut_row(ShortcutTarget::Global(action), chord, theme, cx)
@@ -514,15 +499,15 @@ impl DisplayPanel {
                     theme
                         .control_row(
                             icon("\u{e9e9}", 20.),
-                            "Brightness step",
-                            Some("Amount to change with each keypress.".into()),
+                            tr!("brightness_step"),
+                            Some(tr!("step_hint").into()),
                         )
                         .child(
                             Dropdown {
-                                label: "Brightness step",
-                                value: format!("{}%", settings.step()),
+                                label: tr!("brightness_step"),
+                                value: tr!("percentage", value = settings.step()),
                                 options: (MIN_STEP..=MAX_STEP)
-                                    .map(|step| (format!("{step}%"), step))
+                                    .map(|step| (tr!("percentage", value = step), step))
                                     .collect(),
                                 width: 86.,
                                 enabled: !self.busy
@@ -541,10 +526,8 @@ impl DisplayPanel {
                         ),
                 ),
             )
-            .child(section_title("Profiles").mt_5())
-            .child(theme.muted().mb_2().child(
-                "Direct shortcuts apply profiles immediately. The picker asks you to confirm.",
-            ))
+            .child(section_title(tr!("profiles")).mt_5())
+            .child(theme.muted().mb_2().child(tr!("direct_hint")))
             .child(self.shortcut_row(
                 ShortcutTarget::Global(Action::ProfilePicker),
                 settings.chord(&Action::ProfilePicker),
@@ -557,26 +540,14 @@ impl DisplayPanel {
                     .iter()
                     .filter(|(name, _)| profiles.entries.contains_key(*name));
                 el.when(bindings.clone().next().is_none(), |el| {
-                    el.child(
-                        theme
-                            .muted()
-                            .py_2()
-                            .child("Set direct shortcuts in the profile editor."),
-                    )
+                    el.child(theme.muted().py_2().child(tr!("editor_hint")))
                 })
                 .when(
                     self.editor.is_some()
                         && bindings
                             .clone()
                             .any(|(name, _)| !self.is_editing_profile(name)),
-                    |el| {
-                        el.child(
-                            theme
-                                .muted()
-                                .py_2()
-                                .child("Save or cancel the open profile before editing another."),
-                        )
-                    },
+                    |el| el.child(theme.muted().py_2().child(tr!("finish_edit"))),
                 )
                 .children(bindings.map(|(name, chord)| {
                     let action = Action::Profile(name.clone());
@@ -584,7 +555,7 @@ impl DisplayPanel {
                     let matching_editor = self.is_editing_profile(&name);
                     let enabled =
                         !self.busy && !self.switching && (self.editor.is_none() || matching_editor);
-                    let label = format!("Edit profile {name}");
+                    let label = tr!("edit_profile_named", name = name);
                     theme
                         .control_card(
                             theme
@@ -597,7 +568,7 @@ impl DisplayPanel {
                                     theme
                                         .button(
                                             format!("edit-profile-shortcut-{name}"),
-                                            "Edit profile",
+                                            tr!("edit_profile"),
                                             enabled,
                                             cx.listener(move |panel, _, _, cx| {
                                                 panel.navigate(Page::Home, cx);
@@ -644,7 +615,7 @@ impl DisplayPanel {
                 },
                 self.shortcut_registration_errors.get(action),
             ),
-            ShortcutTarget::Profile => ("Keyboard shortcut".to_owned(), "\u{e765}", None),
+            ShortcutTarget::Profile => (tr!("shortcut").to_owned(), "\u{e765}", None),
         };
         let enabled = self.hotkeys.is_some() && !self.busy && !self.switching;
         let error = self
@@ -653,8 +624,7 @@ impl DisplayPanel {
             .filter(|(current, _)| current == &target)
             .map(|(_, error)| error)
             .or(registration_error);
-        let description = (target == ShortcutTarget::Profile)
-            .then(|| "Optional. Applies this profile immediately.".into());
+        let description = (target == ShortcutTarget::Profile).then(|| tr!("optional_hint").into());
         let record = target.clone();
         let invalid_registration = registration_error.is_some();
         theme
@@ -677,8 +647,8 @@ impl DisplayPanel {
                             )
                             .customize(move |el| {
                                 el.aria_label(chord.map_or_else(
-                                    || format!("Assign shortcut for {title}"),
-                                    |chord| format!("Change shortcut for {title}, {chord}"),
+                                    || tr!("assign_for", title = title),
+                                    |chord| tr!("change_for", title = title, chord = chord),
                                 ))
                                 .when_some(chord, |el, chord| {
                                     el.px_1()
@@ -694,7 +664,7 @@ impl DisplayPanel {
                                         .child(div().px_1().child(icon("\u{e70f}", 12.)))
                                 })
                                 .when(chord.is_none(), |el| {
-                                    el.child(icon("\u{e710}", 12.)).child("Assign shortcut")
+                                    el.child(icon("\u{e710}", 12.)).child(tr!("assign"))
                                 })
                             }),
                     ),

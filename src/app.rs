@@ -101,6 +101,7 @@ static APP_ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
 /// Owns the window handles. The panel can outlive every visible window.
 #[derive(Default)]
 struct WindowManager {
+    initial_settings: AppSettings,
     packaged: bool,
     updates: Option<Entity<Updates>>,
     panel: Option<Entity<DisplayPanel>>,
@@ -123,9 +124,9 @@ struct WindowManager {
 
 fn native_window(window: &Window) -> Result<HWND> {
     let handle = raw_window_handle::HasWindowHandle::window_handle(window)
-        .map_err(|error| anyhow::anyhow!("Could not get the DisplayRig window: {error}"))?;
+        .map_err(|error| anyhow::anyhow!(tr!("window_error", error = error)))?;
     let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        anyhow::bail!("DisplayRig requires a Windows window.");
+        anyhow::bail!(tr!("windows_required"));
     };
     Ok(HWND(handle.hwnd.get() as _))
 }
@@ -143,7 +144,7 @@ fn show_hidden_window(hwnd: HWND) -> Result<()> {
                 0,
                 SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             )
-            .context("Could not show the DisplayRig window")?;
+            .context(tr!("show_window"))?;
         }
     }
     Ok(())
@@ -274,7 +275,7 @@ impl DisplayPanel {
             Some(if self.busy {
                 &self.status
             } else {
-                "No active displays"
+                tr!("no_active_displays")
             })
         } else {
             None

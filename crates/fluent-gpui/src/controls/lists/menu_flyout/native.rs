@@ -535,7 +535,7 @@ fn open_sub_menu(
                 ..Default::default()
             },
             move |window, cx| {
-                window.set_window_title("Fluent Desktop Acrylic Submenu");
+                window.set_window_title(&rust_i18n::t!("fluent_desktop_acrylic_submenu"));
                 let popup_hwnd = crate::material::native_hwnd(window);
                 if let Some(hwnd) = popup_hwnd {
                     set_cloaked(hwnd, true);
@@ -906,7 +906,7 @@ pub(super) fn open_standalone(
             ..Default::default()
         },
         move |window, cx| {
-            window.set_window_title("Fluent Desktop Acrylic Tray Menu");
+            window.set_window_title(&rust_i18n::t!("fluent_desktop_acrylic_tray_menu"));
             if let Some(hwnd) = crate::material::native_hwnd(window) {
                 set_cloaked(hwnd, true);
             }
@@ -1173,7 +1173,7 @@ impl NativeMenuRequest {
                 ..Default::default()
             },
             move |window, cx| {
-                window.set_window_title("Fluent Desktop Acrylic Menu");
+                window.set_window_title(&rust_i18n::t!("fluent_desktop_acrylic_menu"));
                 let popup_hwnd = crate::material::native_hwnd(window);
                 if let Some(hwnd) = popup_hwnd {
                     set_cloaked(hwnd, true);

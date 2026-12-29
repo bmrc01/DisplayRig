@@ -318,11 +318,55 @@ pub(crate) fn smoke() {
                             .update(cx, |_, w, cx| {
                                 #[cfg(feature = "visual-tests")]
                                 capture_fixture(w, cx, name, "compact");
+                                #[cfg(feature = "visual-tests")]
+                                if page == Page::Shortcuts {
+                                    capture_portuguese(w, cx, name, "compact");
+                                }
                                 check_page(name, &scroll, w, cx);
                             })
                             .expect("scroll page");
                     });
                 }
+                // Exercise the same selection handler without writing user settings.
+                cx.update(|cx| {
+                    use crate::i18n::Language;
+                    panel.update(cx, |p, cx| {
+                        assert!(p.preview_mock);
+                        p.settings_scroll
+                            .scroll
+                            .set_offset(gpui::point(px(0.), px(0.)));
+                        p.change_language(Language::Portuguese, cx);
+                        assert_eq!(tr!("settings"), "Configurações");
+                        assert_eq!(tr!("display_count", count = 2), "2 telas");
+                    });
+                    window
+                        .update(cx, |_, w, cx| {
+                            w.draw(cx).clear(cx);
+                            #[cfg(feature = "visual-tests")]
+                            capture_fixture(w, cx, "Settings-pt-BR", "compact");
+                        })
+                        .unwrap();
+                    panel.update(cx, |p, cx| {
+                        p.change_language(Language::English, cx);
+                        assert_eq!(tr!("settings"), "Settings");
+                        p.theme_choice = ThemeChoice::System;
+                        p.change_language(Language::System, cx);
+                        assert_eq!(p.theme_choice.label(), p.app_settings.language.label());
+                        assert_eq!(p.app_settings.language, Language::System);
+                    });
+                    #[cfg(feature = "visual-tests")]
+                    window
+                        .update(cx, |_, w, cx| {
+                            panel
+                                .read(cx)
+                                .settings_scroll
+                                .scroll
+                                .set_offset(gpui::point(px(0.), px(-180.)));
+                            capture_fixture(w, cx, "Settings-system", "compact");
+                        })
+                        .unwrap();
+                    panel.update(cx, |p, cx| p.change_language(Language::English, cx));
+                });
                 #[cfg(feature = "visual-tests")]
                 {
                     cx.update(|cx| {
@@ -452,6 +496,16 @@ pub(crate) fn smoke() {
             })
             .detach();
         });
+}
+
+#[cfg(feature = "visual-tests")]
+pub(super) fn capture_portuguese(w: &mut Window, cx: &mut App, name: &str, size: &str) {
+    let previous = rust_i18n::locale().to_string();
+    crate::i18n::Language::Portuguese.apply();
+    cx.refresh_windows();
+    capture_fixture(w, cx, &format!("{name}-pt-BR"), size);
+    rust_i18n::set_locale(&previous);
+    cx.refresh_windows();
 }
 
 #[cfg(feature = "visual-tests")]

@@ -144,7 +144,7 @@ impl DisplayPanel {
             return;
         }
         self.work(
-            "Switching HDR…",
+            tr!("switching_hdr"),
             move || {
                 let result = displays::set_hdr(&id, enabled);
                 Ok((result, displays::scan()))
@@ -167,17 +167,15 @@ impl DisplayPanel {
 
     pub(super) fn brightness_hint(&self, display: &Display, compact: bool) -> String {
         if self.brightness_attempt < RECOVERY_DELAYS_MS.len() || self.brightness_retry.is_some() {
-            "Reconnecting brightness control…".into()
+            tr!("reconnect_brightness").into()
         } else if compact {
-            "Brightness unavailable · Check DDC/CI".into()
+            tr!("check_ddc").into()
         } else {
             let reason = display
                 .brightness_error
                 .as_deref()
-                .unwrap_or("Windows reported no brightness control");
-            format!(
-                "{reason}. For external displays, check DDC/CI in the monitor menu, then select Refresh."
-            )
+                .unwrap_or(tr!("no_control"));
+            tr!("brightness_help", reason = reason)
         }
     }
 

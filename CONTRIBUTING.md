@@ -17,6 +17,12 @@ cargo build --release --locked
 cargo test --locked
 ```
 
+## Translating the interface
+
+DisplayRig embeds the English and Brazilian Portuguese catalogs in `locales/`. Shared controls keep their own messages in `crates/fluent-gpui/locales/`. Use `tr!("save")` for a static app label and `tr!("apply_named", name = name)` for a message containing `%{name}`. Translate complete messages so each language can place parameters naturally. Keep technical identifiers and user data independent of the locale.
+
+Run `cargo test --locked --test i18n` to check catalog parity, language switching, and direct string literals in common GPUI label calls. The syntax check does not follow variables or inspect every custom widget. Review new controls and longer translations in both languages.
+
 ## Local UI and diagnostics previews
 
 Debug builds expose preview modes that use simulated state or isolated local files under `%LOCALAPPDATA%\DisplayRig\preview`:
