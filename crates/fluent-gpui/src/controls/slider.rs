@@ -10,7 +10,7 @@ use gpui::{
     App, Bounds, DispatchPhase, ElementId, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
     Pixels, Rgba, Role, SharedString, Window, canvas, div, fill, point, prelude::*, px, size,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -52,6 +52,15 @@ impl Range {
             0.
         }
     }
+    fn changed_at(
+        self,
+        x: Pixels,
+        bounds: Bounds<Pixels>,
+        last: &Cell<Option<f32>>,
+    ) -> Option<f32> {
+        let next = self.at(x, bounds);
+        (last.replace(Some(next)) != Some(next)).then_some(next)
+    }
     fn at(self, x: Pixels, bounds: Bounds<Pixels>) -> f32 {
         let thumb_half = SLIDER_THUMB / 2.;
         let travel = (f32::from(bounds.size.width) - SLIDER_THUMB).max(1.);
@@ -71,6 +80,7 @@ pub struct Slider {
     light: bool,
     accent: Option<Rgba>,
     changed: Option<OnValue>,
+    drag_value: Option<OnValue>,
     drag_changed: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
     fill: bool,
     keyboard_step: Option<f32>,
@@ -107,6 +117,7 @@ impl Slider {
             light: false,
             accent: None,
             changed: None,
+            drag_value: None,
             drag_changed: None,
             fill: false,
             keyboard_step: None,
@@ -140,6 +151,11 @@ impl Slider {
         self.keyboard_step = Some(step);
         self
     }
+    /// Override on_changed for pointer motion and the final release position.
+    pub fn on_drag_value(mut self, f: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
+        self.drag_value = Some(Rc::new(f));
+        self
+    }
     pub fn on_drag_changed(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.drag_changed = Some(Rc::new(f));
         self
@@ -152,15 +168,22 @@ impl Slider {
 
 impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window
+        let (state, last_pointer) = window
             .use_keyed_state(self.id.clone(), cx, |_, cx| {
-                Rc::new(RefCell::new(Pointer::new(
-                    cx.focus_handle().tab_stop(true),
-                    0.,
-                    SLIDER_CORE
-                        * slider_thumb_motion(if self.enabled { V::Normal } else { V::Disabled })
+                (
+                    Rc::new(RefCell::new(Pointer::new(
+                        cx.focus_handle().tab_stop(true),
+                        0.,
+                        SLIDER_CORE
+                            * slider_thumb_motion(if self.enabled {
+                                V::Normal
+                            } else {
+                                V::Disabled
+                            })
                             .target,
-                )))
+                    ))),
+                    Rc::new(Cell::new(None::<f32>)),
+                )
             })
             .read(cx)
             .clone();
@@ -196,7 +219,8 @@ impl RenderOnce for Slider {
         let hover = state.clone();
         let pressed = state.clone();
         let start_cb = self.changed.clone();
-        let drag_cb = self.changed.clone();
+        let drag_cb = self.drag_value.or_else(|| self.changed.clone());
+        let start_value = last_pointer.clone();
         let keys = self.changed;
         let drag_start = self.drag_changed.clone();
         let drag_end = self.drag_changed;
@@ -235,7 +259,9 @@ impl RenderOnce for Slider {
                             f(true, w, cx);
                         }
                         if let (Some(bounds), Some(cb)) = (bounds, &start_cb) {
-                            cb(range.at(e.position.x, bounds), w, cx);
+                            let next = range.at(e.position.x, bounds);
+                            start_value.set(Some(next));
+                            cb(next, w, cx);
                         }
                         w.refresh();
                     })
@@ -315,37 +341,47 @@ impl RenderOnce for Slider {
                             core / 2.,
                         );
                         if enabled {
-                            let drag = state.clone();
-                            let finish = state.clone();
+                            let pointer = state.clone();
                             let cb = drag_cb.clone();
-                            let finish_drag = drag_end.clone();
-                            window.on_mouse_event(move |e: &MouseMoveEvent, phase, w, cx| {
-                                if phase != DispatchPhase::Capture || !drag.borrow().dragging {
-                                    return;
-                                }
-                                if e.pressed_button != Some(MouseButton::Left) {
-                                    drag.borrow_mut().dragging = false;
-                                    if let Some(f) = &finish_drag {
-                                        f(false, w, cx);
+                            let last = last_pointer.clone();
+                            let end = drag_end.clone();
+                            let track =
+                                move |x: Pixels, released: bool, w: &mut Window, cx: &mut App| {
+                                    let bounds = {
+                                        let mut input = pointer.borrow_mut();
+                                        if !input.dragging {
+                                            return;
+                                        }
+                                        input.dragging = !released;
+                                        input.bounds
+                                    };
+                                    if let (Some(bounds), Some(cb)) = (bounds, &cb)
+                                        && let Some(next) = range.changed_at(x, bounds, &last)
+                                    {
+                                        cb(next, w, cx);
                                     }
-                                    w.refresh();
-                                    return;
-                                }
-                                let bounds = drag.borrow().bounds;
-                                if let (Some(b), Some(f)) = (bounds, &cb) {
-                                    f(range.at(e.position.x, b), w, cx);
+                                    if released {
+                                        if let Some(f) = &end {
+                                            f(false, w, cx);
+                                        }
+                                        w.refresh();
+                                    }
+                                };
+                            let motion = track.clone();
+                            window.on_mouse_event(move |e: &MouseMoveEvent, phase, w, cx| {
+                                if phase == DispatchPhase::Capture {
+                                    motion(
+                                        e.position.x,
+                                        e.pressed_button != Some(MouseButton::Left),
+                                        w,
+                                        cx,
+                                    );
                                 }
                             });
-                            let end = drag_end.clone();
                             window.on_mouse_event(move |e: &MouseUpEvent, phase, w, cx| {
-                                if phase == DispatchPhase::Capture
-                                    && e.button == MouseButton::Left
-                                    && std::mem::take(&mut finish.borrow_mut().dragging)
+                                if phase == DispatchPhase::Capture && e.button == MouseButton::Left
                                 {
-                                    if let Some(f) = &end {
-                                        f(false, w, cx);
-                                    }
-                                    w.refresh();
+                                    track(e.position.x, true, w, cx);
                                 }
                             });
                         }
@@ -392,6 +428,17 @@ mod tests {
         let b = Bounds::new(point(px(5.), px(0.)), size(px(118.), px(32.)));
         assert_eq!(r.at(px(64.), b), 50.);
         assert_eq!(r.at(px(114.), b), 90.);
+    }
+
+    #[test]
+    fn release_uses_the_last_emitted_position_even_before_a_repaint() {
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(SLIDER_H)));
+        let range = Range::new(0., 100., 1.);
+        let last = Cell::new(Some(50.));
+        assert_eq!(range.changed_at(px(100.), bounds, &last), None);
+        assert_eq!(range.changed_at(px(300.), bounds, &last), Some(100.));
+        assert_eq!(range.changed_at(px(200.), bounds, &last), None);
+        assert_eq!(range.changed_at(px(100.), bounds, &last), Some(50.));
     }
 
     #[test]

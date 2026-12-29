@@ -3,6 +3,7 @@ pub(super) mod brightness_hud;
 pub(super) mod tray_brightness;
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -73,10 +74,140 @@ impl BrightnessTarget {
     }
 }
 
+const DRAG_WRITE_INTERVAL: Duration = Duration::from_millis(80);
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
 pub(super) struct BrightnessUpdate {
+    generation: u64,
+    last_write: Option<Instant>,
+    throttle: Option<Task<()>>,
     desired: u32,
     in_flight: bool,
     readback: Option<Task<()>>,
+}
+
+impl BrightnessUpdate {
+    fn new(desired: u32) -> Self {
+        Self {
+            generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
+            desired,
+            in_flight: false,
+            last_write: None,
+            throttle: None,
+            readback: None,
+        }
+    }
+
+    fn queue(&mut self, level: u32, preview: bool) {
+        self.desired = level;
+        self.readback = None;
+        if !preview {
+            self.commit();
+        }
+    }
+
+    fn commit(&mut self) {
+        self.throttle = None;
+        // A queued write must bypass the interval even if a worker is still busy.
+        self.last_write = None;
+    }
+
+    fn write_delay(&self, now: Instant) -> Option<Duration> {
+        if self.in_flight || self.throttle.is_some() {
+            return None;
+        }
+        Some(self.last_write.map_or(Duration::ZERO, |last| {
+            DRAG_WRITE_INTERVAL.saturating_sub(now.saturating_duration_since(last))
+        }))
+    }
+
+    fn finish(&mut self, generation: u64) -> bool {
+        if self.generation != generation {
+            return false;
+        }
+        self.in_flight = false;
+        true
+    }
+}
+
+#[cfg(test)]
+mod write_tests {
+    use super::*;
+
+    #[test]
+    fn drag_coalesces_per_target_without_extending_the_deadline() {
+        let start = Instant::now();
+        let mut update = BrightnessUpdate::new(13);
+        assert_eq!(update.write_delay(start), Some(Duration::ZERO));
+        update.last_write = Some(start);
+        update.queue(22, true);
+        assert_eq!(
+            update.write_delay(start + Duration::from_millis(30)),
+            Some(Duration::from_millis(50))
+        );
+        update.throttle = Some(Task::ready(()));
+        for level in 23..=44 {
+            update.queue(level, true);
+            assert_eq!(update.write_delay(start), None);
+        }
+        assert_eq!(
+            BrightnessUpdate::new(50).write_delay(start),
+            Some(Duration::ZERO)
+        );
+        update.throttle = None;
+        assert_eq!(
+            update.write_delay(start + DRAG_WRITE_INTERVAL),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(update.desired, 44);
+    }
+
+    #[test]
+    fn release_flushes_the_timer_or_waits_only_for_the_worker() {
+        let now = Instant::now();
+        for busy in [false, true] {
+            let mut update = BrightnessUpdate::new(13);
+            update.last_write = Some(now);
+            update.in_flight = busy;
+            update.throttle = (!busy).then(|| Task::ready(()));
+            update.queue(44, true);
+            update.commit();
+            assert!(update.throttle.is_none());
+            if busy {
+                assert_eq!(update.write_delay(now), None);
+                assert!(update.finish(update.generation));
+            }
+            assert_eq!(update.write_delay(now), Some(Duration::ZERO));
+            assert_eq!(update.desired, 44);
+        }
+    }
+
+    #[test]
+    fn discrete_input_bypasses_drag_cooldown() {
+        let now = Instant::now();
+        let mut update = BrightnessUpdate::new(13);
+        let mut writes = vec![update.desired];
+        update.last_write = Some(now);
+        update.in_flight = true;
+        update.queue(44, false);
+        assert_eq!(update.write_delay(now), None);
+        assert!(update.finish(update.generation));
+        assert_eq!(update.write_delay(now), Some(Duration::ZERO));
+        writes.push(update.desired);
+        assert_eq!(writes, [13, 44]);
+    }
+
+    #[test]
+    fn stale_completion_cannot_release_a_replacement_worker() {
+        let stale = BrightnessUpdate::new(13).generation;
+        let mut current = BrightnessUpdate::new(44);
+        current.in_flight = true;
+        assert!(!current.finish(stale));
+        assert!(current.in_flight);
+        assert_eq!(current.desired, 44);
+        assert!(current.finish(current.generation));
+        assert!(!current.in_flight);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -291,7 +422,7 @@ impl DisplayPanel {
     pub(super) fn brightness_in_flight(&self) -> bool {
         self.brightness_updates
             .values()
-            .any(|update| update.in_flight)
+            .any(|update| update.in_flight || update.throttle.is_some())
     }
 
     pub(super) fn brightness_level(&self, id: &BrightnessTarget) -> Option<u32> {
@@ -321,6 +452,29 @@ impl DisplayPanel {
     }
 
     pub(super) fn brightness(&mut self, id: &BrightnessTarget, level: u32, cx: &mut Context<Self>) {
+        self.queue_brightness(id, level, false, cx);
+    }
+
+    pub(super) fn preview_brightness(
+        &mut self,
+        id: &BrightnessTarget,
+        level: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let dragging = self
+            .brightness_drag
+            .as_ref()
+            .is_some_and(|(_, target)| target == id);
+        self.queue_brightness(id, level, dragging, cx);
+    }
+
+    fn queue_brightness(
+        &mut self,
+        id: &BrightnessTarget,
+        level: u32,
+        preview: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy
             || self.switching
             || self.brightness_level(id).is_none_or(|shown| shown == level)
@@ -348,21 +502,47 @@ impl DisplayPanel {
         let update = self
             .brightness_updates
             .entry(id.to_owned())
-            .or_insert(BrightnessUpdate {
-                desired: level,
-                in_flight: false,
-                readback: None,
-            });
-        update.desired = level;
-        update.readback = None;
-        if !update.in_flight {
-            self.send_brightness(id, BrightnessRequest::Write, cx);
-        }
-        if self.error {
-            self.error = false;
-            self.status.clear();
-        }
+            .or_insert_with(|| BrightnessUpdate::new(level));
+        update.queue(level, preview);
+        self.dispatch_brightness(id, cx);
         cx.notify();
+    }
+
+    pub(super) fn commit_brightness(&mut self, id: &BrightnessTarget, cx: &mut Context<Self>) {
+        if let Some(update) = self.brightness_updates.get_mut(id) {
+            let pending = update.throttle.is_some();
+            update.commit();
+            if pending {
+                self.dispatch_brightness(id, cx);
+            }
+        }
+    }
+
+    fn dispatch_brightness(&mut self, id: &BrightnessTarget, cx: &mut Context<Self>) {
+        let Some(update) = self.brightness_updates.get_mut(id) else {
+            return;
+        };
+        let Some(delay) = update.write_delay(Instant::now()) else {
+            return;
+        };
+        if delay.is_zero() {
+            self.send_brightness(id, BrightnessRequest::Write, cx);
+            return;
+        }
+        let generation = update.generation;
+        let id = id.clone();
+        let timer = cx.background_executor().timer(delay);
+        update.throttle = Some(cx.spawn(async move |panel, cx| {
+            timer.await;
+            let _ = panel.update(cx, |panel, cx| {
+                if let Some(update) = panel.brightness_updates.get_mut(&id)
+                    && update.generation == generation
+                {
+                    update.throttle = None;
+                    panel.dispatch_brightness(&id, cx);
+                }
+            });
+        }));
     }
 
     fn send_brightness(
@@ -375,6 +555,10 @@ impl DisplayPanel {
             debug_assert!(false, "brightness update missing");
             return;
         };
+        let generation = update.generation;
+        if matches!(request, BrightnessRequest::Write) {
+            update.last_write = Some(Instant::now());
+        }
         let requested = update.desired;
         update.in_flight = true;
         let worker = match id {
@@ -405,7 +589,7 @@ impl DisplayPanel {
         cx.spawn(async move |panel, cx| {
             let result = worker.await;
             let _ = panel.update(cx, |panel, cx| {
-                panel.brightness_finished(id, request, requested, result, cx);
+                panel.brightness_finished(id, generation, request, requested, result, cx);
             });
         })
         .detach();
@@ -414,6 +598,7 @@ impl DisplayPanel {
     fn brightness_finished(
         &mut self,
         id: BrightnessTarget,
+        generation: u64,
         request: BrightnessRequest,
         requested: u32,
         result: Result<u32>,
@@ -426,7 +611,9 @@ impl DisplayPanel {
             );
             return;
         };
-        update.in_flight = false;
+        if !update.finish(generation) {
+            return;
+        }
         let desired = update.desired;
         if let Ok(actual) = result
             && let Some(display) = self
@@ -442,7 +629,7 @@ impl DisplayPanel {
 
         if desired != requested && result.as_ref().ok().is_none_or(|actual| *actual != desired) {
             // Keep only the newest input while the monitor handles the current command.
-            self.send_brightness(&id, BrightnessRequest::Write, cx);
+            self.dispatch_brightness(&id, cx);
         } else {
             match (request, result) {
                 (BrightnessRequest::Write, Ok(_)) => self.schedule_brightness_readback(&id, cx),
@@ -482,11 +669,19 @@ impl DisplayPanel {
     }
 
     fn schedule_brightness_readback(&mut self, id: &BrightnessTarget, cx: &mut Context<Self>) {
+        let generation = self.brightness_updates[id].generation;
         let monitor = id.to_owned();
         let timer = cx.background_executor().timer(READBACK_DELAY);
         let readback = cx.spawn(async move |panel, cx| {
             timer.await;
             let _ = panel.update(cx, |panel, cx| {
+                if panel
+                    .brightness_updates
+                    .get(&monitor)
+                    .is_none_or(|update| update.generation != generation)
+                {
+                    return;
+                }
                 if panel.busy || panel.switching {
                     panel.brightness_updates.remove(&monitor);
                     cx.notify();

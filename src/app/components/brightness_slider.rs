@@ -59,6 +59,8 @@ impl DisplayPanel {
             BrightnessTarget::Hardware(monitor) => (ElementId::from(monitor.clone()), "slider"),
             BrightnessTarget::Sdr(monitor) => (ElementId::from(monitor.clone()), "sdr-slider"),
         };
+        let preview_owner = weak.clone();
+        let preview_id = id.clone();
         let drag_id = id.clone();
         let wheel_id = id.clone();
         let slider = fluent_gpui::Slider::new(slider_id, label)
@@ -73,10 +75,20 @@ impl DisplayPanel {
                     panel.brightness(&id, value.round() as u32, cx)
                 });
             })
+            .on_drag_value(move |value, _, cx| {
+                let _ = preview_owner.update(cx, |panel, cx| {
+                    panel.preview_brightness(&preview_id, value.round() as u32, cx)
+                });
+            })
             .on_drag_changed(move |dragging, window, cx| {
-                let _ = drag_owner.update(cx, |panel, _| {
-                    panel.brightness_drag =
-                        dragging.then(|| (window.window_handle().window_id(), drag_id.clone()));
+                let _ = drag_owner.update(cx, |panel, cx| {
+                    let owner = (window.window_handle().window_id(), drag_id.clone());
+                    if dragging {
+                        panel.brightness_drag = Some(owner);
+                    } else if panel.brightness_drag.as_ref() == Some(&owner) {
+                        panel.brightness_drag = None;
+                        panel.commit_brightness(&drag_id, cx);
+                    }
                 });
             });
         let track = div().min_w_0().flex_1().child(slider).when(enabled, |el| {
