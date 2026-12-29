@@ -32,10 +32,12 @@ External monitor brightness and power-off commands require DDC/CI support and ma
   <SortTitle _locID="App_SortTitle"></SortTitle>
   <VoiceTitle _locID="App_VoiceTitle">Display Rig</VoiceTitle>
   <DevStudio _locID="App_DevStudio"></DevStudio>
-  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.7.2
+  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.8.0
 
-• Tailored the About section in Settings for Microsoft Store builds, with quick links to the Store listing, rating, and release notes.
-• Improved visual border alignment across Settings cards and expanders.</ReleaseNotes>
+• DisplayRig is now available in Brazilian Portuguese and English.
+• Added a welcome guide and quick tips to help you save your first profile and use brightness, profiles, and shortcuts.
+• Refreshed the tray menu with a submenu for switching profiles and a cleaner options menu for each saved profile.
+• Improved page layout on wider screens, and turning off the main display in the profile editor now automatically picks another active display as main.</ReleaseNotes>
   <ScreenshotCaptions>
     <Caption DesktopImage="01-profiles.png" _locID="App_caption1">Desk is in use. Release the shortcut keys to switch to TV.</Caption>
     <Caption DesktopImage="02-layout.png" _locID="App_caption2">The portrait display sits to the left of the main monitor, set to 2560 × 1440 at 144 Hz.</Caption>

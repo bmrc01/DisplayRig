@@ -26,18 +26,18 @@ Quando o DisplayRig pedir confirmação de um novo layout, ele restaura a config
 
 Clique no ícone da bandeja para ajustar o brilho de cada monitor separadamente, alternar o HDR ou desligar monitores compatíveis. Com o HDR ativado, você também pode ajustar o brilho de aplicativos do dia a dia pelo controle separado de brilho SDR. Use atalhos de teclado para subir ou baixar o brilho com um indicador compacto na tela.
 
-O controle de brilho por hardware e o desligamento de monitores externos exigem suporte a DDC/CI (pode ser necessário ativar no menu OSD do monitor). O controle de HDR e o brilho de conteúdo SDR usam recursos nativos do Windows e funcionam mesmo sem DDC/CI.
-
-Interface do aplicativo disponível em inglês.</Description>
+O controle de brilho por hardware e o desligamento de monitores externos exigem suporte a DDC/CI (pode ser necessário ativar no menu OSD do monitor). O controle de HDR e o brilho de conteúdo SDR usam recursos nativos do Windows e funcionam mesmo sem DDC/CI.</Description>
   <ShortDescription _locID="App_ShortDescription">Alterne perfis de monitor por atalho. Ajuste brilho e HDR direto da barra de tarefas.</ShortDescription>
   <ShortTitle _locID="App_ShortTitle">DisplayRig</ShortTitle>
   <SortTitle _locID="App_SortTitle"></SortTitle>
   <VoiceTitle _locID="App_VoiceTitle">Display Rig</VoiceTitle>
   <DevStudio _locID="App_DevStudio"></DevStudio>
-  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.7.2
+  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.8.0
 
-• Seção Sobre em Configurações adaptada para a versão da Microsoft Store, com atalhos para a página da loja, avaliação e novidades.
-• Melhorias no alinhamento visual das bordas entre cartões e painéis em Configurações.</ReleaseNotes>
+• O DisplayRig agora está disponível em português do Brasil e inglês.
+• Novo guia de boas-vindas e dicas rápidas para salvar seu primeiro perfil e usar brilho, perfis e atalhos.
+• Menu da bandeja renovado com submenu para trocar de perfil e menu de opções mais limpo em cada perfil salvo.
+• Melhoria no layout das páginas em telas maiores, e desativar a tela principal no editor de perfis agora escolhe automaticamente outra tela ativa como principal.</ReleaseNotes>
   <ScreenshotCaptions>
     <Caption DesktopImage="01-profiles.png" _locID="App_caption1">O perfil Desk está em uso. Solte as teclas para mudar para o perfil TV.</Caption>
     <Caption DesktopImage="02-layout.png" _locID="App_caption2">O monitor vertical fica à esquerda da tela principal, configurada em 2560 × 1440 a 144 Hz.</Caption>
