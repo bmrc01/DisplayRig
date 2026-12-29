@@ -43,9 +43,9 @@ struct Row {
 impl Row {
     fn status(&self) -> Option<&'static str> {
         if !self.available {
-            Some("Disconnected")
+            Some(tr!("disconnected"))
         } else {
-            self.in_use.then_some("In use")
+            self.in_use.then_some(tr!("in_use"))
         }
     }
 }
@@ -152,7 +152,7 @@ pub(in crate::app) async fn open_with_visibility(
     });
     let handle = cx
         .open_window(options, move |window, cx| {
-            window.set_window_title("DisplayRig profile picker");
+            window.set_window_title(tr!("picker_window"));
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
@@ -242,7 +242,7 @@ impl Render for ProfilePicker {
         let weak = cx.entity().downgrade();
         let mut list = fluent_gpui::ListView::new(
             "profile-picker-list",
-            "Saved profiles",
+            tr!("saved_profiles"),
             self.choices.rows.iter().enumerate().map(|(index, row)| {
                 let item = fluent_gpui::MenuFlyoutItem::new(index, row.name.clone());
                 if row.available { item } else { item.disabled() }
@@ -281,11 +281,13 @@ impl Render for ProfilePicker {
                     .px_4()
                     .justify_between()
                     .gap_3()
-                    .child(key_hint("Enter".into(), "Apply"))
-                    .child(key_hint("Esc".into(), "Cancel"))
+                    .child(key_hint(tr!("key_enter").into(), tr!("apply")))
+                    .child(key_hint(tr!("key_esc").into(), tr!("cancel")))
             },
             |chord| {
-                let cycle_key = chord.trigger_key_label().unwrap_or_else(|| "Key".into());
+                let cycle_key = chord
+                    .trigger_key_label()
+                    .unwrap_or_else(|| tr!("key").into());
                 popover::footer(FOOTER_HEIGHT, tokens)
                     .px_4()
                     .justify_between()
@@ -295,10 +297,10 @@ impl Render for ProfilePicker {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(key_hint(cycle_key, "Cycle"))
-                            .child(theme.muted().child("Release to apply")),
+                            .child(key_hint(cycle_key, tr!("cycle")))
+                            .child(theme.muted().child(tr!("release"))),
                     )
-                    .child(key_hint("Esc".into(), "Cancel"))
+                    .child(key_hint(tr!("key_esc").into(), tr!("cancel")))
             },
         );
         popover::shell("profile-picker", theme, surface)
@@ -361,7 +363,7 @@ impl Render for ProfilePicker {
                             .line_height(px(20.))
                             .font_family("Segoe UI Variable Display")
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Switch profile"),
+                            .child(tr!("switch_profile")),
                     ),
             )
             .child(
@@ -371,7 +373,7 @@ impl Render for ProfilePicker {
                     .px_2()
                     .pb(px(BODY_PADDING_BOTTOM))
                     .when(self.choices.rows.is_empty(), |el| {
-                        el.child(theme.muted().px_2().py_2().child("No saved profiles"))
+                        el.child(theme.muted().px_2().py_2().child(tr!("no_profiles")))
                     })
                     .when(!self.choices.rows.is_empty(), |el| el.child(list)),
             )

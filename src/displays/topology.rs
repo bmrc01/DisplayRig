@@ -145,7 +145,7 @@ pub(super) fn identify(path: &DISPLAYCONFIG_PATH_INFO) -> Option<(String, String
     let name = utf16(&device.monitorFriendlyDeviceName);
     (!id.is_empty()).then(|| {
         let name = if name.is_empty() {
-            format!("Display {}", path.targetInfo.id)
+            tr!("numbered_display", number = path.targetInfo.id)
         } else {
             name
         };
@@ -161,7 +161,7 @@ pub(super) fn query_paths(
         // SAFETY: Both count pointers refer to initialized, writable u32s.
         let status =
             unsafe { GetDisplayConfigBufferSizes(flags, &mut path_count, &mut mode_count) };
-        check(status.0 as i32).context("Could not size the Windows display configuration")?;
+        check(status.0 as i32).context(tr!("config_size"))?;
         let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); (path_count as usize).max(1)];
         let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); (mode_count as usize).max(1)];
         // SAFETY: The arrays have room for the supplied counts and the
@@ -179,12 +179,12 @@ pub(super) fn query_paths(
         if status == ERROR_INSUFFICIENT_BUFFER {
             continue;
         }
-        check(status.0 as i32).context("Could not read the Windows display configuration")?;
+        check(status.0 as i32).context(tr!("read_config"))?;
         paths.truncate(path_count as usize);
         modes.truncate(mode_count as usize);
         return Ok((paths, modes));
     }
-    bail!("Displays changed while Windows was enumerating them. Refresh and try again.")
+    bail!(tr!("screens_changed"))
 }
 
 pub(super) fn source(path: &DISPLAYCONFIG_PATH_INFO) -> Endpoint {

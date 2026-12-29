@@ -185,7 +185,7 @@ impl<Id: Clone + Eq + 'static> ComboBox<Id> {
             show_header: true,
             items: Vec::new(),
             selected: None,
-            placeholder: "Select an option".into(),
+            placeholder: rust_i18n::t!("select_an_option").into_owned().into(),
             width: px(200.),
             enabled: true,
             theme: ComboBoxTheme::dark(),

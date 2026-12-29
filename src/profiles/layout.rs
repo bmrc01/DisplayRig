@@ -25,10 +25,10 @@ impl Orientation {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Landscape => "Landscape",
-            Self::Portrait => "Portrait",
-            Self::LandscapeFlipped => "Landscape (flipped)",
-            Self::PortraitFlipped => "Portrait (flipped)",
+            Self::Landscape => tr!("landscape"),
+            Self::Portrait => tr!("portrait"),
+            Self::LandscapeFlipped => tr!("landscape_flipped"),
+            Self::PortraitFlipped => tr!("portrait_flipped"),
         }
     }
 }

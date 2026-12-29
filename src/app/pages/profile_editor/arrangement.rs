@@ -187,17 +187,17 @@ impl DisplayPanel {
                             .child(name.clone()),
                     )
                     .when(main && h > px(44.), |el| {
-                        el.child(theme.muted().child("Main display"))
+                        el.child(theme.muted().child(tr!("main_display")))
                     })
                     .when(connected && h > px(76.) && w > px(112.), |el| {
-                        el.child(
-                            theme
-                                .muted()
-                                .child(format!("{} × {}", rect.width, rect.height)),
-                        )
+                        el.child(theme.muted().child(tr!(
+                            "dimensions",
+                            width = rect.width,
+                            height = rect.height
+                        )))
                     })
                     .when(!connected && h > px(38.), |el| {
-                        el.child(theme.muted().child("Disconnected"))
+                        el.child(theme.muted().child(tr!("screen_disconnected")))
                     })
                     .when(!self.busy, |el| {
                         el.cursor_move()
@@ -257,10 +257,8 @@ impl DisplayPanel {
             .flex()
             .flex_col()
             .gap_2()
-            .child(heading("Arrangement"))
-            .child(theme.muted().child(
-                "Drag displays or use Shift + arrow keys to move them. Right-click or press Shift + F10 for options.",
-            ))
+            .child(heading(tr!("arrangement")))
+            .child(theme.muted().child(tr!("drag_hint")))
             .child(surface)
             .children(
                 editor
@@ -308,8 +306,8 @@ impl DisplayPanel {
             return tile.into_any_element();
         }
         let primary = settings.mode.is_some_and(DesktopMode::is_primary);
-        let set_main = MenuFlyoutItem::new(0, "Set as main display");
-        let disable = MenuFlyoutItem::new(1, "Disable");
+        let set_main = MenuFlyoutItem::new(0, tr!("make_primary"));
+        let disable = MenuFlyoutItem::new(1, tr!("disable"));
         let items = [
             if primary || settings.mode.is_none() {
                 set_main.disabled()
@@ -328,7 +326,7 @@ impl DisplayPanel {
         let opener = owner.clone();
         let menu = MenuFlyout::new(
             (ElementId::from(id.clone()), "actions"),
-            format!("{} display actions", self.display_name(&id)),
+            tr!("display_actions", name = self.display_name(&id)),
             items,
             move |action, _, cx| {
                 let _ = owner.update(cx, |panel, cx| {
@@ -384,7 +382,9 @@ impl DisplayPanel {
             .flex()
             .flex_col()
             .gap_2()
-            .when(!ids.is_empty(), |el| el.child(heading("Disabled displays")))
+            .when(!ids.is_empty(), |el| {
+                el.child(heading(tr!("disabled_displays")))
+            })
             .child(
                 div()
                     .flex()
@@ -418,7 +418,7 @@ impl DisplayPanel {
                             )
                             .child(theme.button(
                                 (ElementId::from(id.to_owned()), "enable"),
-                                "Enable",
+                                tr!("enable"),
                                 can_enable && !self.busy,
                                 cx.listener(move |panel, _, _, cx| {
                                     if let Some(editor) = panel.editor.as_mut() {

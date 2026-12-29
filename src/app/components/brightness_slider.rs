@@ -12,7 +12,7 @@ impl DisplayPanel {
     ) -> Div {
         self.level_control(
             BrightnessTarget::Hardware(display.id.clone()),
-            format!("{} brightness", display.name),
+            tr!("monitor_brightness", name = display.name),
             level,
             theme,
             cx,
@@ -39,7 +39,7 @@ impl DisplayPanel {
                     .muted()
                     .w(px(36.))
                     .text_right()
-                    .child(format!("{shown}%")),
+                    .child(tr!("percentage", value = shown)),
             )
     }
 

@@ -45,8 +45,7 @@ impl Hotkeys {
             });
             ensure!(
                 registered != 0,
-                "Could not register the shortcut window: {}",
-                Error::from_thread()
+                tr!("register_window", error = Error::from_thread())
             );
             let window = CreateWindowExW(
                 Default::default(),
@@ -67,7 +66,7 @@ impl Hotkeys {
             }
             window
         }
-        .context("Could not create the shortcut window")?;
+        .context(tr!("shortcut_window"))?;
         EVENTS.with_borrow_mut(|events| *events = Some(send));
         Ok(Self {
             hwnd,
@@ -99,7 +98,7 @@ impl Hotkeys {
         let id = (self.next_id..=0xBFFF)
             .chain(1..self.next_id)
             .find(|id| self.bindings.values().all(|(used, _)| id != used))
-            .context("Too many shortcuts are registered.")?;
+            .context(tr!("too_many"))?;
         let flags = HOT_KEY_MODIFIERS(chord.modifiers)
             | if action.repeats() {
                 HOT_KEY_MODIFIERS(0)
@@ -108,7 +107,7 @@ impl Hotkeys {
             };
         // SAFETY: The message-only window was created on this thread.
         unsafe { RegisterHotKey(Some(self.hwnd), id, flags, chord.key) }
-            .with_context(|| format!("{chord} is unavailable. Choose a different shortcut."))?;
+            .with_context(|| tr!("unavailable_shortcut", chord = chord))?;
         self.next_id = id % 0xBFFF + 1;
         self.bindings.insert(chord, (id, action.clone()));
         Ok(())
@@ -129,7 +128,7 @@ impl Hotkeys {
                 let other: &Action = other;
                 errors.insert(
                     action,
-                    format!("{chord} is already assigned to {}.", other.label()),
+                    tr!("conflict", chord = chord, action = other.label()),
                 );
             } else {
                 desired.insert(chord, action);
@@ -237,7 +236,7 @@ impl Recorder {
         // SAFETY: The callback runs on the installing thread and only while recording.
         let hook =
             unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(record_key), Some(module()?), 0) }
-                .context("Could not record a shortcut")?;
+                .context(tr!("shortcut_failed"))?;
         CAPTURE.set(Some(Capture {
             hwnd,
             token,

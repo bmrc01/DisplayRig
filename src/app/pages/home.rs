@@ -20,9 +20,9 @@ impl DisplayPanel {
         let id = display.id.clone();
         let switch = fluent_gpui::ToggleSwitch::new(
             SharedString::from(format!("home-hdr-{id}")),
-            format!("Use HDR on {}", display.name),
+            tr!("use_hdr_on", name = display.name),
         )
-        .state_labels("Off", "On")
+        .state_labels(tr!("off"), tr!("on"))
         .on(active)
         .enabled(self.hdr_ready())
         .light_theme(theme.light)
@@ -44,18 +44,18 @@ impl DisplayPanel {
                     .items_center()
                     .gap_3()
                     .child(icon(ICON_HDR, 20.))
-                    .child(div().flex_1().child("Use HDR"))
+                    .child(div().flex_1().child(tr!("use_hdr")))
                     .child(switch),
             );
         if !active {
             return controls;
         }
         let Some(level) = display.sdr_brightness else {
-            return controls.child(theme.muted().child("SDR content brightness unavailable"));
+            return controls.child(theme.muted().child(tr!("sdr_unavailable")));
         };
         let slider = self.level_control(
             BrightnessTarget::Sdr(display.id.clone()),
-            format!("{} SDR content brightness", display.name),
+            tr!("sdr_on", name = display.name),
             level,
             theme,
             cx,
@@ -66,7 +66,7 @@ impl DisplayPanel {
                 .gap_2()
                 .when(wide, |row| row.items_center().justify_between())
                 .when(!wide, |row| row.flex_col())
-                .child("SDR content brightness")
+                .child(tr!("sdr_brightness"))
                 .child(
                     div()
                         .flex()
@@ -96,16 +96,19 @@ impl DisplayPanel {
         let mut control = div().flex().items_center().justify_end().gap_2();
         if let Some(level) = display.brightness {
             if let Some((width, height)) = display.settings.resolution() {
-                let mut detail = format!("{width} × {height}");
+                let mut detail = tr!("dimensions", width = width, height = height);
                 if let Some(rate) = display
                     .settings
                     .refresh_rate
                     .filter(|rate| rate.denominator > 0)
                 {
-                    detail.push_str(&format!(" · {:.0} Hz", rate.hz()));
+                    detail.push_str(&format!(
+                        " · {}",
+                        tr!("frequency", rate = format!("{:.0}", rate.hz()))
+                    ));
                 }
                 if display.settings.mode.is_some_and(|m| m.is_primary()) {
-                    detail.push_str(" · Main display");
+                    detail.push_str(tr!("primary_suffix"));
                 }
                 row = row.description(detail);
             }
@@ -123,7 +126,7 @@ impl DisplayPanel {
                         div().mx_4().mb_2().child(
                             fluent_gpui::ProgressBar::indeterminate(
                                 SharedString::from(format!("recover-{}", display.id)),
-                                format!("Reconnecting {}", display.name),
+                                tr!("reconnect", name = display.name),
                             )
                             .light_theme(theme.light)
                             .with_accent(theme.accent),
@@ -166,13 +169,13 @@ impl DisplayPanel {
                     .values()
                     .any(|saved| layout_matches(saved, current))
             });
-        page("Display settings")
+        page(tr!("display_settings"))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(section_title("Brightness"))
+                    .child(section_title(tr!("brightness")))
                     .child(
                         theme
                             .styled_button(
@@ -182,7 +185,7 @@ impl DisplayPanel {
                                 cx.listener(|panel, _, _, cx| panel.request_refresh(cx)),
                             )
                             .icon(icon("\u{e72c}", 14.))
-                            .label("Refresh"),
+                            .label(tr!("refresh")),
                     ),
             )
             .when(
@@ -190,7 +193,7 @@ impl DisplayPanel {
                 |el| {
                     el.child(theme.control_card(theme.control_row(
                         icon("\u{e7f4}", 20.),
-                        "No active displays found",
+                        tr!("no_active"),
                         None,
                     )))
                 },
@@ -208,9 +211,13 @@ impl DisplayPanel {
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .child(div().child(section_title("Profiles")).when(custom, |el| {
-                        el.child(theme.muted().child("Custom layout in use"))
-                    }))
+                    .child(
+                        div()
+                            .child(section_title(tr!("profiles")))
+                            .when(custom, |el| {
+                                el.child(theme.muted().child(tr!("custom_layout")))
+                            }),
+                    )
                     .child(
                         theme
                             .styled_button(
@@ -220,7 +227,7 @@ impl DisplayPanel {
                                 cx.listener(|panel, _, _, cx| panel.open_editor(None, cx)),
                             )
                             .icon(icon("\u{e710}", 14.))
-                            .label("New profile"),
+                            .label(tr!("new_profile")),
                     ),
             )
             .when(
@@ -230,8 +237,8 @@ impl DisplayPanel {
                 |el| {
                     el.child(theme.control_card(theme.control_row(
                         icon("\u{e8a5}", 20.),
-                        "No saved profiles",
-                        Some("Create a profile to save a display layout.".into()),
+                        tr!("no_profiles"),
+                        Some(tr!("create_hint").into()),
                     )))
                 },
             )
@@ -258,28 +265,28 @@ impl DisplayPanel {
                                 .any(|id| !self.displays.iter().any(|d| d.id == *id));
                         let count = saved.len();
                         let mut subtitle = match count {
-                            1 => "1 display".to_string(),
-                            _ => format!("{count} displays"),
+                            1 => tr!("one_display").to_string(),
+                            _ => tr!("display_count", count = count),
                         };
                         if let Some(chord) = chord {
                             subtitle.push_str(&format!(" · {chord}"));
                         }
                         if missing {
-                            subtitle = "Display disconnected".into();
+                            subtitle = tr!("disconnected_display").into();
                         }
                         let title = name.clone();
                         let thumb = crate::app::layout_thumbnail(saved, theme, 64., 36.);
                         let apply = theme
                             .button(
                                 (id, "apply"),
-                                "Apply",
+                                tr!("apply"),
                                 enabled && !saved.is_empty() && !active && !missing,
                                 cx.listener(move |panel, _, _, cx| {
                                     panel.apply(apply_name.clone(), apply_layout.clone(), cx)
                                 }),
                             )
                             .customize({
-                                let label = format!("Apply {name}");
+                                let label = tr!("apply_named", name = name);
                                 move |el| el.aria_label(label)
                             });
                         self.profile_menu(name, index, theme, cx, move |more| {

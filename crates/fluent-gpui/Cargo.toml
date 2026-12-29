@@ -6,6 +6,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
+rust-i18n = "4.2.4"
 image = { version = "0.25", default-features = false }
 unicode-segmentation = "1.14.0"
 gpui = { package = "gpui-pre", version = "=0.3.16", default-features = false }

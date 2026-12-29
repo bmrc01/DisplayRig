@@ -152,38 +152,38 @@ pub(crate) enum SystemRevocationStore {
 impl RevocationStore for SystemRevocationStore {
     fn is_revoked(&self) -> Result<bool> {
         match self {
-            Self::Packaged => crate::package::analytics_revoked()
-                .context("Could not read packaged analytics revocation state"),
+            Self::Packaged => crate::package::analytics_revoked().context(tr!("read_revocation")),
             Self::Unpacked => {
                 let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
                 match hkcu.open_subkey(REGISTRY_SUBKEY) {
                     Ok(key) => match key.get_value::<u32, _>(REGISTRY_REVOKED_VALUE) {
                         Ok(value) => Ok(value != 0),
                         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
-                        Err(err) => Err(err).context("Could not read analytics revocation value"),
+                        Err(err) => Err(err).context(tr!("read_revocation_value")),
                     },
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
-                    Err(err) => Err(err).context("Could not open DisplayRig registry key"),
+                    Err(err) => Err(err).context(tr!("registry")),
                 }
             }
             Self::Preview(dir) => dir
                 .join(PREVIEW_REVOKED_FILE)
                 .try_exists()
-                .context("Could not check preview revocation state"),
+                .context(tr!("preview_revocation")),
         }
     }
 
     fn set_revoked(&self, revoked: bool) -> Result<()> {
         match self {
-            Self::Packaged => crate::package::set_analytics_revoked(revoked)
-                .context("Could not save packaged analytics revocation state"),
+            Self::Packaged => {
+                crate::package::set_analytics_revoked(revoked).context(tr!("save_revocation"))
+            }
             Self::Unpacked => {
                 let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
                 let (key, _) = hkcu
                     .create_subkey(REGISTRY_SUBKEY)
-                    .context("Could not open DisplayRig registry key")?;
+                    .context(tr!("registry"))?;
                 key.set_value(REGISTRY_REVOKED_VALUE, &u32::from(revoked))
-                    .context("Could not save analytics revocation value")?;
+                    .context(tr!("save_revocation_value"))?;
                 Ok(())
             }
             Self::Preview(dir) => {
@@ -202,13 +202,12 @@ impl RevocationStore for SystemRevocationStore {
                             if let Err(err) = std::fs::remove_file(&path)
                                 && err.kind() != std::io::ErrorKind::NotFound
                             {
-                                return Err(err)
-                                    .context("Could not clear preview revocation state");
+                                return Err(err).context(tr!("clear_revocation"));
                             }
                         }
                         Ok(false) => {}
                         Err(err) => {
-                            return Err(err).context("Could not check preview revocation state");
+                            return Err(err).context(tr!("preview_revocation"));
                         }
                     }
                 }
@@ -250,9 +249,7 @@ pub(crate) fn save_choice(dir: &Path, choice: &Choice) -> Result<()> {
 }
 
 pub(crate) fn write_json_atomic(path: &Path, value: &impl Serialize, sync: bool) -> Result<()> {
-    let dir = path
-        .parent()
-        .context("Missing parent directory for JSON file")?;
+    let dir = path.parent().context(tr!("json_parent"))?;
     std::fs::create_dir_all(dir)?;
     let write_once = || -> std::result::Result<(), std::io::Error> {
         let mut file = tempfile::NamedTempFile::new_in(dir)?;

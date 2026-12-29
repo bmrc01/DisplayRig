@@ -11,7 +11,7 @@ impl DisplayPanel {
         cx: &mut Context<Self>,
     ) {
         self.work(
-            "Updating profiles…",
+            tr!("updating_profiles"),
             move || {
                 let mut profiles = Profiles::load()?;
                 let message = change(&mut profiles)?;
@@ -44,11 +44,11 @@ impl DisplayPanel {
                 files: true,
                 directories: false,
                 multiple: false,
-                prompt: Some("Import layouts".into()),
+                prompt: Some(tr!("import_layouts").into()),
             });
             Box::pin(async move { Ok(paths.await??.and_then(|mut paths| paths.pop())) })
         } else {
-            let path = cx.prompt_for_new_path(&directory, Some("DisplayRig layouts.json"));
+            let path = cx.prompt_for_new_path(&directory, Some(tr!("layouts_file")));
             Box::pin(async move { path.await? })
         };
         cx.spawn(async move |panel, cx| {
@@ -57,23 +57,23 @@ impl DisplayPanel {
                 match result {
                     Ok(None) => return,
                     Err(error) => panel.report_error(error),
-                    Ok(Some(_)) if panel.busy || panel.switching => panel.report_error(
-                        anyhow::anyhow!("Wait for the current operation to finish and try again."),
-                    ),
+                    Ok(Some(_)) if panel.busy || panel.switching => {
+                        panel.report_error(anyhow::anyhow!(tr!("wait")))
+                    }
                     Ok(Some(path)) if import => panel.change_profiles(
                         move |profiles| {
                             let count = profiles.import(&path)?;
                             Ok(if count == 1 {
-                                "Imported one layout.".into()
+                                tr!("imported_one").into()
                             } else {
-                                format!("Imported {count} layouts.")
+                                tr!("imported_count", count = count)
                             })
                         },
                         Some("profiles_imported"),
                         cx,
                     ),
                     Ok(Some(path)) => panel.work(
-                        "Exporting layouts…",
+                        tr!("exporting"),
                         move || Profiles::load()?.export(&path),
                         |panel, _, _| {
                             let count = panel.profiles.as_ref().map_or(0, |p| p.entries.len());
@@ -81,7 +81,7 @@ impl DisplayPanel {
                                 "profiles_exported",
                                 [("profile_count", count.into())],
                             );
-                            panel.status = "Layouts exported.".into()
+                            panel.status = tr!("exported").into()
                         },
                         cx,
                     ),
@@ -112,18 +112,18 @@ impl DisplayPanel {
             }
         };
         let items = [
-            command(0, "Edit", '\u{e70f}', true),
-            command(1, "Duplicate", '\u{e8c8}', true),
+            command(0, tr!("edit"), '\u{e70f}', true),
+            command(1, tr!("duplicate"), '\u{e8c8}', true),
             Item::Separator,
-            command(2, "Move up", '\u{e74a}', index > 0),
-            command(3, "Move down", '\u{e74b}', index + 1 < len),
+            command(2, tr!("move_up"), '\u{e74a}', index > 0),
+            command(3, tr!("move_down"), '\u{e74b}', index + 1 < len),
             Item::Separator,
-            command(4, "Delete…", '\u{e74d}', true),
+            command(4, tr!("delete_menu"), '\u{e74d}', true),
         ];
         let owner = cx.entity().downgrade();
         let name = name.to_owned();
         let id = ElementId::from(name.clone());
-        let label = format!("More options for {name}");
+        let label = tr!("options_for", name = name);
         let button = fluent_gpui::Button::new((id.clone(), "more"), "")
             .theme(theme.button_theme())
             .variant(fluent_gpui::ButtonVariant::Subtle)
@@ -134,13 +134,15 @@ impl DisplayPanel {
                     .px_0()
                     .aria_label(label)
                     .tooltip(move |_, cx| {
-                        cx.new(|_| fluent_gpui::FluentTooltip::new("More options", theme.light))
-                            .into()
+                        cx.new(|_| {
+                            fluent_gpui::FluentTooltip::new(tr!("more_options"), theme.light)
+                        })
+                        .into()
                     })
             });
         MenuFlyout::new(
             (id, "profile-menu"),
-            format!("Actions for {name}"),
+            tr!("actions_for", name = name),
             items,
             move |action, _, cx| {
                 let name = name.clone();
@@ -155,10 +157,10 @@ impl DisplayPanel {
                                 let layout = p
                                     .entries
                                     .get(&name)
-                                    .ok_or_else(|| anyhow::anyhow!("Profile not found."))?
+                                    .ok_or_else(|| anyhow::anyhow!(tr!("missing_profile")))?
                                     .clone();
                                 p.add_copy(&name, layout)?;
-                                Ok("Profile duplicated without a shortcut.".into())
+                                Ok(tr!("duplicated").into())
                             },
                             None,
                             cx,
@@ -206,18 +208,16 @@ impl DisplayPanel {
     ) -> Option<ContentDialog> {
         let (title, body, label) = if let Some(name) = &self.delete_profile {
             (
-                "Delete profile?",
-                format!(
-                    "“{name}” and its shortcut will be removed. Your current display layout will stay in use."
-                ),
-                "Delete",
+                tr!("delete_prompt"),
+                tr!("delete_detail", name = name),
+                tr!("delete"),
             )
         } else {
             self.discard_editor.as_ref()?;
             (
-                "Discard changes?",
-                "Your unsaved profile changes will be lost.".into(),
-                "Discard",
+                tr!("discard_prompt"),
+                tr!("discard_detail").into(),
+                tr!("discard"),
             )
         };
         let owner = cx.entity().downgrade();
@@ -235,7 +235,7 @@ impl DisplayPanel {
                                 panel.change_profiles(
                                     move |p| {
                                         p.delete(&name)?;
-                                        Ok("Profile deleted.".into())
+                                        Ok(tr!("deleted").into())
                                     },
                                     Some("profile_deleted"),
                                     cx,
@@ -260,7 +260,7 @@ impl DisplayPanel {
                     });
                 },
             )
-            .labels(label, "Cancel")
+            .labels(label, tr!("cancel"))
             .default_button(DialogAction::Close)
             .button_theme(theme.button_theme())
             .light_theme(theme.light),

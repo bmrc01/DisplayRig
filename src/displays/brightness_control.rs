@@ -47,10 +47,10 @@ impl PhysicalMonitor {
         // SAFETY: The monitor handle is live and the output pointers are writable.
         BOOL(unsafe { GetMonitorBrightness(self.0, &mut min, &mut current, &mut max) })
             .ok()
-            .context("Could not read monitor brightness")?;
+            .context(tr!("read_monitor"))?;
         ensure!(
             min < max && (min..=max).contains(&current),
-            "Invalid monitor brightness range."
+            tr!("invalid_range")
         );
         Ok((min, current, max))
     }
@@ -106,11 +106,11 @@ impl BrightnessControl {
                 // SAFETY: The monitor handle is live and the value is in the reported range.
                 BOOL(unsafe { SetMonitorBrightness(monitor.0, raw) })
                     .ok()
-                    .context("Could not set monitor brightness")?;
+                    .context(tr!("set_monitor"))?;
                 Ok(percentage(*min, raw, *max))
             }
             Backend::Compatible(device) => {
-                device.set(level).context("Could not set brightness")?;
+                device.set(level).context(tr!("set_brightness"))?;
                 Ok(level)
             }
         }
@@ -127,9 +127,9 @@ impl BrightnessControl {
                 let (min, current, max) = monitor.read()?;
                 percentage(min, current, max)
             }
-            Backend::Compatible(device) => device.get().context("Could not read brightness")?,
+            Backend::Compatible(device) => device.get().context(tr!("read_brightness"))?,
         };
-        ensure!(level <= 100, "Invalid brightness value.");
+        ensure!(level <= 100, tr!("invalid_brightness"));
         Ok(level)
     }
 }
@@ -154,7 +154,7 @@ fn open_physical_monitor(
 ) -> Result<PhysicalMonitor> {
     ensure!(
         path.targetInfo.outputTechnology != DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL,
-        "The display is an internal panel"
+        tr!("internal")
     );
     let mut name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
         header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
@@ -167,7 +167,7 @@ fn open_physical_monitor(
     };
     // SAFETY: The header is first in the writable device-name packet.
     super::check(unsafe { DisplayConfigGetDeviceInfo(std::ptr::from_mut(&mut name).cast()) })
-        .context("Windows could not resolve the active display source name")?;
+        .context(tr!("source_name"))?;
     // SAFETY: The origin comes from the source's current desktop mode.
     let monitor = unsafe {
         MonitorFromPoint(
@@ -183,11 +183,11 @@ fn open_physical_monitor(
     // SAFETY: cbSize tells Windows that the writable buffer is a MONITORINFOEXW.
     ensure!(
         unsafe { GetMonitorInfoW(monitor, std::ptr::from_mut(&mut info).cast()) }.as_bool(),
-        "Windows could not find the screen at the active desktop coordinates"
+        tr!("screen_missing")
     );
     ensure!(
         info.szDevice == name.viewGdiDeviceName,
-        "The screen at the active desktop coordinates belongs to a different display source"
+        tr!("different_source")
     );
     // A display source may retain inactive monitor interfaces ahead of the
     // active interface. Search the source by exact device ID, not by list slot.
@@ -227,20 +227,15 @@ fn open_physical_monitor(
     }
     ensure!(
         matching_active == 1 && other_active == 0,
-        "The display source does not identify exactly one active interface matching the selected monitor"
+        tr!("ambiguous_source")
     );
     let mut count = 0;
     let mut physical = [PHYSICAL_MONITOR::default()];
     // SAFETY: There must be exactly one physical monitor for this verified source.
     unsafe {
-        GetNumberOfPhysicalMonitorsFromHMONITOR(monitor, &mut count)
-            .context("Windows could not count DDC/CI monitors on the selected screen")?;
-        ensure!(
-            count == 1,
-            "Windows returned {count} DDC/CI monitors for the selected screen; expected exactly one"
-        );
-        GetPhysicalMonitorsFromHMONITOR(monitor, &mut physical)
-            .context("Windows could not open a DDC/CI handle for the selected monitor")?;
+        GetNumberOfPhysicalMonitorsFromHMONITOR(monitor, &mut count).context(tr!("count_ddc"))?;
+        ensure!(count == 1, tr!("ddc_count", count = count));
+        GetPhysicalMonitorsFromHMONITOR(monitor, &mut physical).context(tr!("open_ddc"))?;
     }
     let monitor = PhysicalMonitor(physical[0].hPhysicalMonitor);
     Ok(monitor)
@@ -297,23 +292,17 @@ impl PowerControl {
     fn open_active(id: &str) -> Result<PhysicalMonitor> {
         // Re-resolve the exact Windows monitor device ID immediately before
         // writing, without relying on an advertised capability or cached state.
-        let topology = super::enumerate(QDC_ALL_PATHS)
-            .context("Could not revalidate the monitor before power off")?;
+        let topology = super::enumerate(QDC_ALL_PATHS).context(tr!("verify_power"))?;
         let (display, paths) = topology
             .displays
             .get(&id.to_ascii_lowercase())
-            .context("The monitor is no longer connected")?;
-        ensure!(display.active, "The monitor is no longer active");
+            .context(tr!("monitor_gone"))?;
+        ensure!(display.active, tr!("inactive"));
         let mut paths = paths
             .iter()
             .filter(|path| path.flags & super::PATH_ACTIVE != 0);
-        let path = paths
-            .next()
-            .context("The monitor no longer has an active display path")?;
-        ensure!(
-            paths.next().is_none(),
-            "The monitor has ambiguous active display paths"
-        );
+        let path = paths.next().context(tr!("no_path"))?;
+        ensure!(paths.next().is_none(), tr!("ambiguous_path"));
         ensure!(
             topology
                 .active_paths
@@ -329,14 +318,10 @@ impl PowerControl {
                     .filter(|(source, _)| *source == super::source(path))
                     .count()
                     == 1,
-            "The monitor no longer has a unique active display path"
+            tr!("no_unique_path")
         );
-        let mode = display
-            .settings
-            .mode
-            .context("The monitor no longer has an active desktop mode")?;
-        open_physical_monitor(path, mode, &display.id)
-            .context("Could not reopen the verified monitor")
+        let mode = display.settings.mode.context(tr!("no_desktop"))?;
+        open_physical_monitor(path, mode, &display.id).context(tr!("reopen_monitor"))
     }
 
     pub(crate) fn off_active(id: &str) -> Result<()> {
@@ -347,7 +332,7 @@ impl PowerControl {
         // SAFETY: The fresh physical handle was mapped to this exact active target.
         BOOL(unsafe { SetVCPFeature(monitor.0, 0xd6, 5) })
             .ok()
-            .context("Monitor rejected power off")
+            .context(tr!("power_rejected"))
     }
 }
 

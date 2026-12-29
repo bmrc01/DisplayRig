@@ -169,10 +169,7 @@ struct DisplayPaths {
 
 impl DisplayPaths {
     fn active_layout(&self) -> Result<Layout> {
-        ensure!(
-            !self.unidentified_active,
-            "Windows could not identify every active display."
-        );
+        ensure!(!self.unidentified_active, tr!("identify_error"));
         Ok(self
             .displays
             .values()
@@ -203,7 +200,7 @@ pub(crate) fn profile_state() -> Result<ProfileState> {
 
 pub(crate) fn current_layout() -> Result<Layout> {
     let layout = enumerate(QDC_ONLY_ACTIVE_PATHS)?.active_layout()?;
-    ensure!(!layout.is_empty(), "Windows reported no active displays.");
+    ensure!(!layout.is_empty(), tr!("windows_no_active"));
     Ok(layout)
 }
 

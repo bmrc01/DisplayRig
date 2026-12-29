@@ -1,5 +1,7 @@
 //! Fluent-inspired controls for GPUI.
 
+rust_i18n::i18n!("locales", fallback = "en");
+
 mod controls;
 mod generated;
 mod material;

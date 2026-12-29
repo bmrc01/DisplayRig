@@ -18,7 +18,7 @@ pub(super) fn button(theme: NavigationTheme, action: Option<Action>, height: f32
         .state_icon(|state, color| PaneIcon { state, color }.into_any_element())
         .customize(move |el| {
             use crate::generated::title_bar as metrics;
-            el.aria_label("Toggle navigation pane")
+            el.aria_label(rust_i18n::t!("toggle_navigation_pane").into_owned())
                 .m(px(metrics::PANE_MARGIN))
                 .w(px(metrics::PANE_WIDTH))
                 .h(px(height - 2. * metrics::PANE_MARGIN))

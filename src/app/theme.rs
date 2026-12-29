@@ -40,13 +40,13 @@ pub(crate) enum ThemeChoice {
 }
 
 impl ThemeChoice {
-    pub(super) const ALL: [Self; 3] = [Self::Light, Self::Dark, Self::System];
+    pub(super) const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Light => "Light",
-            Self::Dark => "Dark",
-            Self::System => "Use system setting",
+            Self::Light => tr!("light"),
+            Self::Dark => tr!("dark"),
+            Self::System => tr!("system"),
         }
     }
 
@@ -68,7 +68,7 @@ impl ThemeChoice {
             file.persist(dir.join("theme.json"))?;
             Ok(())
         };
-        result().context("Could not save the theme preference")
+        result().context(tr!("save_theme"))
     }
 }
 
@@ -317,7 +317,7 @@ pub(crate) fn in_use_badge(theme: Theme, font_size: f32) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.accent)
         .child(icon(ICON_CHECK, font_size.min(14.)))
-        .child("In use")
+        .child(tr!("in_use"))
 }
 
 pub(crate) fn page_title(title: &str) -> Div {

@@ -47,14 +47,14 @@ impl Chord {
     fn validate(self) -> Result<()> {
         ensure!(
             self.modifiers != 0 && self.modifiers & !(DEFAULT_MODIFIERS | MOD_WIN.0) == 0,
-            "Hold Windows, Ctrl, Alt, or Shift and press another key."
+            tr!("hold_modifier")
         );
         ensure!(
             matches!(self.key,
                 0x08 | 0x09 | 0x0d | 0x1b | 0x20..=0x28 | 0x2d..=0x2e |
                 0x30..=0x39 | 0x41..=0x5a | 0x60..=0x6f | 0x70..=0x7a |
                 0x7c..=0x87 | 0xba..=0xc0 | 0xdb..=0xdf | 0xe2),
-            "This key is unavailable for shortcuts. Choose another key."
+            tr!("invalid_key")
         );
         Ok(())
     }
@@ -70,10 +70,10 @@ impl Chord {
     pub(crate) fn key_labels(self) -> impl Iterator<Item = String> {
         let key = (self.key != 0).then(|| self.key_label());
         [
-            (MOD_WIN, "Win"),
-            (MOD_CONTROL, "Ctrl"),
-            (MOD_ALT, "Alt"),
-            (MOD_SHIFT, "Shift"),
+            (MOD_WIN, tr!("key_win")),
+            (MOD_CONTROL, tr!("key_ctrl")),
+            (MOD_ALT, tr!("key_alt")),
+            (MOD_SHIFT, tr!("key_shift")),
         ]
         .into_iter()
         .filter(move |(modifier, _)| self.modifiers & modifier.0 != 0)
@@ -88,8 +88,8 @@ impl Chord {
             0x27 => "→",
             0x28 => "↓",
             0x30..=0x39 | 0x41..=0x5a => return (self.key as u8 as char).to_string(),
-            0x60..=0x69 => return format!("Numpad {}", self.key - 0x60),
-            0x70..=0x87 => return format!("F{}", self.key - 0x6f),
+            0x60..=0x69 => return tr!("numpad", number = self.key - 0x60),
+            0x70..=0x87 => return tr!("key_function", number = self.key - 0x6f),
             key => {
                 let mut name = [0; 64];
                 // SAFETY: The key is a value and the output buffer is valid for the call.
@@ -101,7 +101,7 @@ impl Chord {
                 if length > 0 {
                     return String::from_utf16_lossy(&name[..length as usize]);
                 }
-                return format!("Key {key:#x}");
+                return tr!("key_code", key = format!("{key:#x}"));
             }
         }
         .to_owned()
@@ -125,9 +125,9 @@ pub(crate) enum Action {
 impl Action {
     pub fn label(&self) -> &str {
         match self {
-            Self::Decrease => "Decrease brightness",
-            Self::Increase => "Increase brightness",
-            Self::ProfilePicker => "Open profile picker",
+            Self::Decrease => tr!("decrease"),
+            Self::Increase => tr!("increase"),
+            Self::ProfilePicker => tr!("open_picker"),
             Self::Profile(name) => name,
         }
     }
@@ -195,7 +195,7 @@ impl ShortcutSettings {
             .bindings()
             .find(|(other, existing)| other != action && *existing == chord)
         {
-            anyhow::bail!("{chord} is already assigned to {}.", other.label());
+            anyhow::bail!(tr!("conflict", chord = chord, action = other.label()));
         }
         Ok(())
     }

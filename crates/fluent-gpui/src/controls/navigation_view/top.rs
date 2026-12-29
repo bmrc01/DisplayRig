@@ -558,7 +558,7 @@ impl<Id: Clone + Eq + 'static> TopNavigation<Id> {
                             div()
                                 .id("top-overflow")
                                 .role(Role::Button)
-                                .aria_label("More navigation items")
+                                .aria_label(rust_i18n::t!("more_navigation_items").into_owned())
                                 .relative()
                                 .w(px(TOP_OVERFLOW_BUTTON_WIDTH))
                                 .h(px(40.))

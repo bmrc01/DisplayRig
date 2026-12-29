@@ -37,45 +37,50 @@ impl DisplayPanel {
         scales.extend(settings.scale_percent);
         scales.sort_unstable();
         scales.dedup();
-        let scaling = std::iter::once(("Leave unchanged".into(), Change::Scale(None)))
-            .chain(
-                scales
-                    .into_iter()
-                    .map(|percent| (format!("{percent}%"), Change::Scale(Some(percent)))),
-            )
+        let scaling = std::iter::once((tr!("unchanged").into(), Change::Scale(None)))
+            .chain(scales.into_iter().map(|percent| {
+                (
+                    tr!("percentage", value = percent),
+                    Change::Scale(Some(percent)),
+                )
+            }))
             .collect();
         let mut controls = vec![
             (
                 "\u{e7ad}",
-                "Orientation",
+                tr!("orientation"),
                 settings
                     .orientation
-                    .map_or("Windows default", Orientation::label)
+                    .map_or(tr!("windows_default"), Orientation::label)
                     .into(),
                 orientation,
             ),
             (
                 ICON_DISPLAY,
-                "Resolution",
+                tr!("resolution"),
                 settings
                     .resolution()
-                    .map_or("Windows default".into(), |(w, h)| format!("{w} × {h}")),
+                    .map_or(tr!("windows_default").into(), |(w, h)| {
+                        tr!("dimensions", width = w, height = h)
+                    }),
                 resolution,
             ),
             (
                 "\u{e8a3}",
-                "Scale",
+                tr!("scale"),
                 settings
                     .scale_percent
-                    .map_or("Leave unchanged".into(), |percent| format!("{percent}%")),
+                    .map_or(tr!("unchanged").into(), |percent| {
+                        tr!("percentage", value = percent)
+                    }),
                 scaling,
             ),
             (
                 "\u{e823}",
-                "Refresh rate",
+                tr!("refresh_rate"),
                 settings
                     .refresh_rate
-                    .map_or("Windows default".into(), rate_label),
+                    .map_or(tr!("windows_default").into(), rate_label),
                 refresh,
             ),
         ];
@@ -93,18 +98,18 @@ impl DisplayPanel {
                 })
         {
             let choices = [
-                ("Leave unchanged", None),
-                ("On", Some(true)),
-                ("Off", Some(false)),
+                (tr!("unchanged"), None),
+                (tr!("on"), Some(true)),
+                (tr!("off"), Some(false)),
             ];
             let value = match settings.hdr_enabled {
-                None => "Leave unchanged",
-                Some(true) => "On",
-                Some(false) => "Off",
+                None => tr!("unchanged"),
+                Some(true) => tr!("on"),
+                Some(false) => tr!("off"),
             };
             controls.push((
                 ICON_HDR,
-                "HDR",
+                tr!("hdr"),
                 value.into(),
                 choices
                     .into_iter()
@@ -171,7 +176,7 @@ fn mode_options(
                 (w, h)
             };
             (
-                format!("{} × {}", shown.0, shown.1),
+                tr!("dimensions", width = shown.0, height = shown.1),
                 Change::Resolution(w, h),
             )
         })
@@ -191,7 +196,7 @@ fn mode_options(
     }
     candidates.sort_by(|a, b| b.0.hz().total_cmp(&a.0.hz()).then_with(|| a.1.cmp(&b.1)));
     let mut shown = BTreeSet::new();
-    let mut refresh = vec![("Windows default".into(), Change::Refresh(None))];
+    let mut refresh = vec![(tr!("windows_default").into(), Change::Refresh(None))];
     for (rate, nominal) in &candidates {
         if *nominal
             && candidates
@@ -210,8 +215,8 @@ fn mode_options(
 
 fn rate_label(rate: RefreshRate) -> String {
     if rate.hz().fract() == 0. {
-        format!("{:.0} Hz", rate.hz())
+        tr!("frequency", rate = format!("{:.0}", rate.hz()))
     } else {
-        format!("{:.3} Hz", rate.hz())
+        tr!("frequency", rate = crate::i18n::decimal(rate.hz()))
     }
 }

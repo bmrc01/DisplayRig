@@ -30,7 +30,7 @@ impl ScrollViewer {
             scroll: None,
             height: None,
             light: false,
-            label: "Scrollable content".into(),
+            label: rust_i18n::t!("scrollable_content").into_owned().into(),
         }
     }
 

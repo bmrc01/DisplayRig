@@ -80,7 +80,11 @@ impl ContentDialog {
             id: id.into(),
             title: title.into(),
             content: content.into_any_element(),
-            labels: ["OK".into(), "".into(), "Cancel".into()],
+            labels: [
+                rust_i18n::t!("ok").into_owned().into(),
+                "".into(),
+                rust_i18n::t!("cancel").into_owned().into(),
+            ],
             default: None,
             primary_enabled: true,
             auto_close_primary: true,

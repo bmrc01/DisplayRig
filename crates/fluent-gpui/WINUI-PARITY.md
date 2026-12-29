@@ -8,6 +8,14 @@ The Home has its own Fluent GPUI brand and hero illustration. The upstream resou
 
 The category pages use the pinned Gallery's card metadata and thumbnails, ordered by title. Their title stays fixed over a vertically scrolling card grid. The Fluent GPUI-specific samples remain available under their own titles. The Materials page can apply Desktop Acrylic to the whole window on supported Windows versions; it does not claim that inline overlays use the system backdrop.
 
+## Control translations
+
+Run `tools/test-winui-locales.ps1` to compare English and Brazilian Portuguese labels against the pinned WinUI sources. The check reads the TitleBar, NavigationView and InfoBar RESW files. For native controls, it checks the IDs in [localizedResource.h](https://github.com/microsoft/microsoft-ui-xaml/blob/68e78f2212bfde7eea23c3b069b57ab6d3805852/dxaml/xcp/inc/localizedResource.h) and the corresponding text recorded from the en-US and pt-BR Microsoft.ui.xaml.dll.mui files in Windows App Runtime 2.7.2.0. Recheck the native strings when updating the runtime reference.
+
+The [InfoBar announcement](https://github.com/microsoft/microsoft-ui-xaml/blob/68e78f2212bfde7eea23c3b069b57ab6d3805852/controls/dev/InfoBar/InfoBar.cpp#L193-L197) uses the icon name followed by the title and message. The navigation pane button names describe the action available in the current state.
+
+Fluent GPUI supplies its own labels for the child navigation group, its expand and collapse buttons, scrollable content, the default combo box prompt, the two default dialog actions and the native menu window titles. These ten strings have no matching default in the checked WinUI resources.
+
 ## Source organization
 
 Handwritten controls follow WinUI family names under `src/controls/`; single-file families may use either `family.rs` or `family/mod.rs`. CheckBox, ProgressBar, ScrollViewer, TextBox and ToolTip now use family directories. This follows the pinned source's dedicated `controls/dev/ProgressBar` and `controls/dev/NavigationView` families and shared templates in `controls/dev/CommonStyles` (including CheckBox, ScrollViewer, TextBox and ToolTip). Keep the crate-root re-exports in `src/lib.rs` stable for consumers. Handwritten implementations stay under `controls/`; exporter outputs stay under `generated/`. CommunityToolkit Settings controls have separate upstream provenance, pin and license; a future Toolkit-named handwritten/generated submodule migration is still pending and must preserve the public re-exports.

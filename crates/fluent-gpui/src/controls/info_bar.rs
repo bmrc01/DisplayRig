@@ -105,17 +105,17 @@ impl RenderOnce for InfoBar {
             self.system_accent.unwrap_or_else(|| rgb(0x0078d4)),
         );
         let (index, name, fallback) = match self.severity {
-            InfoSeverity::Informational => (0, "Information", "i"),
-            InfoSeverity::Success => (1, "Success", "✓"),
-            InfoSeverity::Warning => (2, "Warning", "!"),
-            InfoSeverity::Error => (3, "Error", "×"),
+            InfoSeverity::Informational => (0, rust_i18n::t!("information").into_owned(), "i"),
+            InfoSeverity::Success => (1, rust_i18n::t!("success").into_owned(), "✓"),
+            InfoSeverity::Warning => (2, rust_i18n::t!("warning").into_owned(), "!"),
+            InfoSeverity::Error => (3, rust_i18n::t!("error").into_owned(), "×"),
         };
-        let label = match (self.title.is_empty(), self.message.is_empty()) {
-            (true, true) => name.to_owned(),
-            (true, false) => format!("{name}: {}", self.message),
-            (false, true) => format!("{name}: {}", self.title),
-            _ => format!("{name}: {}. {}", self.title, self.message),
-        };
+        // WinUI InfoBarOpenedNotification announces the icon, title and message in order.
+        let label = [name.as_str(), self.title.as_ref(), self.message.as_ref()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
         let ink = paint[index];
         const LINE_HEIGHT: f32 = 20.;
         let background = on_surface(
@@ -213,7 +213,13 @@ impl RenderOnce for InfoBar {
                     crate::Button::new("close-info-bar", "")
                         .variant(crate::ButtonVariant::Subtle)
                         .theme(theme)
-                        .customize(|e| e.w(px(38.)).h(px(38.)).p_0().mt(px(4.)).aria_label("Close"))
+                        .customize(|e| {
+                            e.w(px(38.))
+                                .h(px(38.))
+                                .p_0()
+                                .mt(px(4.))
+                                .aria_label(rust_i18n::t!("close").into_owned())
+                        })
                         .icon(
                             div()
                                 .font(font("Segoe Fluent Icons"))

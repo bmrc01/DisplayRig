@@ -32,7 +32,7 @@ pub(crate) async fn update(desired: Option<bool>) -> Result<bool> {
         }
         Some(true) if !startup_state_enabled(state) => bail!("{}", enable_failure(state)),
         Some(false) if state == StartupTaskState::EnabledByPolicy => {
-            bail!("Windows policy requires DisplayRig to start at sign-in.")
+            bail!(tr!("policy_required"))
         }
         Some(false) if state == StartupTaskState::Enabled => {
             task.Disable()?;
@@ -52,12 +52,12 @@ fn startup_state_enabled(state: StartupTaskState) -> bool {
 fn enable_failure(state: StartupTaskState) -> &'static str {
     match state {
         StartupTaskState::DisabledByUser => {
-            "Enable DisplayRig in Windows Settings > Apps > Startup."
+            tr!("enable_startup")
         }
         StartupTaskState::DisabledByPolicy => {
-            "Windows policy prevents DisplayRig from starting at sign-in."
+            tr!("policy_block")
         }
-        _ => "Windows did not enable startup for DisplayRig.",
+        _ => tr!("startup_failed"),
     }
 }
 
@@ -89,10 +89,7 @@ pub(crate) fn set_unpacked_enabled(enabled: bool) -> Result<()> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
     if enabled {
         let command = command()?;
-        ensure!(
-            command.encode_wide().count() <= 260,
-            "The DisplayRig executable path is too long for Windows startup."
-        );
+        ensure!(command.encode_wide().count() <= 260, tr!("path_long"));
         let (key, _) = user.create_subkey_with_flags(RUN_KEY, KEY_SET_VALUE)?;
         key.set_value(VALUE_NAME, &command)?;
     } else if let Some(key) =

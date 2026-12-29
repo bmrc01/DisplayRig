@@ -22,8 +22,8 @@ pub(in crate::app) fn micro_keycap(label: impl Into<String>, theme: Theme) -> Di
         .line_height(px(14.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(match label.as_str() {
-            "Win" => div().child(windows_key_mark(10., theme.text)),
-            "Shift" => div().text_size(px(13.)).child("⇧"),
+            key if key == tr!("key_win") => div().child(windows_key_mark(10., theme.text)),
+            key if key == tr!("key_shift") => div().text_size(px(13.)).child("⇧"),
             _ => div().child(label),
         })
 }
@@ -68,7 +68,7 @@ pub(in crate::app) fn shortcut_keycap(
         .line_height(px(if large { 24. } else { 16. }))
         .font_weight(FontWeight::SEMIBOLD)
         .child(match label.as_str() {
-            "Win" => div().child(windows_key_mark(
+            key if key == tr!("key_win") => div().child(windows_key_mark(
                 if large { 18. } else { 12. },
                 if invalid {
                     theme.error
@@ -78,7 +78,7 @@ pub(in crate::app) fn shortcut_keycap(
                     theme.on_accent
                 },
             )),
-            "Shift" => div()
+            key if key == tr!("key_shift") => div()
                 .text_size(px(if large { 24. } else { 16. }))
                 .child("⇧"),
             _ => div().child(label),
@@ -102,7 +102,7 @@ fn windows_key_mark(side: f32, color: gpui::Rgba) -> gpui::Stateful<Div> {
         .gap(gap)
         .id("windows-key-mark")
         .role(Role::Image)
-        .aria_label("Windows")
+        .aria_label(tr!("key_windows"))
         .child(row())
         .child(row())
 }

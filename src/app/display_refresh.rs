@@ -87,7 +87,7 @@ impl DisplayPanel {
         power_only: bool,
     ) {
         if self.refresh_in_flight
-            || (show_busy && !self.begin_work("Reading displays.", cx))
+            || (show_busy && !self.begin_work(tr!("reading_displays"), cx))
             || (!show_busy && self.busy)
         {
             return;
@@ -156,7 +156,7 @@ impl DisplayPanel {
                             panel.status.clear();
                         }
                     } else {
-                        panel.status = "Checking monitor power controls.".into();
+                        panel.status = tr!("checking_power").into();
                     }
                     cx.notify();
                     panel.start_pending_work(cx);
@@ -170,7 +170,7 @@ impl DisplayPanel {
                         if show_busy {
                             panel.busy = false;
                         }
-                        panel.report_error(anyhow::anyhow!("The display scan worker stopped."));
+                        panel.report_error(anyhow::anyhow!(tr!("scan_stopped")));
                         cx.notify();
                         panel.start_pending_work(cx);
                     });

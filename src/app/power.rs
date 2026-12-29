@@ -46,7 +46,7 @@ impl DisplayPanel {
         let all_displays = target.is_none();
         let display_count = selected.len();
         self.work(
-            "Turning off monitors.",
+            tr!("powering_off"),
             move || Ok(power_failures(selected, |id| PowerControl::off_active(&id))),
             move |panel, (failures, first_failure), _| {
                 crate::analytics::capture(
@@ -67,10 +67,7 @@ impl DisplayPanel {
                         .log_attributes("power_off");
                     attrs.push(("failed_count", failures.len().into()));
                     crate::logs::error_with("Monitor power command failed", attrs);
-                    crate::tray::show_error(&format!(
-                        "Could not send power off to the following monitors:\n\n{}",
-                        failures.join("\n")
-                    ));
+                    crate::tray::show_error(&tr!("power_failed", monitors = failures.join("\n")));
                 }
             },
             cx,

@@ -5,15 +5,12 @@ pub(in crate::app) fn monitor_off_icon() -> gpui::Div {
     icon("\u{ea14}", 16.)
 }
 
-pub(in crate::app) const POWER_WARNING: &str =
-    "The physical power button may be needed to turn it back on.";
-
 pub(in crate::app) fn monitor_off_label(display: &crate::displays::Display, ready: bool) -> String {
     let name = &display.name;
     if ready {
-        format!("Turn off {name}. {POWER_WARNING}")
+        tr!("turn_off", name = name, warning = tr!("power_warning"))
     } else {
-        format!("Turn off {name} is temporarily unavailable")
+        tr!("power_unavailable", name = name)
     }
 }
 

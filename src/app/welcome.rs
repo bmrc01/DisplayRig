@@ -95,7 +95,7 @@ async fn open_window(
                 show,
                 focus: show,
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(fluent_gpui::TitleBar::window_options("DisplayRig")),
+                titlebar: Some(fluent_gpui::TitleBar::window_options(tr!("brand"))),
                 window_background: WINDOW_BACKDROP,
                 is_resizable: false,
                 is_minimizable: false,
@@ -225,33 +225,56 @@ impl Render for Welcome {
         };
         let mut body = div().flex().flex_col().flex_1().gap_3().p_6();
         if onboarding {
-            body = body.child(heading("DisplayRig is in your system tray"))
-                .child(description("Click the DisplayRig icon to adjust brightness. If you don't see it, click the arrow to show hidden icons."))
-                .child(div().flex().justify_center().items_center().h(px(150.)).flex_shrink_0().rounded(px(8.))
-                    .border_1().border_color(theme.stroke).bg(theme.content_layer)
-                    .child(img(TRAY_IMAGE.clone()).w(px(340.)).h(px(140.))));
+            body = body
+                .child(heading(tr!("welcome_title")))
+                .child(description(tr!("welcome_hint")))
+                .child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .items_center()
+                        .h(px(150.))
+                        .flex_shrink_0()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(theme.stroke)
+                        .bg(theme.content_layer)
+                        .child(img(TRAY_IMAGE.clone()).w(px(340.)).h(px(140.))),
+                );
         }
         let mut buttons = div().mt_auto().flex().justify_end().gap_2();
         if ask {
-            body = body.child(heading("Help improve DisplayRig"))
-                .child(description("Share optional usage and crash diagnostics to help improve DisplayRig and fix problems."))
-                .child(description("Sharing is off by default. You can change this anytime in Settings."))
-                .child(div().flex().child(div().id("welcome-privacy").cursor_pointer()
-                    .track_focus(&self.privacy).tab_stop(true).role(gpui::Role::Link)
-                    .focus_visible(|style| style.bg(theme.selection))
-                    .on_key_down(|event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key == "enter" {
-                            cx.stop_propagation();
-                            cx.open_url(crate::analytics::POLICY);
-                        }
-                    })
-                    .text_size(px(14.)).text_color(theme.accent).underline()
-                    .child("Privacy policy").on_click(|_, _, cx| cx.open_url(crate::analytics::POLICY))));
+            body = body
+                .child(heading(tr!("improve")))
+                .child(description(tr!("consent_hint")))
+                .child(description(tr!("consent_default")))
+                .child(
+                    div().flex().child(
+                        div()
+                            .id("welcome-privacy")
+                            .cursor_pointer()
+                            .track_focus(&self.privacy)
+                            .tab_stop(true)
+                            .role(gpui::Role::Link)
+                            .focus_visible(|style| style.bg(theme.selection))
+                            .on_key_down(|event: &KeyDownEvent, _, cx| {
+                                if event.keystroke.key == "enter" {
+                                    cx.stop_propagation();
+                                    cx.open_url(crate::analytics::POLICY);
+                                }
+                            })
+                            .text_size(px(14.))
+                            .text_color(theme.accent)
+                            .underline()
+                            .child(tr!("privacy"))
+                            .on_click(|_, _, cx| cx.open_url(crate::analytics::POLICY)),
+                    ),
+                );
             buttons = buttons
-                .child(action("decline-diagnostics", "No thanks", Some(false)))
-                .child(action("allow-diagnostics", "Allow", Some(true)));
+                .child(action("decline-diagnostics", tr!("decline"), Some(false)))
+                .child(action("allow-diagnostics", tr!("allow"), Some(true)));
         } else {
-            buttons = buttons.child(action("welcome-ok", "OK", None));
+            buttons = buttons.child(action("welcome-ok", tr!("ok"), None));
         }
         div()
             .id("welcome")
@@ -272,7 +295,7 @@ impl Render for Welcome {
             .font_family(BODY_FONT)
             .child(
                 div().h(px(32.)).flex_shrink_0().child(
-                    fluent_gpui::TitleBar::new("DisplayRig")
+                    fluent_gpui::TitleBar::new(tr!("brand"))
                         .theme(theme.navigation_theme())
                         .icon(img(APP_ICON.clone()).size(px(16.)))
                         .custom_caption_glyphs(true),
@@ -310,6 +333,7 @@ pub(super) async fn capture_fixtures(cx: &mut gpui::AsyncApp) {
             handle
                 .update(cx, |_, w, cx| {
                     super::fluent_integration::capture_fixture(w, cx, name, "regular");
+                    super::fluent_integration::capture_portuguese(w, cx, name, "regular");
                     w.remove_window();
                 })
                 .unwrap()

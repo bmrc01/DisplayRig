@@ -203,7 +203,7 @@ fn captions(
     window: &Window,
     glyphs: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    let button = |id: &'static str, label: &'static str, area, glyph: &'static str| {
+    let button = |id: &'static str, label: String, area, glyph: &'static str| {
         let caption_font = Font {
             fallbacks: Some(FontFallbacks::from_fonts(vec!["Segoe MDL2 Assets".into()])),
             ..font("Segoe Fluent Icons")
@@ -237,14 +237,14 @@ fn captions(
             })
     };
     let (max_label, max_icon) = if window.is_maximized() {
-        ("Restore", "\u{e923}")
+        (rust_i18n::t!("restore").into_owned(), "\u{e923}")
     } else {
-        ("Maximize", "\u{e922}")
+        (rust_i18n::t!("maximize").into_owned(), "\u{e922}")
     };
     bar.when(window.is_minimizable(), |bar| {
         bar.child(button(
             "minimize",
-            "Minimize",
+            rust_i18n::t!("minimize").into_owned(),
             WindowControlArea::Min,
             "\u{e921}",
         ))
@@ -259,7 +259,7 @@ fn captions(
     })
     .child(button(
         "close",
-        "Close",
+        rust_i18n::t!("close").into_owned(),
         WindowControlArea::Close,
         "\u{e8bb}",
     ))
