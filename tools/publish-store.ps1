@@ -12,7 +12,10 @@ param(
     [string]$OutName = 'DisplayRig',
     [ValidateSet('Manual', 'Immediate')]
     [string]$PublishMode = 'Manual',
-    [int]$CommitPollTimeoutSeconds = 120,
+    [ValidateRange(1, 3600)]
+    [int]$CommitPollTimeoutSeconds = 600,
+    [ValidateRange(5, 300)]
+    [int]$CommitPollIntervalSeconds = 20,
     [switch]$AllowDropListings,
     [switch]$AllowDropPromotionalImages,
     [switch]$Commit
@@ -128,27 +131,80 @@ try {
 
     Complete-ApplicationSubmission -AppId $ProductId -SubmissionId $submissionId -NoStatus
 
+    $pendingCommitStatuses = @('PendingCommit', 'CommitStarted')
+    $acceptedStatuses = @('PreProcessing', 'Certification', 'PendingPublication', 'Release', 'Publishing', 'Published')
+    $portalUrl = "https://partner.microsoft.com/en-us/dashboard/products/$ProductId/submissions/$submissionId/"
     $deadline = (Get-Date).AddSeconds($CommitPollTimeoutSeconds)
-    $submission = Get-ApplicationSubmission -AppId $ProductId -SubmissionId $submissionId -NoStatus
-    while ($submission.status -in @('PendingCommit', 'CommitStarted') -and (Get-Date) -lt $deadline) {
-        Start-Sleep -Seconds 5
-        $submission = Get-ApplicationSubmission -AppId $ProductId -SubmissionId $submissionId -NoStatus
+    $statusResponse = $null
+    $lastStatus = ''
+    $consecutivePollErrors = 0
+    $maxConsecutivePollErrors = 3
+
+    while ($true) {
+        try {
+            $statusResponse = Get-ApplicationSubmissionStatus -AppId $ProductId -SubmissionId $submissionId -NoStatus
+            $consecutivePollErrors = 0
+        } catch {
+            $consecutivePollErrors++
+            $errMsg = Redact-Secrets $_.Exception.Message
+            if ($consecutivePollErrors -ge $maxConsecutivePollErrors -or (Get-Date) -ge $deadline) {
+                $warnMsg = "Store submission $submissionId was committed, but polling its status failed ($errMsg). Monitor progress at $portalUrl"
+                if ($env:GITHUB_ACTIONS -eq 'true') {
+                    Write-Host "::warning::$warnMsg"
+                } else {
+                    Write-Warning $warnMsg
+                }
+                return
+            }
+            Write-Host "Transient error polling submission $submissionId status ($consecutivePollErrors/$maxConsecutivePollErrors): $errMsg"
+        }
+
+        if ($statusResponse) {
+            if ($statusResponse.status -ne $lastStatus) {
+                Write-Host "Store submission $submissionId status: $($statusResponse.status)"
+                $lastStatus = $statusResponse.status
+            }
+            if ($statusResponse.status -notin $pendingCommitStatuses) {
+                break
+            }
+        }
+
+        $remaining = [int][math]::Ceiling(($deadline - (Get-Date)).TotalSeconds)
+        if ($remaining -le 0) {
+            break
+        }
+        Start-Sleep -Seconds ([math]::Min($CommitPollIntervalSeconds, $remaining))
     }
 
-    $acceptedStatuses = @('PreProcessing', 'Certification', 'Release', 'Publishing', 'Published')
-    if ($acceptedStatuses -notcontains $submission.status) {
+    if (-not $statusResponse -or $statusResponse.status -in $pendingCommitStatuses) {
+        $currentStatus = if ($statusResponse) { $statusResponse.status } else { 'Unknown' }
+        $warnMsg = "Store submission $submissionId was committed and is still in '$currentStatus' after ${CommitPollTimeoutSeconds}s. Partner Center is processing it asynchronously; monitor progress at $portalUrl"
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            Write-Host "::warning::$warnMsg"
+        } else {
+            Write-Warning $warnMsg
+        }
+        return
+    }
+
+    if ($acceptedStatuses -notcontains $statusResponse.status) {
         $detailErrors = @()
-        if ($submission.statusDetails -and $submission.statusDetails.errors) {
-            $detailErrors = @($submission.statusDetails.errors | ForEach-Object { "$($_.code): $(Redact-Secrets $_.details)" })
+        if ($statusResponse.statusDetails -and $statusResponse.statusDetails.errors) {
+            $detailErrors = @($statusResponse.statusDetails.errors | ForEach-Object { "$($_.code): $(Redact-Secrets $_.details)" })
         }
         $suffix = if ($detailErrors.Count -gt 0) { " Errors: $($detailErrors -join ' | ')" } else { '' }
-        throw "Store submission $submissionId did not enter certification (Status='$($submission.status)').$suffix"
+        throw "Store submission $submissionId did not enter certification (Status='$($statusResponse.status)').$suffix"
     }
 
-    $packages = @($submission.applicationPackages | Where-Object fileStatus -ne 'PendingDelete')
-    $pkgSummary = ($packages | ForEach-Object { "$($_.fileName) ($($_.version)/$($_.fileStatus))" }) -join ', '
-    $locales = ($submission.listings.PSObject.Properties.Name | Sort-Object) -join ', '
-    Write-Host "Store submission $submissionId committed: Status=$($submission.status); Locales=[$locales]; Packages=[$pkgSummary]"
+    try {
+        $submission = Get-ApplicationSubmission -AppId $ProductId -SubmissionId $submissionId -NoStatus
+        $packages = @($submission.applicationPackages | Where-Object fileStatus -ne 'PendingDelete')
+        $pkgSummary = ($packages | ForEach-Object { "$($_.fileName) ($($_.version)/$($_.fileStatus))" }) -join ', '
+        $locales = ($submission.listings.PSObject.Properties.Name | Sort-Object) -join ', '
+        Write-Host "Store submission $submissionId committed: Status=$($statusResponse.status); Locales=[$locales]; Packages=[$pkgSummary]"
+    } catch {
+        Write-Host "Store submission $submissionId committed: Status=$($statusResponse.status) ($portalUrl)"
+    }
 } catch {
     throw (Redact-Secrets $_.Exception.Message)
 }
