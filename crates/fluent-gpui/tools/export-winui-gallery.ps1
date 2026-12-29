@@ -33,7 +33,7 @@ foreach ($id in 'BasicInput','Collections','DateAndTime','DialogsAndFlyouts','La
 $lines.Add('')
 $lines.Add('pub fn search_tags(title: &str) -> &[&str] {')
 $lines.Add('    match title {')
-$implemented = 'Button','CheckBox','ComboBox','ContentDialog','Expander','InfoBar','ListView','MenuFlyout','NavigationView','ProgressBar','RadioButton','ScrollViewer','Slider','TextBox','TitleBar','ToggleSwitch','ToolTip'
+$implemented = 'Button','CheckBox','ComboBox','ContentDialog','DropDownButton','Expander','InfoBar','ListView','MenuFlyout','NavigationView','ProgressBar','RadioButton','ScrollViewer','Slider','TextBox','TitleBar','ToggleSwitch','ToolTip'
 foreach ($item in ($data.Groups.Items | Where-Object { $_.Title -in $implemented -and $_.Tags.Count -gt 0 } | Sort-Object Title -Unique)) {
     $tags = ($item.Tags | ForEach-Object { RustString $_ }) -join ', '
     $line = "        $(RustString $item.Title) => &[$tags],"

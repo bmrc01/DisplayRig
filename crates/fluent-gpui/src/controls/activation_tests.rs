@@ -110,3 +110,115 @@ fn keyboard_and_pointer_activate_once_and_respect_disabled_state() {
         (9, CheckState::Unchecked)
     );
 }
+
+struct MenuSample {
+    invoked: Vec<usize>,
+    dropdown_invoked: Vec<usize>,
+}
+
+impl Render for MenuSample {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let on_menu = cx.listener(|sample, id: &usize, _, cx| {
+            sample.invoked.push(*id);
+            cx.notify();
+        });
+        let on_dropdown = cx.listener(|sample, id: &usize, _, cx| {
+            sample.dropdown_invoked.push(*id);
+            cx.notify();
+        });
+        div()
+            .size_full()
+            .p(px(160.))
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            .child(
+                crate::MenuFlyout::new(
+                    "test-menu",
+                    "Options",
+                    [
+                        crate::MenuFlyoutItem::new(10, "First"),
+                        crate::MenuFlyoutItem::Separator,
+                        crate::MenuFlyoutItem::toggle(11, "Toggle", true),
+                        crate::MenuFlyoutItem::new(12, "Disabled").disabled(),
+                        crate::MenuFlyoutItem::radio(13, "Radio", true),
+                        crate::MenuFlyoutItem::sub_menu(
+                            "Profiles",
+                            [
+                                crate::MenuFlyoutItem::radio(14, "Desk", true),
+                                crate::MenuFlyoutItem::radio(15, "Couch", false),
+                            ],
+                        ),
+                    ],
+                    move |id, w, cx| on_menu(&id, w, cx),
+                )
+                .native_acrylic(false),
+            )
+            .child(
+                crate::DropDownButton::new(
+                    "test-dropdown",
+                    "Email",
+                    [
+                        crate::MenuFlyoutItem::new(20, "Send"),
+                        crate::MenuFlyoutItem::new(21, "Reply"),
+                    ],
+                    move |id, w, cx| on_dropdown(&id, w, cx),
+                )
+                .native_acrylic(false),
+            )
+    }
+}
+
+#[test]
+fn menu_flyout_and_dropdown_button_open_navigate_and_invoke_commands() {
+    let mut app = TestAppContext::single();
+    app.update(|cx| cx.set_reduce_motion(true));
+    let (sample, cx) = app.add_window_view(|_, _| MenuSample {
+        invoked: Vec::new(),
+        dropdown_invoked: Vec::new(),
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+
+    // Click the standalone MenuFlyout trigger button, navigate with keyboard, invoke Toggle (11).
+    let menu_btn = point(px(176.), px(176.));
+    cx.simulate_click(menu_btn, Modifiers::none());
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    press(cx, "down");
+    press(cx, "down");
+    press(cx, "enter");
+    assert_eq!(sample.read_with(cx, |s, _| s.invoked.clone()), vec![11]);
+
+    // Click the DropDownButton, navigate down to Reply (21), and invoke.
+    let dropdown_btn = point(px(176.), px(232.));
+    cx.simulate_click(dropdown_btn, Modifiers::none());
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    press(cx, "down");
+    press(cx, "down");
+    press(cx, "enter");
+    assert_eq!(
+        sample.read_with(cx, |s, _| s.dropdown_invoked.clone()),
+        vec![21]
+    );
+
+    // Reopen DropDownButton and dismiss with Escape without invoking.
+    cx.simulate_click(dropdown_btn, Modifiers::none());
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    press(cx, "escape");
+    assert_eq!(
+        sample.read_with(cx, |s, _| s.dropdown_invoked.clone()),
+        vec![21]
+    );
+
+    // Reopen MenuFlyout, navigate to cascading "Profiles" submenu, enter with Right,
+    // step down to "Couch" (15), back out with Left, re-enter with Enter, and invoke 15.
+    cx.simulate_click(menu_btn, Modifiers::none());
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    press(cx, "end"); // "Profiles" submenu
+    press(cx, "right"); // opens submenu on "Desk" (14)
+    press(cx, "down"); // moves to "Couch" (15)
+    press(cx, "left"); // closes submenu, stays on "Profiles"
+    press(cx, "enter"); // reopens submenu on "Desk" (14)
+    press(cx, "down"); // moves to "Couch" (15)
+    press(cx, "enter"); // invokes 15 and closes cascade
+    assert_eq!(sample.read_with(cx, |s, _| s.invoked.clone()), vec![11, 15]);
+}

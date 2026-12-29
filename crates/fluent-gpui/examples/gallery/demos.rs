@@ -2,8 +2,8 @@
 //! Source: https://github.com/microsoft/WinUI-Gallery/tree/v3.0.4/WinUIGallery/Samples
 use fluent_gpui::{
     Button, ButtonTheme, ButtonVariant, CheckBox, CheckState, ComboBox, ComboBoxItem,
-    ContentDialog, DialogAction, Expander, FluentTooltip, InfoBar, InfoSeverity, ListView,
-    MenuFlyout, MenuFlyoutItem, NavigationTheme, NavigationView, NavigationViewItem,
+    ContentDialog, DialogAction, DropDownButton, Expander, FluentTooltip, InfoBar, InfoSeverity,
+    ListView, MenuFlyout, MenuFlyoutItem, NavigationTheme, NavigationView, NavigationViewItem,
     PaneDisplayMode, ProgressBar, RadioButtons, Slider, TextBox, TitleBar, ToggleSwitch,
 };
 use gpui::{
@@ -80,6 +80,10 @@ pub(super) struct DemoState {
     menu_repeat: bool,
     menu_shuffle: bool,
     menu_action: Option<usize>,
+    menu_accel_action: Option<usize>,
+    menu_orientation: usize,
+    menu_icon_size: usize,
+    dropdown_action: [Option<usize>; 2],
     text_fields: [Entity<TextBox>; 3],
     title_bar_fields: [Entity<TextBox>; 3],
     _title_bar_inputs: [gpui::Subscription; 2],
@@ -145,6 +149,10 @@ impl DemoState {
             menu_repeat: true,
             menu_shuffle: true,
             menu_action: None,
+            menu_accel_action: None,
+            menu_orientation: 1,
+            menu_icon_size: 1,
+            dropdown_action: [None, None],
             text_fields: [
                 cx.new(|cx| TextBox::new("", cx)),
                 cx.new(|cx| {
@@ -519,25 +527,276 @@ pub(super) fn render(page: Page, view: &Gallery, cx: &Context<Gallery>) -> Optio
                        .on_selection_changed(event(cx,|s,i|{s.list_selection_mode=i;s.list_selected=None;})))
                     .child(list("sample-list-selection",true))))
         }
-        Page::MenuFlyout => column()
-            .child(example(light,"A menu flyout on a sort button",row()
-                .child(MenuFlyout::new("sample-menu-sort","Sort",SORTS.into_iter().enumerate().map(|(i,name)|MenuFlyoutItem::new(i,name)),
-                    event(cx,|s,i|s.sort=Some(i))).light_theme(light))
-                .when_some(s.sort,|el,i|el.child(format!("Sort by: {}",SORTS[i].trim_start_matches("By "))))))
-            .child(example(light,"Toggle items and a separator",MenuFlyout::new("sample-menu-options","Options",[
-                MenuFlyoutItem::new(0,"Reset"),MenuFlyoutItem::Separator,
-                MenuFlyoutItem::new(1,if s.menu_repeat {"✓ Repeat"} else {"Repeat"}),
-                MenuFlyoutItem::new(2,if s.menu_shuffle {"✓ Shuffle"} else {"Shuffle"}),
-                ],event(cx,|s,i|match i {0=>{s.menu_repeat=true;s.menu_shuffle=true},1=>s.menu_repeat=!s.menu_repeat,_=>s.menu_shuffle=!s.menu_shuffle})).light_theme(light)))
-            .child(example(light,"Menu items with icons",row()
-                .child(MenuFlyout::new("sample-menu-icons","Edit Options",[
-                    MenuFlyoutItem::new(0,"Share"),MenuFlyoutItem::new(1,"Copy"),MenuFlyoutItem::new(2,"Delete"),
-                    MenuFlyoutItem::Separator,MenuFlyoutItem::new(3,"Rename"),
-                    ],event(cx,|s,i|s.menu_action=Some(i))).command_icon(0,'\u{e72d}').command_icon(1,'\u{e8c8}').command_icon(2,'\u{e74d}').light_theme(light))
-                .when_some(s.menu_action,|el,i|el.child(format!("Clicked: {}",["Share","Copy","Delete","Rename"][i])))))
-            .child(example(light,"A context menu",MenuFlyout::new("sample-menu-context","Edit Options",[
-                MenuFlyoutItem::new(0,"Copy"),MenuFlyoutItem::new(1,"Delete"),],event(cx,|s,i|s.menu_action=Some(i+1)))
-                .context_trigger(div().child("Right-click or press Shift+F10")).light_theme(light))),
+        Page::DropDownButton => {
+            let email_actions = ["Send", "Reply", "Reply All"];
+            let button_theme = (if light {
+                ButtonTheme::light()
+            } else {
+                ButtonTheme::dark()
+            })
+            .with_accent(accent);
+            column()
+                .child(example(
+                    light,
+                    "Simple DropDownButton",
+                    row()
+                        .child(
+                            DropDownButton::new(
+                                "sample-dropdown-simple",
+                                "Email",
+                                email_actions
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(i, label)| MenuFlyoutItem::new(i, label)),
+                                event(cx, |s, i| s.dropdown_action[0] = Some(i)),
+                            )
+                            .light_theme(light)
+                            .theme(button_theme),
+                        )
+                        .when_some(s.dropdown_action[0], |el, i| {
+                            el.child(format!("Selected: {}", email_actions[i]))
+                        }),
+                ))
+                .child(example(
+                    light,
+                    "DropDownButton with icon",
+                    row()
+                        .child(
+                            DropDownButton::new(
+                                "sample-dropdown-icon",
+                                "",
+                                [
+                                    MenuFlyoutItem::new(0, "Send").icon('\u{e725}'),
+                                    MenuFlyoutItem::new(1, "Reply").icon('\u{e8ca}'),
+                                    MenuFlyoutItem::new(2, "Reply All").icon('\u{e8c2}'),
+                                ],
+                                event(cx, |s, i| s.dropdown_action[1] = Some(i)),
+                            )
+                            .aria_label("Email")
+                            .icon(microsoft_icon("\u{e715}"))
+                            .light_theme(light)
+                            .theme(button_theme),
+                        )
+                        .when_some(s.dropdown_action[1], |el, i| {
+                            el.child(format!("Selected: {}", email_actions[i]))
+                        }),
+                ))
+        }
+        Page::MenuFlyout => {
+            let edit_labels = ["Share", "Copy", "Delete", "Rename", "Select"];
+            let orientations = ["Landscape", "Portrait"];
+            let icon_sizes = ["Small icons", "Medium icons", "Large icons"];
+            let sort_button = v
+                .button("sample-menu-sort-btn", "")
+                .variant(ButtonVariant::Subtle)
+                .icon(microsoft_icon("\u{e8cb}"))
+                .customize(move |el| {
+                    el.w(px(40.))
+                        .h(px(36.))
+                        .px_0()
+                        .aria_label("Sort")
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| FluentTooltip::new("Sort", light)).into()
+                        })
+                });
+            column()
+                .child(example(
+                    light,
+                    "A MenuFlyout on an AppBarButton",
+                    row()
+                        .child(
+                            MenuFlyout::new(
+                                "sample-menu-sort",
+                                "Sort",
+                                SORTS
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(i, name)| MenuFlyoutItem::new(i, name)),
+                                event(cx, |s, i| s.sort = Some(i)),
+                            )
+                            .button(sort_button)
+                            .light_theme(light),
+                        )
+                        .when_some(s.sort, |el, i| {
+                            el.child(format!(
+                                "Sort by: {}",
+                                SORTS[i].trim_start_matches("By ")
+                            ))
+                        }),
+                ))
+                .child(example(
+                    light,
+                    "MenuFlyout with ToggleMenuFlyoutItems and a MenuFlyoutSeparator",
+                    row()
+                        .child(
+                            MenuFlyout::new(
+                                "sample-menu-options",
+                                "Options",
+                                [
+                                    MenuFlyoutItem::new(0, "Reset"),
+                                    MenuFlyoutItem::Separator,
+                                    MenuFlyoutItem::toggle(1, "Repeat", s.menu_repeat),
+                                    MenuFlyoutItem::toggle(2, "Shuffle", s.menu_shuffle),
+                                ],
+                                event(cx, |s, i| match i {
+                                    0 => {
+                                        s.menu_repeat = true;
+                                        s.menu_shuffle = true;
+                                    }
+                                    1 => s.menu_repeat = !s.menu_repeat,
+                                    _ => s.menu_shuffle = !s.menu_shuffle,
+                                }),
+                            )
+                            .light_theme(light),
+                        )
+                        .child(format!(
+                            "Repeat: {} · Shuffle: {}",
+                            if s.menu_repeat { "On" } else { "Off" },
+                            if s.menu_shuffle { "On" } else { "Off" }
+                        )),
+                ))
+                .child(example(
+                    light,
+                    "MenuFlyout with cascading menus",
+                    row()
+                        .child(
+                            MenuFlyout::new(
+                                "sample-menu-cascading",
+                                "File Options",
+                                [
+                                    MenuFlyoutItem::new(10, "Open"),
+                                    MenuFlyoutItem::sub_menu(
+                                        "Send to",
+                                        [
+                                            MenuFlyoutItem::new(11, "Bluetooth"),
+                                            MenuFlyoutItem::new(12, "Desktop (shortcut)"),
+                                            MenuFlyoutItem::sub_menu(
+                                                "Compressed file",
+                                                [
+                                                    MenuFlyoutItem::new(13, "Compress and email"),
+                                                    MenuFlyoutItem::new(14, "Compress to .7z"),
+                                                    MenuFlyoutItem::new(15, "Compress to .zip"),
+                                                ],
+                                            ),
+                                        ],
+                                    ),
+                                ],
+                                event(cx, |s, i| s.menu_action = Some(i)),
+                            )
+                            .light_theme(light),
+                        )
+                        .when_some(
+                            s.menu_action.and_then(|i| match i {
+                                10 => Some("Open"),
+                                11 => Some("Bluetooth"),
+                                12 => Some("Desktop (shortcut)"),
+                                13 => Some("Compress and email"),
+                                14 => Some("Compress to .7z"),
+                                15 => Some("Compress to .zip"),
+                                _ => None,
+                            }),
+                            |el, action| el.child(format!("Selected: {action}")),
+                        ),
+                ))
+                .child(example(
+                    light,
+                    "MenuFlyout with icons",
+                    row()
+                        .child(
+                            MenuFlyout::new(
+                                "sample-menu-icons",
+                                "Edit Options",
+                                [
+                                    MenuFlyoutItem::new(0, "Share").icon('\u{e72d}'),
+                                    MenuFlyoutItem::new(1, "Copy").icon('\u{e8c8}'),
+                                    MenuFlyoutItem::new(2, "Delete").icon('\u{e74d}'),
+                                    MenuFlyoutItem::Separator,
+                                    MenuFlyoutItem::new(3, "Rename"),
+                                    MenuFlyoutItem::new(4, "Select"),
+                                ],
+                                event(cx, |s, i| s.menu_action = Some(i)),
+                            )
+                            .light_theme(light),
+                        )
+                        .when_some(s.menu_action, |el, i| {
+                            el.child(format!("Clicked: {}", edit_labels[i]))
+                        }),
+                ))
+                .child(example(
+                    light,
+                    "MenuFlyout with icons and keyboard accelerators",
+                    row()
+                        .child(
+                            MenuFlyout::new(
+                                "sample-menu-accel",
+                                "Edit Options",
+                                [
+                                    MenuFlyoutItem::new(0, "Share")
+                                        .icon('\u{e72d}')
+                                        .accelerator("Ctrl+S"),
+                                    MenuFlyoutItem::new(1, "Copy")
+                                        .icon('\u{e8c8}')
+                                        .accelerator("Ctrl+C"),
+                                    MenuFlyoutItem::new(2, "Delete")
+                                        .icon('\u{e74d}')
+                                        .accelerator("Delete"),
+                                    MenuFlyoutItem::Separator,
+                                    MenuFlyoutItem::new(3, "Rename"),
+                                    MenuFlyoutItem::new(4, "Select"),
+                                ],
+                                event(cx, |s, i| s.menu_accel_action = Some(i)),
+                            )
+                            .light_theme(light),
+                        )
+                        .when_some(s.menu_accel_action, |el, i| {
+                            el.child(format!("Clicked: {}", edit_labels[i]))
+                        }),
+                ))
+                .child(example(
+                    light,
+                    "MenuFlyout with RadioMenuFlyoutItems",
+                    row()
+                        .child(
+                            MenuFlyout::new(
+                                "sample-menu-radio",
+                                "Options",
+                                [
+                                    MenuFlyoutItem::radio(0, "Landscape", s.menu_orientation == 0),
+                                    MenuFlyoutItem::radio(1, "Portrait", s.menu_orientation == 1),
+                                    MenuFlyoutItem::Separator,
+                                    MenuFlyoutItem::radio(2, "Small icons", s.menu_icon_size == 0),
+                                    MenuFlyoutItem::radio(3, "Medium icons", s.menu_icon_size == 1),
+                                    MenuFlyoutItem::radio(4, "Large icons", s.menu_icon_size == 2),
+                                ],
+                                event(cx, |s, i| match i {
+                                    0 | 1 => s.menu_orientation = i,
+                                    2..=4 => s.menu_icon_size = i - 2,
+                                    _ => {}
+                                }),
+                            )
+                            .light_theme(light),
+                        )
+                        .child(format!(
+                            "{} · {}",
+                            orientations[s.menu_orientation], icon_sizes[s.menu_icon_size]
+                        )),
+                ))
+                .child(example(
+                    light,
+                    "A context menu",
+                    MenuFlyout::new(
+                        "sample-menu-context",
+                        "Edit Options",
+                        [
+                            MenuFlyoutItem::new(0, "Copy").icon('\u{e8c8}'),
+                            MenuFlyoutItem::new(1, "Delete").icon('\u{e74d}'),
+                        ],
+                        event(cx, |s, i| s.menu_action = Some(i + 1)),
+                    )
+                    .context_trigger(div().child("Right-click or press Shift+F10"))
+                    .light_theme(light),
+                ))
+        }
         Page::TextBox => column().children([
             "A simple TextBox", "A TextBox with a header and placeholder", "A read-only TextBox",
         ].into_iter().zip(s.text_fields.iter().cloned()).map(|(heading,field)|{

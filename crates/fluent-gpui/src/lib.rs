@@ -10,9 +10,10 @@ pub use controls::{
     check_box::{CheckBox, CheckState},
     combo_box::{ComboBox, ComboBoxItem, ComboBoxTheme},
     content_dialog::{ContentDialog, DialogAction},
+    drop_down_button::DropDownButton,
     expander::Expander,
     info_bar::{InfoBar, InfoSeverity},
-    lists::{ListView, MenuFlyout, MenuFlyoutItem},
+    lists::{ListView, MenuCheckKind, MenuFlyout, MenuFlyoutItem},
     navigation_view::{
         NavigationFrame, NavigationPaneState, NavigationTheme, NavigationView, NavigationViewEntry,
         NavigationViewItem, NavigationViewItemHeader, NavigationViewItemSeparator,
@@ -28,4 +29,7 @@ pub use controls::{
     toggle_switch::ToggleSwitch,
     tooltip::FluentTooltip,
 };
+#[cfg(windows)]
+pub use controls::lists::StandaloneMenuHandle;
 pub use material::{AcrylicTokens, MaterialSurface, MaterialTokens, SystemMaterial};
+pub use primitives::flyout_placement::FlyoutPlacementMode;

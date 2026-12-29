@@ -290,6 +290,8 @@ pub(crate) fn info_paint(light: bool, accent: Rgba, system_accent: Rgba) -> [Rgb
         ],
     }
 }
+pub(crate) const CONTROL_CORNER_RADIUS: f32 = 4.0;
+pub(crate) const OVERLAY_CORNER_RADIUS: f32 = 8.0;
 pub(crate) const MENU_MIN_H: f32 = 32.0;
 pub(crate) const MENU_X: f32 = 11.0;
 pub(crate) const MENU_TOP: f32 = 4.0;
@@ -297,10 +299,33 @@ pub(crate) const MENU_BOTTOM: f32 = 5.0;
 pub(crate) const MENU_MX: f32 = 4.0;
 pub(crate) const MENU_MY: f32 = 2.0;
 pub(crate) const MENU_INSET: f32 = 2.0;
+pub(crate) const MENU_ICON_COLUMN: f32 = 28.0;
+pub(crate) const MENU_DOUBLE_PLACEHOLDER: f32 = 56.0;
+pub(crate) const MENU_ICON_SIZE: f32 = 16.0;
+pub(crate) const MENU_ACCEL_GAP: f32 = 24.0;
+pub(crate) const MENU_SEPARATOR_H: f32 = 1.0;
+pub(crate) const MENU_SEPARATOR_MY: f32 = 1.0;
+pub(crate) const MENU_CHECK_SIZE: f32 = 12.0;
+pub(crate) const MENU_CHECK_GLYPH: &str = "\u{e73e}";
+pub(crate) const MENU_RADIO_SIZE: f32 = 12.0;
+pub(crate) const MENU_RADIO_GLYPH: &str = "\u{e915}";
+pub(crate) const MENU_SUBITEM_CHEVRON_GAP: f32 = 24.0;
+pub(crate) const MENU_SUBITEM_CHEVRON_SIZE: f32 = 12.0;
+pub(crate) const MENU_SUBITEM_CHEVRON_GLYPH: &str = "\u{e974}";
+pub(crate) const MENU_SUBITEM_OVERLAP: f32 = 4.0;
+pub(crate) const MENU_OPEN_MS: u64 = 250;
+pub(crate) const MENU_CLOSE_MS: u64 = 83;
+pub(crate) const MENU_CLOSED_RATIO: f32 = 0.5;
+pub(crate) const FLYOUT_MARGIN: f32 = 4.0;
+pub(crate) const FLYOUT_MIN_W: f32 = 96.0;
+pub(crate) const DROPDOWN_CHEVRON_GAP: f32 = 8.0;
+pub(crate) const DROPDOWN_CHEVRON_SIZE: f32 = 12.0;
+pub(crate) const DROPDOWN_CHEVRON_FONT_SIZE: f32 = 8.0;
+pub(crate) const DROPDOWN_CHEVRON_GLYPH: &str = "\u{e96e}";
 pub(crate) const LIST_H: f32 = 40.0;
 pub(crate) const LIST_INDICATOR_RADIUS: f32 = 1.5;
 
-pub(crate) fn menu_paint(light: bool) -> [Rgba; 5] {
+pub(crate) fn menu_paint(light: bool) -> [Rgba; 6] {
     match light {
         false => [
             rgba(0xffffff0f),
@@ -308,6 +333,7 @@ pub(crate) fn menu_paint(light: bool) -> [Rgba; 5] {
             rgba(0x00000033),
             rgba(0xffffff15),
             rgba(0xffffff5d),
+            rgba(0xffffffc5),
         ],
         true => [
             rgba(0x00000009),
@@ -315,7 +341,21 @@ pub(crate) fn menu_paint(light: bool) -> [Rgba; 5] {
             rgba(0x0000000f),
             rgba(0x0000000f),
             rgba(0x0000005c),
+            rgba(0x0000009e),
         ],
+    }
+}
+
+pub(crate) fn dropdown_chevron_paint(visual: V, light: bool) -> Rgba {
+    match (visual, light) {
+        (V::Normal, false) => rgba(0xffffffc5),
+        (V::Normal, true) => rgba(0x0000009e),
+        (V::PointerOver, false) => rgba(0xffffff87),
+        (V::PointerOver, true) => rgba(0x00000072),
+        (V::Pressed, false) => rgba(0xffffff87),
+        (V::Pressed, true) => rgba(0x00000072),
+        (V::Disabled, false) => rgba(0xffffff5d),
+        (V::Disabled, true) => rgba(0x0000005c),
     }
 }
 

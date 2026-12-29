@@ -18,7 +18,11 @@ $contracts=@{
         Geometry=@()
     }
     AnimatedAcceptVisualSource=@{ Tracks=@('TrimEndScalarAnimation_0_to_1_4'); Segments=@('NormalOffToNormalOn'); Geometry=@('Geometry_1') }
-    AnimatedChevronDownSmallVisualSource=@{ Tracks=@('OffsetVector2Animation_0'); Segments=@(); Geometry=@() }
+    AnimatedChevronDownSmallVisualSource=@{
+        Tracks=@('OffsetVector2Animation_0')
+        Segments=@('NormalToPressed','PointerOverToPressed','PressedToNormal','PressedToPointerOver')
+        Geometry=@()
+    }
     AnimatedChevronUpDownSmallVisualSource=@{ Tracks=@('RotationAngleInDegreesScalarAnimation_180_to_180','OffsetVector2Animation'); Segments=@('NormalOffToNormalOn','NormalOnToNormalOff'); Geometry=@('Geometry') }
 }
 $number='-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?'

@@ -147,7 +147,7 @@ type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 enum ButtonIcon {
     Fixed(AnyElement),
-    Stateful(fn(InteractionVisualState, Rgba) -> AnyElement),
+    Stateful(Box<dyn FnOnce(InteractionVisualState, Rgba) -> AnyElement>),
 }
 
 /// A WinUI-inspired push button. Use an element ID stable across renders.
@@ -156,6 +156,7 @@ pub struct Button {
     id: ElementId,
     label: SharedString,
     icon: Option<ButtonIcon>,
+    trailing_icon: Option<ButtonIcon>,
     variant: ButtonVariant,
     enabled: bool,
     theme: ButtonTheme,
@@ -170,6 +171,7 @@ impl Button {
             id: id.into(),
             label: label.into(),
             icon: None,
+            trailing_icon: None,
             variant: ButtonVariant::Standard,
             enabled: true,
             theme: ButtonTheme::dark(),
@@ -191,9 +193,17 @@ impl Button {
 
     pub(crate) fn state_icon(
         mut self,
-        icon: fn(InteractionVisualState, Rgba) -> AnyElement,
+        icon: impl FnOnce(InteractionVisualState, Rgba) -> AnyElement + 'static,
     ) -> Self {
-        self.icon = Some(ButtonIcon::Stateful(icon));
+        self.icon = Some(ButtonIcon::Stateful(Box::new(icon)));
+        self
+    }
+
+    pub(crate) fn trailing_state_icon(
+        mut self,
+        icon: impl FnOnce(InteractionVisualState, Rgba) -> AnyElement + 'static,
+    ) -> Self {
+        self.trailing_icon = Some(ButtonIcon::Stateful(Box::new(icon)));
         self
     }
 
@@ -248,6 +258,7 @@ impl RenderOnce for Button {
             id,
             label,
             icon,
+            trailing_icon,
             variant,
             enabled,
             theme,
@@ -312,6 +323,10 @@ impl RenderOnce for Button {
             ButtonIcon::Fixed(element) => element,
             ButtonIcon::Stateful(render) => render(visual, paint.foreground),
         });
+        let trailing_icon = trailing_icon.map(|icon| match icon {
+            ButtonIcon::Fixed(element) => element,
+            ButtonIcon::Stateful(render) => render(visual, paint.foreground),
+        });
         if animating {
             window.request_animation_frame();
         }
@@ -360,7 +375,8 @@ impl RenderOnce for Button {
             ))
             .text_color(paint.foreground)
             .when_some(icon, |el, icon| el.child(icon))
-            .when(!label.is_empty(), |el| el.child(label));
+            .when(!label.is_empty(), |el| el.child(label))
+            .when_some(trailing_icon, |el, icon| el.child(icon));
         let view = match customize {
             Some(f) => f(view),
             None => view,

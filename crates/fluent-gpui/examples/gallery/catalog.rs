@@ -14,6 +14,7 @@ pub enum Page {
     CheckBox,
     ComboBox,
     ContentDialog,
+    DropDownButton,
     Expander,
     InfoBar,
     ListView,
@@ -48,6 +49,7 @@ pub const CATEGORIES: &[Category] = &[
             Button,
             CheckBox,
             ComboBox,
+            DropDownButton,
             RadioButton,
             Slider,
             ToggleSwitch,
@@ -149,6 +151,7 @@ impl Page {
             CheckBox => "CheckBox",
             ComboBox => "ComboBox",
             ContentDialog => "ContentDialog",
+            DropDownButton => "DropDownButton",
             Expander => "Expander",
             InfoBar => "InfoBar",
             ListView => "ListView",
@@ -181,6 +184,7 @@ impl Page {
             CheckBox => "Two-state and indeterminate selections.",
             ComboBox => "Choose a value from an animated drop-down list.",
             ContentDialog => "Show a modal dialog and choose an action.",
+            DropDownButton => "A button that displays a flyout of choices when clicked.",
             Expander => "Reveal or hide additional content.",
             InfoBar => "Show a non-blocking status message.",
             ListView => "Select from a vertical collection of items.",
@@ -207,7 +211,7 @@ impl Page {
             Home => "\u{e80f}",
             Category(i) => CATEGORIES[i].icon,
             All => ALL_ICON,
-            Button => BASIC_INPUT_ICON,
+            Button | DropDownButton => BASIC_INPUT_ICON,
             SearchResults => "\u{e721}",
             Reference(_) => "\u{e943}",
             CheckBox => "\u{e73e}",
@@ -273,8 +277,8 @@ mod tests {
     #[test]
     fn all_index_lists_each_registered_sample_once_in_alphabetical_order() {
         let items = all_controls();
-        assert_eq!(items.len(), 20);
-        for page in [Button, CheckBox, RadioButton] {
+        assert_eq!(items.len(), 21);
+        for page in [Button, CheckBox, DropDownButton, RadioButton] {
             assert_eq!(items.iter().filter(|&&item| item == page).count(), 1);
         }
         assert!(items.windows(2).all(
@@ -282,6 +286,8 @@ mod tests {
         ));
         assert!(items.contains(&NavigationView));
         assert!(items.contains(&ContentDialog));
+        assert!(items.contains(&DropDownButton));
         assert!(items.contains(&MenuFlyout));
+        assert_eq!(search("flyout button"), vec![DropDownButton]);
     }
 }

@@ -17,7 +17,7 @@ use gpui::{
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const RENDERER_IDLE_GRACE: Duration = Duration::from_secs(60);
 
@@ -122,15 +122,6 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                         ui.brightness_hud = None;
                         ui.brightness_hud_visible.set(false);
                     }
-                    let closed_tray_menu = ui
-                        .tray_menu
-                        .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed);
-                    let expired_tray_menu = closed_tray_menu && !ui.tray_menu_visible.get();
-                    if closed_tray_menu {
-                        ui.tray_menu = None;
-                        ui.tray_menu_key = None;
-                        ui.tray_menu_visible.set(false);
-                    }
                     if ui
                         .profile_picker
                         .is_some_and(|window| AnyWindowHandle::from(window).window_id() == closed)
@@ -152,10 +143,7 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                                 panel.update(cx, DisplayPanel::quit_when_idle);
                             }
                         } else if ui.renderer_needs_recycle {
-                            let delay = if expired_tray_brightness
-                                || expired_brightness_hud
-                                || expired_tray_menu
-                            {
+                            let delay = if expired_tray_brightness || expired_brightness_hud {
                                 Duration::ZERO
                             } else {
                                 RENDERER_IDLE_GRACE
@@ -424,11 +412,19 @@ impl WindowManager {
                 }
             }
             Command::ToggleTrayMenu(anchor) => {
-                let prepared = cx.update(|cx| {
+                let ui_on_close = Rc::clone(ui);
+                cx.update(|cx| {
                     let mut this = ui.borrow_mut();
-                    if this.tray_menu_visible.get() {
+                    if this.tray_menu.as_ref().is_some_and(|h| h.is_open()) {
                         this.close_tray_menu(cx);
-                        return None;
+                        return;
+                    }
+                    if this
+                        .tray_menu_dismissed_at
+                        .take()
+                        .is_some_and(|at| at.elapsed() <= Duration::from_millis(200))
+                    {
+                        return;
                     }
                     this.destroy_tray_brightness(cx);
                     this.destroy_brightness_hud(cx);
@@ -446,31 +442,21 @@ impl WindowManager {
                     if needs_scan {
                         controls.update(cx, DisplayPanel::prepare_tray_scan);
                     }
-                    let cached = this.tray_menu.zip(this.tray_menu_key.clone());
-                    Some((
-                        profiles,
-                        state,
-                        theme,
-                        cached,
-                        this.tray_menu_visible.clone(),
-                    ))
-                });
-                if let Some((profiles, state, theme, cached, visible)) = prepared {
-                    let (window, key) = tray_menu::open(
+                    let handle = tray_menu::open(
                         anchor,
                         profiles.as_ref(),
                         state.as_ref(),
                         theme,
                         send.clone(),
-                        cached,
-                        visible,
+                        move |_| {
+                            let mut ui = ui_on_close.borrow_mut();
+                            ui.tray_menu = None;
+                            ui.tray_menu_dismissed_at = Some(Instant::now());
+                        },
                         cx,
-                    )
-                    .await?;
-                    let mut this = ui.borrow_mut();
-                    this.tray_menu = Some(window);
-                    this.tray_menu_key = Some(key);
-                }
+                    );
+                    this.tray_menu = Some(handle);
+                });
             }
             Command::OpenHome => {
                 cx.update(|cx| {
@@ -598,9 +584,6 @@ impl WindowManager {
                     if this.should_show_brightness_hud(cx) {
                         // Keep at most one cached popover swapchain alive at a time.
                         this.destroy_tray_brightness(cx);
-                        if !this.tray_menu_visible.get() {
-                            this.destroy_tray_menu(cx);
-                        }
                         Some((
                             controls,
                             this.brightness_hud,
@@ -736,19 +719,14 @@ impl WindowManager {
     }
 
     fn close_tray_menu(&mut self, cx: &mut App) {
-        if let Some(window) = self.tray_menu {
-            let _ = tray_menu::hide(window, cx);
-        } else {
-            self.tray_menu_visible.set(false);
+        if let Some(handle) = self.tray_menu.take() {
+            handle.dismiss(cx);
         }
     }
 
     fn destroy_tray_menu(&mut self, cx: &mut App) {
         self.close_tray_menu(cx);
-        if let Some(window) = self.tray_menu.take() {
-            let _ = window.update(cx, |_, window, _| window.remove_window());
-        }
-        self.tray_menu_key = None;
+        self.tray_menu_dismissed_at = None;
     }
 
     fn close_profile_picker(&mut self, cx: &mut App) {

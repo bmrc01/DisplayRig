@@ -2,10 +2,16 @@ param([switch]$Check,[string]$SourceDir)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'winui-xaml.ps1')
 $revision='68e78f2212bfde7eea23c3b069b57ab6d3805852'
-$base="https://raw.githubusercontent.com/microsoft/microsoft-ui-xaml/$revision/controls/dev"
+$repoBase="https://raw.githubusercontent.com/microsoft/microsoft-ui-xaml/$revision"
+$base="$repoBase/controls/dev"
 function ReadDoc($name,$path){
     $source=if($SourceDir){Join-Path $SourceDir $name}else{''}
     Read-WinUiXaml "$base/$path" $source
+}
+function ReadRepoText($name,$repoPath){
+    if($SourceDir){return Get-Content -LiteralPath (Join-Path $SourceDir $name) -Raw}
+    $r=Invoke-WebRequest "$repoBase/$repoPath"
+    [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()).TrimStart([char]0xFEFF)
 }
 $toggle=ReadDoc 'ToggleSwitch.xaml' 'CommonStyles/ToggleSwitch_themeresources.xaml'
 $slider=ReadDoc 'Slider.xaml' 'CommonStyles/Slider_themeresources.xaml'
@@ -252,12 +258,37 @@ foreach($theme in 'Default','Light'){
 Emit '    }'
 Emit '}'
 $menu=ReadDoc 'MenuFlyout.xaml' 'CommonStyles/MenuFlyout_themeresources.xaml'
+$radioMenu=ReadDoc 'RadioMenuFlyoutItem.xaml' 'RadioMenuFlyoutItem/RadioMenuFlyoutItem_themeresources.xaml'
+$cornerRadius=ReadDoc 'CornerRadius.xaml' 'CommonStyles/CornerRadius_themeresources.xaml'
+$dropDown=ReadDoc 'DropDownButton.xaml' 'DropDownButton/DropDownButton.xaml'
+$dropDownTheme=ReadDoc 'DropDownButtonTheme.xaml' 'DropDownButton/DropDownButton_themeresources.xaml'
+$buttonTheme=ReadDoc 'ButtonTheme.xaml' 'CommonStyles/Button_themeresources.xaml'
 $list=ReadDoc 'ListViewItem.xaml' 'CommonStyles/ListViewItem_themeresources.xaml'
 function Inset($doc,$name,$index){
     $values=(One @(Key $doc.DocumentElement 'Thickness' $name) $name).InnerText.Trim().Split(',')
     if($values.Count -ne 4){throw "Unexpected thickness: $name"}
     Dip $values[$index]
 }
+function ThemeInset($doc,$name,$index){
+    $values=@('Default','Light' | ForEach-Object {
+        $parts=(One @(Key (Theme $doc $_) 'Thickness' $name) "$name ($_)").InnerText.Trim().Split(',')
+        if($parts.Count -ne 4){throw "Unexpected thickness: $name"}
+        Dip $parts[$index]
+    })
+    if($values[0] -cne $values[1]){throw "Different geometry for $name"}
+    $values[0]
+}
+function ThemeRadius($doc,$name){
+    $values=@('Default','Light' | ForEach-Object {
+        $parts=(One @(Key (Theme $doc $_) 'CornerRadius' $name) "$name ($_)").InnerText.Trim().Split(',')
+        if($parts.Count -ne 4 -or @($parts | Select-Object -Unique).Count -ne 1){throw "Expected uniform CornerRadius: $name"}
+        Dip $parts[0]
+    })
+    if($values[0] -cne $values[1]){throw "Different corner radius for $name"}
+    $values[0]
+}
+Metric 'CONTROL_CORNER_RADIUS' (ThemeRadius $cornerRadius 'ControlCornerRadius')
+Metric 'OVERLAY_CORNER_RADIUS' (ThemeRadius $cornerRadius 'OverlayCornerRadius')
 Metric 'MENU_MIN_H' (Num $menu 'MenuFlyoutThemeMinHeight')
 Metric 'MENU_X' (Inset $menu 'MenuFlyoutItemThemePaddingNarrow' 0)
 Metric 'MENU_TOP' (Inset $menu 'MenuFlyoutItemThemePaddingNarrow' 1)
@@ -265,16 +296,87 @@ Metric 'MENU_BOTTOM' (Inset $menu 'MenuFlyoutItemThemePaddingNarrow' 3)
 Metric 'MENU_MX' (Inset $menu 'MenuFlyoutItemMargin' 0)
 Metric 'MENU_MY' (Inset $menu 'MenuFlyoutItemMargin' 1)
 Metric 'MENU_INSET' (Inset $menu 'MenuFlyoutPresenterThemePadding' 1)
+Metric 'MENU_ICON_COLUMN' (ThemeInset $menu 'MenuFlyoutItemPlaceholderThemeThickness' 0)
+Metric 'MENU_DOUBLE_PLACEHOLDER' (ThemeInset $menu 'MenuFlyoutItemDoublePlaceholderThemeThickness' 0)
+$menuItemStyle=One @(Key $menu.DocumentElement 'Style' 'DefaultMenuFlyoutItemStyle') 'DefaultMenuFlyoutItemStyle'
+$menuIconRoot=One @($menuItemStyle.SelectNodes('.//*[local-name()="Viewbox"]') | Where-Object {$_.GetAttribute('Name',$WinUiXamlNamespace) -ceq 'IconRoot'}) 'MenuFlyoutItem IconRoot'
+if($menuIconRoot.GetAttribute('Width') -cne $menuIconRoot.GetAttribute('Height')){throw 'Non-square MenuFlyoutItem IconRoot'}
+Metric 'MENU_ICON_SIZE' (Dip ($menuIconRoot.GetAttribute('Width')))
+$menuAccel=One @($menuItemStyle.SelectNodes('.//*[local-name()="TextBlock"]') | Where-Object {$_.GetAttribute('Name',$WinUiXamlNamespace) -ceq 'KeyboardAcceleratorTextBlock'}) 'MenuFlyoutItem KeyboardAcceleratorTextBlock'
+Metric 'MENU_ACCEL_GAP' (Dip ($menuAccel.GetAttribute('Margin').Split(',')[0]))
+Metric 'MENU_SEPARATOR_H' (Num $menu 'MenuFlyoutSeparatorHeight')
+$menuSepTop=Inset $menu 'MenuFlyoutSeparatorThemePadding' 1
+$menuSepBottom=Inset $menu 'MenuFlyoutSeparatorThemePadding' 3
+if($menuSepTop -cne $menuSepBottom){throw 'Asymmetric MenuFlyoutSeparatorThemePadding'}
+Metric 'MENU_SEPARATOR_MY' $menuSepTop
+$toggleMenuStyle=One @(Key $menu.DocumentElement 'Style' 'DefaultToggleMenuFlyoutItemStyle') 'DefaultToggleMenuFlyoutItemStyle'
+$menuCheck=One @($toggleMenuStyle.SelectNodes('.//*[local-name()="FontIcon"]') | Where-Object {$_.GetAttribute('Name',$WinUiXamlNamespace) -ceq 'CheckGlyph'}) 'ToggleMenuFlyoutItem CheckGlyph'
+Metric 'MENU_CHECK_SIZE' (Dip ($menuCheck.GetAttribute('FontSize')))
+Emit ('pub(crate) const MENU_CHECK_GLYPH: &str = "\u{' + ('{0:x}' -f [int][char]$menuCheck.GetAttribute('Glyph')) + '}";')
+$radioMenuStyle=One @(Key $radioMenu.DocumentElement 'Style' 'DefaultRadioMenuFlyoutItemStyle') 'DefaultRadioMenuFlyoutItemStyle'
+$menuRadio=One @($radioMenuStyle.SelectNodes('.//*[local-name()="FontIcon"]') | Where-Object {$_.GetAttribute('Name',$WinUiXamlNamespace) -ceq 'CheckGlyph'}) 'RadioMenuFlyoutItem CheckGlyph'
+Metric 'MENU_RADIO_SIZE' (Dip ($menuRadio.GetAttribute('FontSize')))
+Emit ('pub(crate) const MENU_RADIO_GLYPH: &str = "\u{' + ('{0:x}' -f [int][char]$menuRadio.GetAttribute('Glyph')) + '}";')
+$subItemStyle=One @(Key $menu.DocumentElement 'Style' 'DefaultMenuFlyoutSubItemStyle') 'DefaultMenuFlyoutSubItemStyle'
+$subChevron=One @($subItemStyle.SelectNodes('.//*[local-name()="FontIcon"]') | Where-Object {$_.GetAttribute('Name',$WinUiXamlNamespace) -ceq 'SubItemChevron'}) 'MenuFlyoutSubItem SubItemChevron'
+Metric 'MENU_SUBITEM_CHEVRON_GAP' (Inset $menu 'MenuFlyoutItemChevronMargin' 0)
+Metric 'MENU_SUBITEM_CHEVRON_SIZE' (Dip ($subChevron.GetAttribute('FontSize')))
+Emit ('pub(crate) const MENU_SUBITEM_CHEVRON_GLYPH: &str = "\u{' + ('{0:x}' -f [int][char]$subChevron.GetAttribute('Glyph')) + '}";')
+$cascadingH=ReadRepoText 'CascadingMenuHelper.h' 'dxaml/xcp/dxaml/lib/CascadingMenuHelper.h'
+$subOverlap=(One @([regex]::Matches($cascadingH,'m_subMenuOverlapPixels\s*=\s*(\d+)\s*;')) 'CascadingMenuHelper::m_subMenuOverlapPixels').Groups[1].Value
+Metric 'MENU_SUBITEM_OVERLAP' (Dip $subOverlap)
+
+$mpttHeader=ReadRepoText 'MenuPopupThemeTransition_Partial.h' 'dxaml/xcp/dxaml/lib/MenuPopupThemeTransition_Partial.h'
+$menuOpenMs=(One @([regex]::Matches($mpttHeader,'s_OpenDuration\s*=\s*(\d+)\s*;')) 'MenuPopupThemeTransition::s_OpenDuration').Groups[1].Value
+$menuCloseMs=(One @([regex]::Matches($mpttHeader,'s_OpacityChangeDuration\s*=\s*(\d+)\s*;')) 'MenuPopupThemeTransition::s_OpacityChangeDuration').Groups[1].Value
+Emit "pub(crate) const MENU_OPEN_MS: u64 = $menuOpenMs;"
+Emit "pub(crate) const MENU_CLOSE_MS: u64 = $menuCloseMs;"
+$menuCpp=ReadRepoText 'MenuFlyout_Partial.cpp' 'dxaml/xcp/dxaml/lib/MenuFlyout_Partial.cpp'
+$menuClosedRatio=(One @([regex]::Matches($menuCpp,'PreparePopupThemeTransitionsAndShadows\(pPopup,\s*([0-9.]+)\s*/\*\s*closedRatioConstant\s*\*/')) 'MenuFlyout closedRatioConstant').Groups[1].Value
+Metric 'MENU_CLOSED_RATIO' (Dip $menuClosedRatio)
+$flyoutCpp=ReadRepoText 'FlyoutBase_partial.cpp' 'dxaml/xcp/dxaml/lib/FlyoutBase_partial.cpp'
+$flyoutMargin=(One @([regex]::Matches($flyoutCpp,'FlyoutBase::FlyoutMargin\s*=\s*([0-9.]+)\s*;')) 'FlyoutBase::FlyoutMargin').Groups[1].Value
+Metric 'FLYOUT_MARGIN' (Dip $flyoutMargin)
+$dxamlGeneric=ReadRepoText 'dxaml_generic.xaml' 'dxaml/xcp/dxaml/themes/generic.xaml'
+$flyoutMinWidths=@([regex]::Matches($dxamlGeneric,'<x:Double\s+x:Key="FlyoutThemeMinWidth">([^<]+)</x:Double>') | ForEach-Object { Dip $_.Groups[1].Value.Trim() } | Select-Object -Unique)
+if($flyoutMinWidths.Count -ne 1){throw "Expected uniform FlyoutThemeMinWidth, got $($flyoutMinWidths.Count)"}
+Metric 'FLYOUT_MIN_W' $flyoutMinWidths[0]
+
+$dropDownStyle=One @(Key $dropDown.DocumentElement 'Style' 'DefaultDropDownButtonStyle') 'DefaultDropDownButtonStyle'
+$dropDownChevron=One @($dropDownStyle.SelectNodes('.//*[local-name()="AnimatedIcon"]') | Where-Object {$_.GetAttribute('Name',$WinUiXamlNamespace) -ceq 'ChevronIcon'}) 'DropDownButton ChevronIcon'
+if($dropDownChevron.GetAttribute('Width') -cne $dropDownChevron.GetAttribute('Height')){throw 'Non-square DropDownButton ChevronIcon'}
+Metric 'DROPDOWN_CHEVRON_GAP' (Dip ($dropDownChevron.GetAttribute('Margin').Split(',')[0]))
+Metric 'DROPDOWN_CHEVRON_SIZE' (Dip ($dropDownChevron.GetAttribute('Width')))
+$dropDownFallback=One @($dropDownChevron.SelectNodes('.//*[local-name()="FontIconSource"]')) 'DropDownButton ChevronIcon fallback'
+Metric 'DROPDOWN_CHEVRON_FONT_SIZE' (Dip ($dropDownFallback.GetAttribute('FontSize')))
+Emit ('pub(crate) const DROPDOWN_CHEVRON_GLYPH: &str = "\u{' + ('{0:x}' -f [int][char]$dropDownFallback.GetAttribute('Glyph')) + '}";')
 $defaultList=Theme $list 'Default'
 Metric 'LIST_H' (Dip ((One @(Key $defaultList 'Double' 'ListViewItemMinHeight') 'ListViewItemMinHeight').InnerText.Trim()))
 Metric 'LIST_INDICATOR_RADIUS' (Dip ((One @(Key $defaultList 'CornerRadius' 'ListViewItemSelectionIndicatorCornerRadius') 'ListViewItemSelectionIndicatorCornerRadius').InnerText.Trim()))
 Emit
-Emit 'pub(crate) fn menu_paint(light: bool) -> [Rgba; 5] {'
+Emit 'pub(crate) fn menu_paint(light: bool) -> [Rgba; 6] {'
 Emit '    match light {'
 foreach($theme in 'Default','Light'){
     $light=($theme -ceq 'Light').ToString().ToLowerInvariant()
-    $p=@('MenuFlyoutItemBackgroundPointerOver','MenuFlyoutItemBackgroundPressed','MenuFlyoutPresenterBorderBrush','MenuFlyoutSeparatorBackground','MenuFlyoutItemForegroundDisabled' | ForEach-Object { Color $menu $_ $theme })
+    $p=@('MenuFlyoutItemBackgroundPointerOver','MenuFlyoutItemBackgroundPressed','MenuFlyoutPresenterBorderBrush','MenuFlyoutSeparatorBackground','MenuFlyoutItemForegroundDisabled','MenuFlyoutItemKeyboardAcceleratorTextForeground' | ForEach-Object { Color $menu $_ $theme })
     Emit "        $light => [$($p -join ', ')],"
+}
+Emit '    }'
+Emit '}'
+Emit
+Emit 'pub(crate) fn dropdown_chevron_paint(visual: V, light: bool) -> Rgba {'
+Emit '    match (visual, light) {'
+foreach($pair in @(
+    @('Normal','DropDownButtonForegroundSecondary',$dropDownTheme),
+    @('PointerOver','DropDownButtonForegroundSecondaryPointerOver',$dropDownTheme),
+    @('Pressed','DropDownButtonForegroundSecondaryPressed',$dropDownTheme),
+    @('Disabled','ButtonForegroundDisabled',$buttonTheme)
+)){
+    foreach($theme in 'Default','Light'){
+        $light=($theme -ceq 'Light').ToString().ToLowerInvariant()
+        $ink=Color $pair[2] $pair[1] $theme
+        Emit "        (V::$($pair[0]), $light) => $ink,"
+    }
 }
 Emit '    }'
 Emit '}'

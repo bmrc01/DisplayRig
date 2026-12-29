@@ -177,18 +177,59 @@ the pinned XAML. In the Windows Gallery smoke test, dragging the Slider from
 ToggleSwitch and Expander responded to input. ContentDialog opened with
 Cancel focused and closed on Escape.
 
-### ListView and MenuFlyout
+### ListView, MenuFlyout and DropDownButton
 
 The host supplies the selected item. The Gallery list skips disabled rows
 and separates focus movement from activation. The menu accepts Enter, Space,
 arrows, Home and End, supports light dismiss and returns focus to its trigger.
 
 The source generator reads MenuFlyout narrow mouse/keyboard padding,
-presenter inset, row margins, separators and state brushes, as well as
-ListViewItem height and selection brushes. The menu uses a solid fallback
-and standard GPUI positioning, not the native acrylic compositor or popup
-motion. ListView is a short, single-select list, not a replacement for
-WinUI virtualization, multiselect or drag reordering.
+presenter inset, row margins, 28/56 DIP check/icon placeholders, 16 DIP
+`IconRoot`, 1 DIP separator with 1 DIP vertical margins, toggle (`\u{e73e}`)
+and radio (`\u{e915}`) check glyphs, 24 DIP keyboard accelerator gap,
+`MenuFlyoutSubItem` chevron (`\u{e974}` at 12 DIP, 24 DIP gap) and 4 DIP
+cascading overlap (`CascadingMenuHelper::m_subMenuOverlapPixels`),
+`FlyoutThemeMinWidth` (96 DIP), `FlyoutBase::FlyoutMargin` (4 DIP),
+`MenuPopupThemeTransition` timing (`250 ms` open with `closedRatio = 0.5`,
+`83 ms` linear close fade), `DropDownButton` chevron metrics and secondary
+state brushes, and `ListViewItem` height and selection brushes from the pinned
+WinUI revision.
+
+`MenuFlyout` ports `FlyoutBase::CalculatePlacementPrivate` (all 13
+`FlyoutPlacementMode` values, defaulting to `Top` with `[Top, Bottom, Left, Right]`
+fallback order and 4 DIP target margin), `FlyoutBase::UpdateTargetPosition`
+for point-anchored context menus, and `CascadingMenuHelper::GetPositionAndDirection`
+for nested `MenuFlyoutSubItem` cascades (4 DIP overlap, automatic left/upward
+flipping at work-area edges, Windows `SPI_GETMENUSHOWDELAY` hover open/close
+timers, and `Right`/`Left`/`Enter`/`Escape` keyboard traversal). Width hugs
+shaped item text above the 96 DIP minimum. On supported Windows 11 systems,
+in-window `MenuFlyout` instances open by default in a non-activating owned
+transient Desktop Acrylic popup (`WS_EX_NOACTIVATE`, `GWLP_HWNDPARENT`,
+`DWMSBT_TRANSIENTWINDOW`, single DWM stroke, 2% grain) so the owner window
+keeps active Mica and title-bar focus while hover, click and keyboard
+navigation stay functional; `MenuFlyout::open_standalone` provides the matching
+screen-anchored foreground mode (`SetForegroundWindow`, focus-loss dismiss,
+non-activating owned cascading submenus) for system tray icons. Because
+Windows 11's `DWMSBT_TRANSIENTWINDOW` fills the full HWND rect (ignoring
+`SetWindowRgn` and exposing untinted Acrylic bands when per-frame
+`ResizeBuffers` lags behind `SetWindowPos`), native popups stay at their final
+size, cloak via `DWMWA_CLOAK` until frame 0 finishes painting, and glide
+smoothly into rest with `SWP_NOSIZE` paced by `DwmFlush` (167 ms
+`cubic-bezier(0, 0, 0, 1)`, up to 20 DIP); unsupported or headless environments
+fall back to the inline presenter running the exact 250 ms clip/translate
+`MenuPopupThemeTransition` and 83 ms linear close fade. Native popups close
+immediately because DWM owns backdrop opacity. `SplitMenuFlyoutItem` remains
+open.
+
+`DropDownButton` composes the WinUI `Button` chrome with the trailing 12 DIP
+chevron slot (`\u{e96e}` at 8 DIP, 8 DIP gap) animated by the generated
+`AnimatedChevronDownSmallVisualSource` press/release segments and attached to a
+`MenuFlyout` (defaulting to `BottomEdgeAlignedLeft`, matching WinUI Gallery).
+The Gallery exposes both `MenuFlyout` (AppBarButton sort, toggle items,
+cascading `MenuFlyoutSubItem` menus, icons, icons with accelerators, radio
+items, context menu) and `DropDownButton` (text and icon variants). ListView
+remains a short, single-select list, not a replacement for WinUI
+virtualization, multiselect or drag reordering.
 
 ToggleSwitch drag follows the WinUI C++ midpoint rule in both directions.
 The switch and slider use adapted GPUI motion; declared XAML dimensions,
@@ -204,22 +245,6 @@ AnimatedIcon state graphs, exact frame-by-frame motion and complex top
 NavigationView overflow/recovery. The generated-source check verifies drift,
 not these runtime differences. Microsoft's source notice is in
 [WINUI-LICENSE.txt](WINUI-LICENSE.txt).
-
-The Gallery also exposes the editor's right-click use case via
-MenuFlyout.context_trigger: mouse opens at the pointer; Shift+F10 opens below
-the focused element. The sample commands only update Gallery text. On Windows,
-the inline pilot verified right-edge placement, mouse selection, Shift+F10,
-Down/Enter, reopening after selection, disabled commands, Escape and outside
-dismissal. Desktop Acrylic opened at the pointer and keyboard anchor. Native
-command execution still needs a direct popup test because activating the
-owner dismisses that window.
-
-The next MenuFlyout exporter pass should read the 28 DIP icon placeholder
-(lines 46, 212, 349–352), the 16 DIP IconRoot (388–389), and the 1 DIP
-separator with 1 DIP vertical margins (254, 258, 729–733) from the pinned
-[MenuFlyout template](https://github.com/microsoft/microsoft-ui-xaml/blob/68e78f2212bfde7eea23c3b069b57ab6d3805852/controls/dev/CommonStyles/MenuFlyout_themeresources.xaml).
-Both presenters currently share these values locally. The menu width and
-height cap still use GPUI policy.
 
 ### TextBox
 

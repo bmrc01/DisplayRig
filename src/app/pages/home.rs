@@ -250,7 +250,6 @@ impl DisplayPanel {
                             .as_ref()
                             .is_some_and(|current| layout_matches(saved, current));
                         let id = ElementId::from(SharedString::from(name.clone()));
-                        let edit_name = name.clone();
                         let apply_layout = saved.clone();
                         let apply_name = name.clone();
                         let missing = self.snapshot_loaded
@@ -272,7 +271,7 @@ impl DisplayPanel {
                         let thumb = crate::app::layout_thumbnail(saved, theme, 64., 36.);
                         let apply = theme
                             .button(
-                                (id.clone(), "apply"),
+                                (id, "apply"),
                                 "Apply",
                                 enabled && !saved.is_empty() && !active && !missing,
                                 cx.listener(move |panel, _, _, cx| {
@@ -281,19 +280,6 @@ impl DisplayPanel {
                             )
                             .customize({
                                 let label = format!("Apply {name}");
-                                move |el| el.aria_label(label)
-                            });
-                        let edit = theme
-                            .button(
-                                (id, "edit"),
-                                "Edit",
-                                enabled,
-                                cx.listener(move |panel, _, _, cx| {
-                                    panel.open_editor(Some(edit_name.clone()), cx)
-                                }),
-                            )
-                            .customize({
-                                let label = format!("Edit {name}");
                                 move |el| el.aria_label(label)
                             });
                         self.profile_menu(name, index, theme, cx, move |more| {
@@ -327,7 +313,6 @@ impl DisplayPanel {
                                             .items_center()
                                             .gap_2()
                                             .when(active, |el| el.child(in_use_badge(theme, 14.)))
-                                            .when(wide || active || missing, |el| el.child(edit))
                                             .when(!active && !missing, |el| el.child(apply))
                                             .child(more),
                                     ),

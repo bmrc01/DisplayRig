@@ -103,8 +103,8 @@ impl DisplayPanel {
         use fluent_gpui::{MenuFlyout, MenuFlyoutItem as Item};
         let enabled = !self.busy && !self.switching;
         let len = self.profiles.as_ref().map_or(0, |p| p.entries.len());
-        let command = |id, label, allowed| {
-            let item = Item::new(id, label);
+        let command = |id, label, glyph, allowed| {
+            let item = Item::new(id, label).icon(glyph);
             if enabled && allowed {
                 item
             } else {
@@ -112,13 +112,13 @@ impl DisplayPanel {
             }
         };
         let items = [
-            command(0, "Edit", true),
-            command(1, "Duplicate", true),
+            command(0, "Edit", '\u{e70f}', true),
+            command(1, "Duplicate", '\u{e8c8}', true),
             Item::Separator,
-            command(2, "Move up", index > 0),
-            command(3, "Move down", index + 1 < len),
+            command(2, "Move up", '\u{e74a}', index > 0),
+            command(3, "Move down", '\u{e74b}', index + 1 < len),
             Item::Separator,
-            command(4, "Delete…", true),
+            command(4, "Delete…", '\u{e74d}', true),
         ];
         let owner = cx.entity().downgrade();
         let name = name.to_owned();
@@ -180,13 +180,9 @@ impl DisplayPanel {
                 });
             },
         )
+        .placement(fluent_gpui::FlyoutPlacementMode::Top)
         .context_with_button(button, build)
         .light_theme(theme.light)
-        .command_icon(0, '\u{e70f}')
-        .command_icon(1, '\u{e8c8}')
-        .command_icon(2, '\u{e74a}')
-        .command_icon(3, '\u{e74b}')
-        .command_icon(4, '\u{e74d}')
     }
 
     pub(in crate::app) fn cancel_editor(&mut self, action: DiscardAction, cx: &mut Context<Self>) {

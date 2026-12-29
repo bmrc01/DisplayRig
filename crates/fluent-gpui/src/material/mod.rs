@@ -96,6 +96,11 @@ pub(crate) fn native_materials_available() -> bool {
     platform::effects_allowed()
 }
 
+#[cfg(windows)]
+pub(crate) fn native_hwnd(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
+    platform::hwnd(window)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

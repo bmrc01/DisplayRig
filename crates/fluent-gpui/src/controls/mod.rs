@@ -2,6 +2,7 @@ pub(crate) mod button;
 pub(crate) mod check_box;
 pub(crate) mod combo_box;
 pub(crate) mod content_dialog;
+pub(crate) mod drop_down_button;
 pub(crate) mod expander;
 pub(crate) mod info_bar;
 pub(crate) mod lists;

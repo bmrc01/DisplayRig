@@ -106,7 +106,7 @@ impl RenderOnce for ListView {
         };
         let selected = self.selected;
         let accent = self.accent;
-        let [hover, pressed, _, divider, disabled] = menu_paint(self.light);
+        let [hover, pressed, _, divider, disabled, _] = menu_paint(self.light);
         let [selected_bg, selected_hover, selected_disabled] = list_paint(self.light);
         let fg = text_color(self.light);
         let secondary = rgba(if self.light { 0x0000009e } else { 0xffffffc5 });
@@ -176,7 +176,10 @@ impl RenderOnce for ListView {
                     })
                     .children(items.iter().cloned().enumerate().map(|(index, item)| {
                         let mut row = div().id(("list-row", index)).flex_shrink_0();
-                        if let MenuFlyoutItem::Command { id, label, enabled } = item {
+                        if let MenuFlyoutItem::Command {
+                            id, label, enabled, ..
+                        } = item
+                        {
                             let state = state.clone();
                             let focus = focus.clone();
                             let invoke = self.invoked.clone();

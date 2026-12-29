@@ -27,6 +27,7 @@ pub fn search_tags(title: &str) -> &[&str] {
         "CheckBox" => &["tick", "three state", "checkmark"],
         "ComboBox" => &["dropdown", "select", "picker"],
         "ContentDialog" => &["modal", "popup dialog", "message box"],
+        "DropDownButton" => &["flyout button", "menu button"],
         "Expander" => &["collapse", "accordion"],
         "InfoBar" => &["notification", "status message", "alert", "banner"],
         "ListView" => &["list", "selection", "collection list"],
