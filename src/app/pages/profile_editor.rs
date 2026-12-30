@@ -279,6 +279,54 @@ fn default_settings(
 }
 
 impl DisplayPanel {
+    pub(super) fn editor_is_primary(editor: &Editor, id: &str) -> bool {
+        editor
+            .draft
+            .layout
+            .get(id)
+            .is_some_and(|settings| settings.mode.is_some_and(DesktopMode::is_primary))
+    }
+
+    pub(super) fn editor_can_make_primary(editor: &Editor, id: &str) -> bool {
+        editor
+            .draft
+            .layout
+            .get(id)
+            .is_some_and(|settings| settings.mode.is_some_and(|mode| !mode.is_primary()))
+    }
+
+    pub(super) fn editor_can_disable(editor: &Editor, id: &str) -> bool {
+        editor.draft.layout.contains_key(id) && editor.draft.layout.len() > 1
+    }
+
+    pub(super) fn editor_make_primary(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.busy || self.switching {
+            return;
+        }
+        if let Some(editor) = &mut self.editor
+            && Self::editor_can_make_primary(editor, id)
+        {
+            editor.draft.make_primary(id);
+            self.status.clear();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn editor_disable_display(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.busy || self.switching {
+            return;
+        }
+        if let Some(editor) = &mut self.editor
+            && Self::editor_can_disable(editor, id)
+        {
+            match editor.disable(id) {
+                Ok(()) => self.status.clear(),
+                Err(error) => self.report_error(error),
+            }
+            cx.notify();
+        }
+    }
+
     pub(in crate::app) fn is_editing_profile(&self, name: &str) -> bool {
         self.editor
             .as_ref()
@@ -361,6 +409,7 @@ impl DisplayPanel {
             self.active.clone()
         };
         let Some(layout) = layout else { return };
+        self.dismiss_transient_overlays();
         self.work(
             tr!("reading_modes"),
             move || {
@@ -395,11 +444,11 @@ impl DisplayPanel {
     }
 
     fn ask_name(&mut self, save: bool, cx: &mut Context<Self>) {
-        let Some(editor) = &self.editor else {
+        let Some(value) = self.editor.as_ref().map(|editor| editor.draft.name.clone()) else {
             return;
         };
         if self.profile_name.is_none() {
-            let value = editor.draft.name.clone();
+            self.dismiss_transient_overlays();
             let field = cx.new(|cx| {
                 fluent_gpui::TextBox::new(value, cx)
                     .header(tr!("profile_name"))
@@ -510,6 +559,7 @@ impl DisplayPanel {
         let registration_action =
             ShortcutAction::Profile(original.clone().unwrap_or_else(|| name.clone()));
         let message = tr!("saved", name = name);
+        let saved_name = name.clone();
         let is_new = original.is_none();
         self.work(
             tr!("saving_profile"),
@@ -517,6 +567,7 @@ impl DisplayPanel {
                 let layout = layout()?;
                 let display_count = layout.len();
                 let mut profiles = Profiles::load()?;
+                let was_empty = profiles.entries.is_empty();
                 if let Some(original) = original {
                     ensure!(
                         profiles.entries.contains_key(&original),
@@ -538,9 +589,9 @@ impl DisplayPanel {
                 if shortcut_to_register.is_none() {
                     profiles.save()?;
                 }
-                Ok((profiles, display_count))
+                Ok((profiles, display_count, was_empty))
             },
-            move |panel, (profiles, display_count), _| {
+            move |panel, (profiles, display_count, was_empty), cx| {
                 if let Some(chord) = shortcut_to_register
                     && let Err(error) =
                         panel.save_with_shortcut(&profiles, &registration_action, chord)
@@ -560,6 +611,9 @@ impl DisplayPanel {
                 panel.sync_shortcuts();
                 panel.editor = None;
                 panel.status = message;
+                if is_new && was_empty {
+                    panel.show_first_profile_tip(saved_name, cx);
+                }
             },
             cx,
         );
@@ -751,5 +805,36 @@ mod tests {
 
         assert!(editor.disable("main").is_err());
         assert_eq!(editor.draft.primary(), Some("main"));
+    }
+
+    #[test]
+    fn shared_editor_predicates_match_primary_and_last_display_rules() {
+        let multi = Editor::new(
+            Draft {
+                layout: Layout::from([("main".into(), screen(0)), ("side".into(), screen(1920))]),
+                ..Default::default()
+            },
+            BTreeMap::new(),
+            &[],
+            &Profiles::default(),
+        );
+        assert!(DisplayPanel::editor_is_primary(&multi, "main"));
+        assert!(!DisplayPanel::editor_can_make_primary(&multi, "main"));
+        assert!(DisplayPanel::editor_can_disable(&multi, "main"));
+
+        assert!(!DisplayPanel::editor_is_primary(&multi, "side"));
+        assert!(DisplayPanel::editor_can_make_primary(&multi, "side"));
+        assert!(DisplayPanel::editor_can_disable(&multi, "side"));
+
+        let single = Editor::new(
+            Draft {
+                layout: Layout::from([("main".into(), screen(0))]),
+                ..Default::default()
+            },
+            BTreeMap::new(),
+            &[],
+            &Profiles::default(),
+        );
+        assert!(!DisplayPanel::editor_can_disable(&single, "main"));
     }
 }

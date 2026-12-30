@@ -299,25 +299,22 @@ impl DisplayPanel {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         use fluent_gpui::{MenuFlyout, MenuFlyoutItem};
-        let Some(settings) = editor.draft.layout.get(id) else {
-            return tile.into_any_element();
-        };
-        if self.busy || self.switching {
+        if !editor.draft.layout.contains_key(id) || self.busy || self.switching {
             return tile.into_any_element();
         }
-        let primary = settings.mode.is_some_and(DesktopMode::is_primary);
+        let primary = Self::editor_is_primary(editor, id);
         let set_main = MenuFlyoutItem::new(0, tr!("make_primary"));
         let disable = MenuFlyoutItem::new(1, tr!("disable"));
         let items = [
-            if primary || settings.mode.is_none() {
-                set_main.disabled()
-            } else {
+            if Self::editor_can_make_primary(editor, id) {
                 set_main
-            },
-            if editor.draft.layout.len() <= 1 {
-                disable.disabled()
             } else {
+                set_main.disabled()
+            },
+            if Self::editor_can_disable(editor, id) {
                 disable
+            } else {
+                disable.disabled()
             },
         ];
         let id = id.to_owned();
@@ -330,23 +327,10 @@ impl DisplayPanel {
             items,
             move |action, _, cx| {
                 let _ = owner.update(cx, |panel, cx| {
-                    if panel.busy || panel.switching {
-                        return;
-                    }
-                    if let Some(editor) = &mut panel.editor {
-                        if !editor.draft.layout.contains_key(&id) {
-                            return;
-                        }
-                        if action == 0 {
-                            editor.draft.make_primary(&id);
-                            panel.status.clear();
-                        } else if editor.draft.layout.len() > 1 {
-                            match editor.disable(&id) {
-                                Ok(()) => panel.status.clear(),
-                                Err(error) => panel.report_error(error),
-                            }
-                        }
-                        cx.notify();
+                    if action == 0 {
+                        panel.editor_make_primary(&id, cx);
+                    } else {
+                        panel.editor_disable_display(&id, cx);
                     }
                 });
             },

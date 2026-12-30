@@ -2,10 +2,10 @@
 use super::{Change, Editor, format_refresh_rate};
 use crate::app::DisplayPanel;
 use crate::app::components::dropdown::Dropdown;
-use crate::app::theme::{ICON_DISPLAY, ICON_HDR, Theme, icon};
+use crate::app::theme::{ButtonStyle, ICON_CHECK, ICON_DISPLAY, ICON_HDR, Theme, icon};
 use crate::displays::SCALE_PERCENTAGES;
 use crate::profiles::{DisplaySettings, Orientation};
-use gpui::{Context, Div, Window, div, prelude::*};
+use gpui::{Context, Div, ElementId, FontWeight, Window, div, prelude::*, px};
 use std::collections::BTreeSet;
 
 impl DisplayPanel {
@@ -117,14 +117,88 @@ impl DisplayPanel {
                     .collect(),
             ));
         }
+        let primary = Self::editor_is_primary(editor, id);
+        let can_make_primary = Self::editor_can_make_primary(editor, id);
+        let can_disable = Self::editor_can_disable(editor, id);
+        let can_edit = !self.busy && !self.switching;
+        let primary_target = id.to_owned();
+        let disable_target = id.to_owned();
         div()
             .flex()
             .flex_col()
             .gap_1()
             .child(
-                crate::app::theme::section_title(&self.display_name(id))
-                    .truncate()
-                    .mb_1(),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .mb_1()
+                    .child(
+                        div().min_w_0().flex_1().child(
+                            crate::app::theme::section_title(&self.display_name(id)).truncate(),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(if primary {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .px_2()
+                                    .py_1()
+                                    .text_size(px(13.))
+                                    .line_height(px(18.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.accent)
+                                    .child(icon(ICON_CHECK, 13.))
+                                    .child(tr!("main_display"))
+                                    .into_any_element()
+                            } else {
+                                theme
+                                    .button(
+                                        (ElementId::from(id.to_owned()), "make-primary"),
+                                        tr!("make_primary"),
+                                        can_edit && can_make_primary,
+                                        cx.listener(move |panel, _, _, cx| {
+                                            panel.editor_make_primary(&primary_target, cx);
+                                        }),
+                                    )
+                                    .into_any_element()
+                            })
+                            .child(
+                                theme
+                                    .styled_button(
+                                        (ElementId::from(id.to_owned()), "disable-display"),
+                                        ButtonStyle::Subtle,
+                                        can_edit && can_disable,
+                                        cx.listener(move |panel, _, _, cx| {
+                                            panel.editor_disable_display(&disable_target, cx);
+                                        }),
+                                    )
+                                    .icon(icon("\u{e738}", 14.))
+                                    .label(tr!("disable_display"))
+                                    .customize(move |el| {
+                                        el.when(!can_disable, |el| {
+                                            el.tooltip(move |_, cx| {
+                                                cx.new(|_| {
+                                                    fluent_gpui::FluentTooltip::new(
+                                                        tr!("keep_one"),
+                                                        theme.light,
+                                                    )
+                                                })
+                                                .into()
+                                            })
+                                        })
+                                    }),
+                            ),
+                    ),
             )
             .children(controls.into_iter().map(|(glyph, label, value, options)| {
                 let target = id.to_owned();
