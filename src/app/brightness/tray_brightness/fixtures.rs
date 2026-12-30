@@ -65,6 +65,7 @@ pub(crate) async fn draw_hidden_fixture(cx: &mut gpui::AsyncApp) {
                     send,
                     mock: true,
                     mock_message: None,
+                    pending_power: None,
                     visible: Rc::new(Cell::new(false)),
                     live_placement: None,
                     entrance: (0, (0, 0)),

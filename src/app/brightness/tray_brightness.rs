@@ -49,6 +49,7 @@ const TRAY_GAP: f32 = 4.;
 const HIDDEN_TRAY_BRIGHTNESS_GRACE: Duration = Duration::from_secs(60);
 
 const SDR_HEIGHT: f32 = 36.;
+const CONFIRM_MIN_HEIGHT: f32 = 196.;
 
 fn row_height(display: &Display) -> f32 {
     if display.settings.hdr_enabled == Some(true) && display.brightness.is_some() {
@@ -76,6 +77,7 @@ pub(in crate::app) struct TrayBrightness {
     send: Sender<Command>,
     mock: bool,
     mock_message: Option<String>,
+    pending_power: Option<crate::app::power::PowerConfirmState>,
     visible: Rc<Cell<bool>>,
     live_placement: Option<(Rect, Bounds<Pixels>, PlacementKey, Pixels)>,
     entrance: (u64, (i32, i32)),
@@ -198,7 +200,7 @@ async fn open_at(
                         &controls,
                         window,
                         |popover: &mut TrayBrightness, controls, window, cx| {
-                            let desired_height = controls.read(cx).tray_height();
+                            let desired_height = popover.desired_height(controls.read(cx));
                             popover.resize_for_content(desired_height, window, cx);
                             cx.notify();
                         },
@@ -226,6 +228,7 @@ async fn open_at(
                         send,
                         mock,
                         mock_message: None,
+                        pending_power: None,
                         visible,
                         live_placement: None,
                         entrance: (0, (0, 0)),
@@ -391,9 +394,78 @@ async fn open_placed(
 }
 
 impl TrayBrightness {
+    fn desired_height(&self, panel: &DisplayPanel) -> Pixels {
+        let base = panel.tray_height();
+        if self.pending_power.is_some() {
+            base.max(px(CONFIRM_MIN_HEIGHT))
+        } else {
+            base
+        }
+    }
+
     fn kept_visible(&mut self) {
         self.eviction.take();
+        self.pending_power = None;
         self.visible.set(true);
+    }
+
+    fn request_power_off(
+        &mut self,
+        target: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mock {
+            self.mock_message = Some(
+                if target.is_some() {
+                    tr!("preview_single")
+                } else {
+                    tr!("preview_all")
+                }
+                .into(),
+            );
+            cx.notify();
+            return;
+        }
+        let all_displays = target.is_none();
+        let (needs_confirm, snapshot) = {
+            let panel = self.controls.read(cx);
+            if !panel.power_ready() {
+                return;
+            }
+            (
+                panel.needs_power_confirm(all_displays),
+                panel.snapshot_power_targets(target.as_deref()),
+            )
+        };
+        let Some(snapshot) = snapshot else {
+            return;
+        };
+        if !needs_confirm {
+            self.controls
+                .update(cx, |panel, cx| panel.power_off(target, cx));
+            return;
+        }
+        let cancel_focus = cx.focus_handle().tab_stop(true);
+        cancel_focus.focus(window, cx);
+        self.pending_power = Some(crate::app::power::PowerConfirmState {
+            target: snapshot,
+            dont_ask_again: false,
+            cancel_focus,
+            return_focus: None,
+        });
+        let desired_height = self.desired_height(self.controls.read(cx));
+        self.resize_for_content(desired_height, window, cx);
+        cx.notify();
+    }
+
+    fn cancel_power_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending_power.take().is_some() {
+            let desired_height = self.desired_height(self.controls.read(cx));
+            self.resize_for_content(desired_height, window, cx);
+            self.focus.focus(window, cx);
+            cx.notify();
+        }
     }
 
     fn hide_and_retire(
@@ -414,6 +486,7 @@ impl TrayBrightness {
         if !self.visible.replace(false) {
             return Ok(());
         }
+        self.pending_power = None;
         self.controls
             .update(cx, |panel, _| panel.tray_brightness_hidden());
         let result = hide_native(window);
@@ -573,6 +646,116 @@ impl Render for TrayBrightness {
         let theme = Theme::for_window(window, self.controls.read(cx).theme_choice);
         let surface = self.chrome.sync(window, theme.light);
         let tokens = PopoverTokens::for_theme(theme.light);
+        if let Some(confirm) = &self.pending_power {
+            let ready = self.controls.read(cx).power_ready();
+            let title = if let Some(name) = &confirm.target.display_name {
+                tr!("power_confirm_single_title", name = name)
+            } else if confirm.target.has_internal {
+                tr!("power_confirm_external_title").into()
+            } else {
+                tr!("power_confirm_all_title").into()
+            };
+            let checked = if confirm.dont_ask_again {
+                fluent_gpui::CheckState::Checked
+            } else {
+                fluent_gpui::CheckState::Unchecked
+            };
+            let target = confirm.target.clone();
+            let cancel_focus = confirm.cancel_focus.clone();
+            let owner_check = cx.entity().downgrade();
+            let confirm_body = div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .justify_between()
+                .p(px(BODY_PADDING))
+                .gap_2()
+                .child(
+                    popover::card(tokens)
+                        .flex_1()
+                        .p_3()
+                        .gap_2()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .line_height(px(18.))
+                                .text_color(theme.secondary)
+                                .child(tr!("power_warning")),
+                        )
+                        .child(
+                            fluent_gpui::CheckBox::new(
+                                "tray-power-dont-ask",
+                                tr!("dont_ask_again"),
+                            )
+                            .state(checked)
+                            .light_theme(theme.light)
+                            .with_accent(theme.accent)
+                            .on_state_changed(move |state, _, cx| {
+                                let _ = owner_check.update(cx, |popover, cx| {
+                                    if let Some(confirm) = popover.pending_power.as_mut() {
+                                        confirm.dont_ask_again =
+                                            state == fluent_gpui::CheckState::Checked;
+                                        cx.notify();
+                                    }
+                                });
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            theme
+                                .button(
+                                    "tray-power-cancel",
+                                    tr!("cancel"),
+                                    true,
+                                    cx.listener(|popover, _, window, cx| {
+                                        popover.cancel_power_confirm(window, cx);
+                                    }),
+                                )
+                                .focus(&cancel_focus),
+                        )
+                        .child(
+                            theme
+                                .styled_button(
+                                    "tray-power-confirm",
+                                    ButtonStyle::Accent,
+                                    ready,
+                                    cx.listener(move |popover, _, window, cx| {
+                                        let dont_ask = popover
+                                            .pending_power
+                                            .take()
+                                            .is_some_and(|c| c.dont_ask_again);
+                                        let target = target.clone();
+                                        let desired_height =
+                                            popover.desired_height(popover.controls.read(cx));
+                                        popover.resize_for_content(desired_height, window, cx);
+                                        popover.controls.update(cx, |panel, cx| {
+                                            panel.confirm_power_off(target, dont_ask, cx);
+                                        });
+                                        popover.focus.focus(window, cx);
+                                        cx.notify();
+                                    }),
+                                )
+                                .label(tr!("turn_off_action")),
+                        ),
+                );
+            return popover::shell("brightness-popover", theme, surface)
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|popover, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        popover.cancel_power_confirm(window, cx);
+                    }
+                }))
+                .on_action(|_: &crate::app::NextControl, window, cx| window.focus_next(cx))
+                .on_action(|_: &crate::app::PreviousControl, window, cx| window.focus_prev(cx))
+                .child(confirm_body);
+        }
         let send = self.send.clone();
         let mock = self.mock;
         let mock_view = cx.entity().downgrade();
@@ -607,7 +790,7 @@ impl Render for TrayBrightness {
             tr!("power_all").into()
         };
         let global_tooltip = global_label.clone();
-        let global_panel = self.controls.downgrade();
+        let tray_for_global = cx.entity().downgrade();
         let help_send = send.clone();
         let rows = self.controls.update(cx, |panel, cx| {
             div()
@@ -687,7 +870,6 @@ impl Render for TrayBrightness {
                                     )
                                 })
                                 .when(display.can_power_off(), |header| {
-                                    let power_panel = panel_view.clone();
                                     header.child(monitor_off_button(
                                         gpui::SharedString::from(format!(
                                             "monitor-off-{}",
@@ -696,18 +878,14 @@ impl Render for TrayBrightness {
                                         theme,
                                         enabled,
                                         label,
-                                        move |_, _, cx| {
-                                            if mock {
-                                                let _ = view.update(cx, |popover, cx| {
-                                                    popover.mock_message =
-                                                        Some(tr!("preview_single").into());
-                                                    cx.notify();
-                                                });
-                                            } else {
-                                                let _ = power_panel.update(cx, |panel, cx| {
-                                                    panel.power_off(Some(id.clone()), cx)
-                                                });
-                                            }
+                                        move |_, window, cx| {
+                                            let _ = view.update(cx, |popover, cx| {
+                                                popover.request_power_off(
+                                                    Some(id.clone()),
+                                                    window,
+                                                    cx,
+                                                );
+                                            });
                                         },
                                     ))
                                 }),
@@ -755,27 +933,28 @@ impl Render for TrayBrightness {
                                 .child(theme.muted().truncate().child(hint))
                                 .when(!checking, |el| {
                                     el.child(
-                                        theme
-                                            .styled_button(
-                                                gpui::SharedString::from(format!(
-                                                    "tray-help-{}",
-                                                    display.id
-                                                )),
-                                                ButtonStyle::Subtle,
-                                                !mock,
-                                                move |_, _, cx| {
-                                                    let _ = help_panel.update(cx, |panel, _| {
-                                                        panel
-                                                            .brightness_help_open
-                                                            .insert(help_id.clone());
-                                                    });
-                                                    let _ = help_send.try_send(Command::OpenHome);
-                                                },
-                                            )
-                                            .label(tr!("learn_more"))
-                                            .customize(|el| {
-                                                el.h(px(24.)).px_2().py_0().text_size(px(12.))
-                                            }),
+                                        fluent_gpui::HyperlinkButton::new(
+                                            gpui::SharedString::from(format!(
+                                                "tray-help-{}",
+                                                display.id
+                                            )),
+                                            tr!("learn_more"),
+                                        )
+                                        .compact(true)
+                                        .role(gpui::Role::Button)
+                                        .light_theme(theme.light)
+                                        .with_accent(theme.accent)
+                                        .enabled(!mock)
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                let _ = help_panel.update(cx, |panel, _| {
+                                                    panel
+                                                        .brightness_help_open
+                                                        .insert(help_id.clone());
+                                                });
+                                                let _ = help_send.try_send(Command::OpenHome);
+                                            },
+                                        ),
                                     )
                                 }),
                         )
@@ -862,17 +1041,10 @@ impl Render for TrayBrightness {
                                     "turn-off-all",
                                     ButtonStyle::Subtle,
                                     global_enabled,
-                                    move |_, _, cx| {
-                                        if mock {
-                                            let _ = mock_view.update(cx, |popover, cx| {
-                                                popover.mock_message =
-                                                    Some(tr!("preview_all").into());
-                                                cx.notify();
-                                            });
-                                        } else {
-                                            let _ = global_panel
-                                                .update(cx, |panel, cx| panel.power_off(None, cx));
-                                        }
+                                    move |_, window, cx| {
+                                        let _ = tray_for_global.update(cx, |popover, cx| {
+                                            popover.request_power_off(None, window, cx);
+                                        });
                                     },
                                 )
                                 .icon(monitor_off_icon())
