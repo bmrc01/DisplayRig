@@ -32,12 +32,12 @@ O controle de brilho por hardware e o desligamento de monitores externos exigem 
   <SortTitle _locID="App_SortTitle"></SortTitle>
   <VoiceTitle _locID="App_VoiceTitle">Display Rig</VoiceTitle>
   <DevStudio _locID="App_DevStudio"></DevStudio>
-  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.8.0
+  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.9.0
 
-• O DisplayRig agora está disponível em português do Brasil e inglês.
-• Novo guia de boas-vindas e dicas rápidas para salvar seu primeiro perfil e usar brilho, perfis e atalhos.
-• Menu da bandeja renovado com submenu para trocar de perfil e menu de opções mais limpo em cada perfil salvo.
-• Melhoria no layout das páginas em telas maiores, e desativar a tela principal no editor de perfis agora escolhe automaticamente outra tela ativa como principal.</ReleaseNotes>
+• Restaure automaticamente o brilho salvo de cada monitor quando o DisplayRig iniciar (opcional em Configurações).
+• Dicas interativas no app, ajuda sobre conteúdo SDR e orientação mais clara quando um monitor não oferece controle de brilho.
+• Confirmação antes de desligar monitores pela tela inicial ou pela bandeja, com ocultação do controle para telas internas de notebook.
+• Ajuste de brilho mais suave ao arrastar e exibição mais precisa das taxas de atualização, alinhada às Configurações de tela do Windows.</ReleaseNotes>
   <ScreenshotCaptions>
     <Caption DesktopImage="01-profiles.png" _locID="App_caption1">O perfil Desk está em uso. Solte as teclas para mudar para o perfil TV.</Caption>
     <Caption DesktopImage="02-layout.png" _locID="App_caption2">O monitor vertical fica à esquerda da tela principal, configurada em 2560 × 1440 a 144 Hz.</Caption>

@@ -32,12 +32,12 @@ External monitor brightness and power-off commands require DDC/CI support and ma
   <SortTitle _locID="App_SortTitle"></SortTitle>
   <VoiceTitle _locID="App_VoiceTitle">Display Rig</VoiceTitle>
   <DevStudio _locID="App_DevStudio"></DevStudio>
-  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.8.0
+  <ReleaseNotes _locID="App_ReleaseNotes">DisplayRig 0.9.0
 
-• DisplayRig is now available in Brazilian Portuguese and English.
-• Added a welcome guide and quick tips to help you save your first profile and use brightness, profiles, and shortcuts.
-• Refreshed the tray menu with a submenu for switching profiles and a cleaner options menu for each saved profile.
-• Improved page layout on wider screens, and turning off the main display in the profile editor now automatically picks another active display as main.</ReleaseNotes>
+• Restore saved per-monitor brightness automatically when DisplayRig starts (optional in Settings).
+• Interactive quick tips, SDR help, and clearer guidance when a monitor doesn’t report brightness controls.
+• Added confirmation before turning monitors off from Home or the system tray, and hid power-off controls for internal laptop panels.
+• Smoother brightness slider dragging and more accurate refresh-rate formatting matching Windows Display settings.</ReleaseNotes>
   <ScreenshotCaptions>
     <Caption DesktopImage="01-profiles.png" _locID="App_caption1">Desk is in use. Release the shortcut keys to switch to TV.</Caption>
     <Caption DesktopImage="02-layout.png" _locID="App_caption2">The portrait display sits to the left of the main monitor, set to 2560 × 1440 at 144 Hz.</Caption>
