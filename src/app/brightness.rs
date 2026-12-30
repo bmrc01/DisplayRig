@@ -292,11 +292,11 @@ impl DisplayPanel {
     }
 
     pub(super) fn hdr_ready(&self) -> bool {
-        self.power_ready() && !self.refresh_in_flight && !self.preview_mock
+        self.power_ready() && !self.refresh_in_flight
     }
 
     pub(super) fn toggle_hdr(&mut self, id: String, enabled: bool, cx: &mut Context<Self>) {
-        if !self.hdr_ready() {
+        if self.preview_mock || !self.hdr_ready() {
             return;
         }
         self.work(

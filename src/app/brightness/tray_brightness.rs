@@ -844,9 +844,15 @@ impl Render for TrayBrightness {
                                             .styled_button(
                                                 gpui::SharedString::from(format!("hdr-{target}")),
                                                 style,
-                                                panel.hdr_ready() && !mock,
+                                                panel.hdr_ready(),
                                                 cx.listener(move |panel, _, _, cx| {
-                                                    panel.toggle_hdr(target.clone(), !active, cx);
+                                                    if !mock {
+                                                        panel.toggle_hdr(
+                                                            target.clone(),
+                                                            !active,
+                                                            cx,
+                                                        );
+                                                    }
                                                 }),
                                             )
                                             .label(tr!("hdr"))

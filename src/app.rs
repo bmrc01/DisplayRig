@@ -169,6 +169,7 @@ struct DisplayPanel {
     mica: MicaChrome,
     app_settings: AppSettings,
     preview_mock: bool,
+    store_screenshot: bool,
     page: Page,
     quick_guide: pages::QuickGuide,
     anchors: pages::UiAnchors,

@@ -194,7 +194,9 @@ impl DisplayPanel {
             .child(
                 fluent_gpui::SettingsExpander::new("diagnostics", tr!("diagnostic_data"))
                     .header_icon(icon("\u{e9d9}", 20.))
-                    .description(if crate::analytics::is_preview() {
+                    .description(if self.store_screenshot {
+                        tr!("sharing_hint")
+                    } else if crate::analytics::is_preview() {
                         tr!("preview")
                     } else if crate::analytics::available() {
                         tr!("sharing_hint")
@@ -448,10 +450,11 @@ impl DisplayPanel {
         let owner = cx.entity().downgrade();
         fluent_gpui::ToggleSwitch::new("analytics", tr!("diagnostic_data"))
             .state_labels(tr!("off"), tr!("on"))
-            .on(crate::analytics::enabled())
+            .on(!self.store_screenshot && crate::analytics::enabled())
             .enabled(
-                crate::analytics::available()
-                    && (!self.preview_mock || crate::analytics::is_preview()),
+                self.store_screenshot
+                    || (crate::analytics::available()
+                        && (!self.preview_mock || crate::analytics::is_preview())),
             )
             .light_theme(theme.light)
             .with_accent(theme.accent)

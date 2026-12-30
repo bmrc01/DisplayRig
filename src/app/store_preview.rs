@@ -172,6 +172,7 @@ fn build_panel(
     let mut panel = DisplayPanel {
         page,
         preview_mock: true,
+        store_screenshot: true,
         packaged: true,
         theme_choice,
         power_controls_fresh: true,
@@ -236,6 +237,7 @@ async fn open_main_at(
 }
 
 pub(crate) fn run(scene: &str) {
+    crate::i18n::Language::English.apply();
     let scene = scene.to_owned();
     gpui_platform::application()
         .with_quit_mode(QuitMode::Explicit)
@@ -357,7 +359,7 @@ pub(crate) fn run(scene: &str) {
                                 build_panel(Page::Settings, ThemeChoice::Light, false, &fixture)
                             })
                         });
-                        open_main_at(panel, size(px(1140.), px(1180.)), (0., -10.), cx)
+                        open_main_at(panel, size(px(1140.), px(1100.)), (0., -40.), cx)
                             .await
                             .expect("open settings main");
                     }
