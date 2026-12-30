@@ -46,7 +46,7 @@ When applying a profile with confirmation, you have 15 seconds to keep the new l
 
 Click the DisplayRig icon in the system tray to adjust brightness per monitor, toggle **HDR**, or turn off individual monitors or all active screens at once. If you don't see the icon, open **Show hidden icons** next to the Windows clock.
 
-You can also press **Ctrl + Alt + Shift + ↑ / ↓** to adjust brightness with a compact on-screen indicator (configurable under **Settings** and **Shortcuts**).
+You can also press **Ctrl + Alt + Shift + ↑ / ↓** to adjust brightness with a compact on-screen indicator (configurable under **Settings** and **Shortcuts**), and optionally restore your last saved per-monitor brightness automatically on startup.
 
 ### Adjust SDR brightness with HDR on
 
