@@ -154,7 +154,11 @@ fn main() {
         }
         return;
     }
-    let mut first_run = false;
+    #[cfg(debug_assertions)]
+    let simulated_first_run = std::env::args().any(|arg| arg == "--first-run");
+    #[cfg(not(debug_assertions))]
+    let simulated_first_run = false;
+    let mut first_run = simulated_first_run;
     velopack::VelopackApp::build()
         .set_auto_apply_on_startup(matches!(&instance, Ok(Some(_))))
         .on_first_run(|_| first_run = true)
@@ -164,7 +168,13 @@ fn main() {
         .run();
 
     match instance {
-        Ok(Some(_instance)) => run(first_run, false),
+        Ok(Some(_instance)) => {
+            #[cfg(debug_assertions)]
+            if simulated_first_run {
+                analytics::preview(true);
+            }
+            run(first_run, false);
+        }
         Ok(None) => {}
         Err(error) => tray::show_error(&tr!("run_error", error = format!("{error:#}"))),
     }

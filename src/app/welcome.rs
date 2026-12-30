@@ -3,6 +3,8 @@ use gpui::{
     Bounds, Context, FocusHandle, FontWeight, Image, ImageFormat, KeyDownEvent, Window,
     WindowBounds, WindowOptions, div, img, prelude::*, px, size,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use super::theme::ButtonStyle;
@@ -110,6 +112,21 @@ async fn open_window(
                 ..Default::default()
             },
             move |window, cx| {
+                let opened_revision = crate::analytics::consent_revision();
+                let handled = Rc::new(Cell::new(false));
+                let close_handled = Rc::clone(&handled);
+                let close_commands = commands.clone();
+                window.on_window_should_close(cx, move |_, cx| {
+                    dismiss_welcome(
+                        show,
+                        presentation,
+                        opened_revision,
+                        &close_handled,
+                        close_commands.as_ref(),
+                        || cx.refresh_windows(),
+                    );
+                    true
+                });
                 cx.new(|cx| {
                     let focus = cx.focus_handle();
                     focus.focus(window, cx);
@@ -118,9 +135,8 @@ async fn open_window(
                         cx.notify();
                     })
                     .detach();
-                    let opened_revision = crate::analytics::consent_revision();
-                    // Covers the title bar, Alt+F4, Escape and app shutdown. A choice
-                    // made in Settings while this window was open takes precedence.
+                    // Covers app shutdown and any close path where the window is dropped
+                    // directly. Never sends navigation commands here.
                     cx.on_release(move |_, _| {
                         if show
                             && presentation.ask
@@ -147,6 +163,8 @@ async fn open_window(
                         presentation,
                         opened_revision,
                         share_diagnostics: true,
+                        show,
+                        handled,
                         commands,
                     }
                 })
@@ -154,6 +172,35 @@ async fn open_window(
         )
         .await?;
     Ok(handle.into())
+}
+
+fn dismiss_welcome(
+    show: bool,
+    presentation: Presentation,
+    opened_revision: u64,
+    handled: &Cell<bool>,
+    commands: Option<&async_channel::Sender<Command>>,
+    on_consent_updated: impl FnOnce(),
+) {
+    if handled.replace(true) || !show || presentation.preview {
+        return;
+    }
+    if presentation.ask
+        && crate::analytics::needs_choice()
+        && crate::analytics::consent_revision() == opened_revision
+    {
+        if let Err(error) = crate::analytics::set_enabled(false) {
+            crate::tray::show_error(&error.to_string());
+        } else {
+            on_consent_updated();
+        }
+    }
+    if presentation.onboarding
+        && let Some(commands) = commands
+        && commands.try_send(Command::OpenOnboarding).is_err()
+    {
+        crate::tray::show_error(tr!("could_not_open_displayrig"));
+    }
 }
 
 struct Welcome {
@@ -164,11 +211,16 @@ struct Welcome {
     presentation: Presentation,
     opened_revision: u64,
     share_diagnostics: bool,
+    show: bool,
+    handled: Rc<Cell<bool>>,
     commands: Option<async_channel::Sender<Command>>,
 }
 
 impl Welcome {
     fn finish(&self, allow: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.handled.get() {
+            return;
+        }
         if let Some(on) = allow
             && (self.presentation.preview
                 || (crate::analytics::needs_choice()
@@ -192,6 +244,19 @@ impl Welcome {
                 return;
             }
         }
+        self.handled.set(true);
+        window.remove_window();
+    }
+
+    fn dismiss(&self, window: &mut Window, cx: &mut Context<Self>) {
+        dismiss_welcome(
+            self.show,
+            self.presentation,
+            self.opened_revision,
+            &self.handled,
+            self.commands.as_ref(),
+            || cx.refresh_windows(),
+        );
         window.remove_window();
     }
 }
@@ -242,23 +307,11 @@ impl Render for Welcome {
         };
         let privacy_link = || {
             div().flex().child(
-                div()
-                    .id("welcome-privacy")
-                    .cursor_pointer()
-                    .track_focus(&self.privacy)
-                    .tab_stop(true)
-                    .role(gpui::Role::Link)
-                    .focus_visible(|style| style.bg(theme.selection))
-                    .on_key_down(|event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key == "enter" {
-                            cx.stop_propagation();
-                            cx.open_url(crate::analytics::POLICY);
-                        }
-                    })
-                    .text_size(px(13.))
-                    .text_color(theme.accent)
-                    .underline()
-                    .child(tr!("privacy"))
+                fluent_gpui::HyperlinkButton::new("welcome-privacy", tr!("privacy"))
+                    .compact(true)
+                    .light_theme(theme.light)
+                    .with_accent(theme.accent)
+                    .focus(&self.privacy)
                     .on_click(|_, _, cx| cx.open_url(crate::analytics::POLICY)),
             )
         };
@@ -350,12 +403,12 @@ impl Render for Welcome {
             .track_focus(&self.focus)
             .on_action(|_: &super::NextControl, window, cx| window.focus_next(cx))
             .on_action(|_: &super::PreviousControl, window, cx| window.focus_prev(cx))
-            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    window.remove_window();
+                    view.dismiss(window, cx);
                 }
-            })
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -409,5 +462,49 @@ pub(super) async fn capture_fixtures(cx: &mut gpui::AsyncApp) {
                 })
                 .unwrap()
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn onboarding_dismiss_sends_open_home_once_and_consent_only_stays_silent() {
+        let (tx, rx) = async_channel::unbounded();
+        let handled = Cell::new(false);
+        let onboarding = Presentation {
+            onboarding: true,
+            ask: false,
+            packaged: false,
+            preview: false,
+        };
+        dismiss_welcome(true, onboarding, 0, &handled, Some(&tx), || {});
+        // Second dismissal must be idempotent.
+        dismiss_welcome(true, onboarding, 0, &handled, Some(&tx), || {});
+        assert!(matches!(rx.try_recv(), Ok(Command::OpenOnboarding)));
+        assert!(rx.try_recv().is_err());
+
+        // Consent-only dismissal must never open Home.
+        let consent_only = Presentation {
+            onboarding: false,
+            ask: false,
+            packaged: false,
+            preview: false,
+        };
+        let handled_consent = Cell::new(false);
+        dismiss_welcome(true, consent_only, 0, &handled_consent, Some(&tx), || {});
+        assert!(rx.try_recv().is_err());
+
+        // Preview dismissal must have no side effects.
+        let preview = Presentation {
+            onboarding: true,
+            ask: false,
+            packaged: false,
+            preview: true,
+        };
+        let handled_preview = Cell::new(false);
+        dismiss_welcome(true, preview, 0, &handled_preview, Some(&tx), || {});
+        assert!(rx.try_recv().is_err());
     }
 }
