@@ -17,6 +17,7 @@
   </Dependencies>
   <Resources>
     <Resource Language="en-US" />
+    <Resource Language="pt-BR" />
   </Resources>
   <Applications>
     <Application Id="DisplayRig" Executable="displayrig.exe" uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">

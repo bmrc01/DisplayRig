@@ -20,10 +20,21 @@ $storeDir = Join-Path $repoRoot 'store'
 $pdpsRoot = Join-Path $storeDir 'pdps'
 $mediaDir = Join-Path $storeDir 'media'
 $configPath = Join-Path $storeDir 'sbconfig.json'
+$manifestPath = Join-Path $repoRoot 'packaging\msix\AppxManifest.xml'
 
 if (-not (Test-Path -LiteralPath $configPath)) { throw "Missing $configPath" }
 if (-not (Test-Path -LiteralPath $pdpsRoot)) { throw "Missing $pdpsRoot" }
 if (-not (Test-Path -LiteralPath $mediaDir)) { throw "Missing $mediaDir" }
+if (-not (Test-Path -LiteralPath $manifestPath)) { throw "Missing $manifestPath" }
+
+[xml]$appxManifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8
+$manifestNs = New-Object System.Xml.XmlNamespaceManager($appxManifest.NameTable)
+$manifestNs.AddNamespace('m', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
+$manifestLocales = @{}
+foreach ($res in $appxManifest.SelectNodes('/m:Package/m:Resources/m:Resource', $manifestNs)) {
+    $lang = ($res.GetAttribute('Language')).Trim()
+    if ($lang) { $manifestLocales[$lang.ToLowerInvariant()] = $lang }
+}
 
 if ($ExpectedVersion -and $ExpectedVersion -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
     throw "Invalid ExpectedVersion '$ExpectedVersion' (expected X.Y.Z)."
@@ -106,9 +117,9 @@ foreach ($file in $pdpFiles) {
     $shortDesc = ($doc.SelectSingleNode('/p:ProductDescription/p:ShortDescription', $ns).InnerText).Trim()
     $releaseNotes = ($doc.SelectSingleNode('/p:ProductDescription/p:ReleaseNotes', $ns).InnerText).Trim()
 
-    if ($locale -ieq 'en-US' -and $appStoreName) {
-        $errors.Add("${locale}: AppStoreName must be empty because AppxManifest.xml declares DisplayName for en-US")
-    } elseif ($locale -ine 'en-US' -and -not $appStoreName) {
+    if ($manifestLocales.ContainsKey($localeKey) -and $appStoreName) {
+        $errors.Add("${locale}: AppStoreName must be empty because AppxManifest.xml declares DisplayName for ${locale}")
+    } elseif (-not $manifestLocales.ContainsKey($localeKey) -and -not $appStoreName) {
         $errors.Add("${locale}: AppStoreName must be set because AppxManifest.xml does not localize this language")
     }
 

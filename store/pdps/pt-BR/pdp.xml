@@ -5,7 +5,7 @@
   Release=""
   language="pt-br"
   xml:lang="pt-br">
-  <AppStoreName _locID="App_AppStoreName">DisplayRig</AppStoreName>
+  <AppStoreName _locID="App_AppStoreName"></AppStoreName>
   <Keywords>
     <!-- Até 7 palavras-chave, máx. 40 caracteres cada, máx. 21 palavras no total -->
     <Keyword _locID="App_keyword1">brilho do monitor</Keyword>

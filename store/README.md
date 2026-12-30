@@ -21,7 +21,7 @@ store/
 
 ### Adding a language
 
-Add `store/pdps/<locale>/pdp.xml` with translated text and screenshot captions. Set `<AppStoreName>DisplayRig</AppStoreName>` for languages not declared in `packaging/msix/AppxManifest.xml` (leave it empty for `en-US`). Because `MediaFallbackLanguage` points to `media`, every language reuses `store/media/*.png` automatically.
+Add `store/pdps/<locale>/pdp.xml` with translated text and screenshot captions. Set `<AppStoreName>DisplayRig</AppStoreName>` for languages not declared in `packaging/msix/AppxManifest.xml` (leave it empty for languages declared in `AppxManifest.xml`, such as `en-US` and `pt-BR`). Because `MediaFallbackLanguage` points to `media`, every language reuses `store/media/*.png` automatically.
 
 ## Commands
 
