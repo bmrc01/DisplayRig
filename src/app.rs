@@ -201,6 +201,7 @@ struct DisplayPanel {
     switching: bool,
     close_requested: bool,
     brightness_drag: Option<(WindowId, BrightnessTarget)>,
+    pending_restore: BTreeMap<String, u32>,
     brightness_updates: BTreeMap<BrightnessTarget, BrightnessUpdate>,
     color_watch: Option<gpui::Task<()>>,
     brightness_retry: Option<gpui::Task<()>>,
@@ -388,6 +389,9 @@ impl DisplayPanel {
         } else if !self.queued_brightness.is_empty() {
             let steps = std::mem::take(&mut self.queued_brightness);
             self.step_all_brightness(&steps, cx);
+        }
+        if !self.refresh_in_flight && !self.busy && !self.switching {
+            self.restore_saved_brightness(cx);
         }
         self.schedule_brightness_recovery(cx);
     }

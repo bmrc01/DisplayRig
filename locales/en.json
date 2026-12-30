@@ -161,6 +161,8 @@
   "appearance": "Appearance & behavior",
   "theme": "App theme",
   "flyout": "Show flyout while adjusting brightness",
+  "restore_brightness": "Restore brightness on startup",
+  "restore_brightness_hint": "When DisplayRig starts, reapply the last brightness set in the app for each monitor.",
   "flyout_hint": "Display a compact indicator when using brightness shortcuts.",
   "startup": "Start with Windows",
   "display_profiles": "Display profiles",

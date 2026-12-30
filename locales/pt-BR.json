@@ -161,6 +161,8 @@
   "appearance": "Aparência e comportamento",
   "theme": "Tema do aplicativo",
   "flyout": "Mostrar indicador ao ajustar o brilho",
+  "restore_brightness": "Restaurar brilho ao iniciar",
+  "restore_brightness_hint": "Ao iniciar o DisplayRig, reaplicar o último brilho definido no app para cada monitor.",
   "flyout_hint": "Exibe um indicador compacto ao usar os atalhos de brilho.",
   "startup": "Iniciar com o Windows",
   "display_profiles": "Perfis de tela",

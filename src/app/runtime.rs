@@ -53,7 +53,7 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                 updates: if packaged { None } else { Updates::start(cx) },
                 ..WindowManager::default()
             }));
-            ui.borrow_mut().panel(cx).update(cx, |panel, _| {
+            ui.borrow_mut().panel(cx).update(cx, |panel, cx| {
                 match Hotkeys::new(send.clone()) {
                     Ok(hotkeys) => panel.hotkeys = Some(hotkeys),
                     Err(error) => {
@@ -62,6 +62,10 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                     }
                 }
                 panel.sync_shortcuts();
+                if let Some(levels) = &panel.app_settings.restore_brightness {
+                    panel.pending_restore = levels.clone();
+                    panel.request_refresh(cx);
+                }
             });
             let on_close = Rc::clone(&ui);
             cx.on_window_closed(move |cx, closed| {
@@ -648,7 +652,7 @@ impl WindowManager {
                     packaged: self.packaged,
                     updates: self.updates.clone(),
                     theme_choice: ThemeChoice::load(),
-                    app_settings: self.initial_settings,
+                    app_settings: self.initial_settings.clone(),
                     profiles: Profiles::load().ok(),
                     ..DisplayPanel::default()
                 }

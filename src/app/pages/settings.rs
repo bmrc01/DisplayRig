@@ -16,9 +16,10 @@ use gpui::{Context, Div, Window, prelude::*};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub(in crate::app) struct AppSettings {
+    pub restore_brightness: Option<std::collections::BTreeMap<String, u32>>,
     pub language: Language,
     pub show_brightness_flyout: bool,
     pub seen_welcome_tour: bool,
@@ -31,6 +32,7 @@ pub(in crate::app) struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            restore_brightness: None,
             language: Language::default(),
             show_brightness_flyout: true,
             seen_welcome_tour: false,
@@ -57,12 +59,12 @@ impl AppSettings {
             .unwrap_or_default()
     }
 
-    pub(in crate::app) fn save(self) -> Result<()> {
+    pub(in crate::app) fn save(&self) -> Result<()> {
         let dir = crate::data_dir()?;
         self.save_to(&dir.join("settings.json"))
     }
 
-    fn save_to(self, path: &Path) -> Result<()> {
+    fn save_to(&self, path: &Path) -> Result<()> {
         let result = || -> Result<()> {
             let dir = path.parent().context(tr!("missing_folder"))?;
             fs::create_dir_all(dir)?;
@@ -138,6 +140,17 @@ impl DisplayPanel {
             .when_some(self.startup_error.as_ref(), |el, error| {
                 el.child(theme.muted().text_color(theme.error).child(error.clone()))
             })
+            .child(
+                theme.control_card(
+                    theme
+                        .control_row(
+                            icon("\u{e81c}", 20.), // History
+                            tr!("restore_brightness"),
+                            Some(tr!("restore_brightness_hint").into()),
+                        )
+                        .toggle_switch(self.restore_brightness_switch(theme, cx)),
+                ),
+            )
             .child(section_title(tr!("display_profiles")).mt_5().mb_1())
             .child(
                 theme.control_card(
@@ -235,7 +248,7 @@ impl DisplayPanel {
         update: impl FnOnce(&mut AppSettings),
         cx: &mut Context<Self>,
     ) -> bool {
-        let mut next = self.app_settings;
+        let mut next = self.app_settings.clone();
         update(&mut next);
         if next == self.app_settings {
             return true;
@@ -270,7 +283,7 @@ impl DisplayPanel {
         }
         let next = AppSettings {
             language,
-            ..self.app_settings
+            ..self.app_settings.clone()
         };
         if !self.preview_mock
             && let Err(error) = next.save()
@@ -387,7 +400,7 @@ impl DisplayPanel {
                         return;
                     }
                     if panel.app_settings.show_brightness_flyout != enabled {
-                        let mut next = panel.app_settings;
+                        let mut next = panel.app_settings.clone();
                         next.show_brightness_flyout = enabled;
                         match next.save() {
                             Ok(()) => panel.app_settings = next,
@@ -453,6 +466,33 @@ impl DisplayPanel {
             })
     }
 
+    fn restore_brightness_switch(
+        &self,
+        theme: Theme,
+        cx: &Context<Self>,
+    ) -> fluent_gpui::ToggleSwitch {
+        let owner = cx.entity().downgrade();
+        fluent_gpui::ToggleSwitch::new("restore-brightness", tr!("restore_brightness"))
+            .state_labels(tr!("off"), tr!("on"))
+            .on(self.app_settings.restore_brightness.is_some())
+            .light_theme(theme.light)
+            .with_accent(theme.accent)
+            .on_changed(move |enabled, _, cx| {
+                let _ = owner.update(cx, |panel, cx| {
+                    let levels = enabled.then(|| {
+                        panel
+                            .active_displays()
+                            .filter_map(|d| Some((d.id.clone(), d.brightness?)))
+                            .collect()
+                    });
+                    if panel.update_app_settings(|s| s.restore_brightness = levels, cx) {
+                        panel.pending_restore.clear();
+                    }
+                    cx.notify();
+                });
+            })
+    }
+
     fn startup_switch(&self, theme: Theme, cx: &Context<Self>) -> fluent_gpui::ToggleSwitch {
         let owner = cx.entity().downgrade();
         fluent_gpui::ToggleSwitch::new("start-with-windows", tr!("startup"))
@@ -490,6 +530,7 @@ mod tests {
             fs::write(&path, json)?;
             let mut settings = AppSettings::load_from(&path);
             assert_eq!(settings.language, Language::System);
+            assert!(settings.restore_brightness.is_none());
             assert!(!settings.show_brightness_flyout);
             for language in [Language::Portuguese, Language::English, Language::System] {
                 settings.language = language;
@@ -522,6 +563,7 @@ mod tests {
         assert_eq!(AppSettings::load_from(&path), enabled);
 
         let custom = AppSettings {
+            restore_brightness: Some([("monitor".into(), 37)].into()),
             language: Language::Portuguese,
             show_brightness_flyout: false,
             seen_welcome_tour: true,

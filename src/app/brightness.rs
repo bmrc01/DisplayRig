@@ -43,6 +43,28 @@ fn merge_brightness(current: &mut [Display], scanned: Vec<Display>) -> bool {
 }
 
 #[test]
+fn restore_matches_monitors_once_and_waits_for_missing_controls() {
+    let mut panel = DisplayPanel {
+        displays: displays::preview_displays(),
+        ..Default::default()
+    };
+    for (i, d) in panel.displays.iter_mut().take(2).enumerate() {
+        d.active = true;
+        d.brightness = Some(50);
+        d.brightness_control = Some(std::sync::Arc::new(displays::BrightnessControl::fixture()));
+        panel.pending_restore.insert(d.id.clone(), 20 + i as u32);
+    }
+    let control = panel.displays[0].brightness_control.take();
+    let target = |i: usize| BrightnessTarget::Hardware(panel.displays[i].id.clone());
+    let first = target(0);
+    let second = target(1);
+    assert_eq!(panel.take_ready_levels(), vec![(second, 21)]);
+    panel.displays[0].brightness_control = control;
+    assert_eq!(panel.take_ready_levels(), vec![(first, 20)]);
+    assert!(panel.take_ready_levels().is_empty());
+}
+
+#[test]
 fn recovery_only_fills_missing_levels_and_rejects_stale_topology() {
     let mut current = crate::displays::preview_displays();
     let mut fresh = current.clone();
@@ -463,6 +485,31 @@ impl DisplayPanel {
         self.queue_brightness(id, level, dragging, cx);
     }
 
+    pub(super) fn restore_saved_brightness(&mut self, cx: &mut Context<Self>) {
+        if self.pending_restore.is_empty() {
+            return;
+        }
+        for (id, level) in self.take_ready_levels() {
+            self.enqueue_level(&id, level, false, cx);
+        }
+    }
+
+    fn take_ready_levels(&mut self) -> Vec<(BrightnessTarget, u32)> {
+        let mut ready = Vec::new();
+        for display in &self.displays {
+            if display.active
+                && display.brightness.is_some()
+                && display.brightness_control.is_some()
+                && let Some(level) = self.pending_restore.remove(&display.id)
+                && level <= 100
+                && display.brightness != Some(level)
+            {
+                ready.push((BrightnessTarget::Hardware(display.id.clone()), level));
+            }
+        }
+        ready
+    }
+
     fn queue_brightness(
         &mut self,
         id: &BrightnessTarget,
@@ -480,6 +527,9 @@ impl DisplayPanel {
             self.power_probe_paused
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
+        if let BrightnessTarget::Hardware(monitor) = id {
+            self.pending_restore.remove(monitor);
+        }
         // Once per burst of input: drags, wheel ticks and repeated keys share a session.
         if self.brightness_updates.is_empty() {
             let control = match id {
@@ -494,6 +544,16 @@ impl DisplayPanel {
                 ],
             );
         }
+        self.enqueue_level(id, level, preview, cx);
+    }
+
+    fn enqueue_level(
+        &mut self,
+        id: &BrightnessTarget,
+        level: u32,
+        preview: bool,
+        cx: &mut Context<Self>,
+    ) {
         let update = self
             .brightness_updates
             .entry(id.to_owned())
@@ -650,8 +710,20 @@ impl DisplayPanel {
                         self.brightness_attempt = 0;
                     }
                 }
-                (BrightnessRequest::Read, Ok(_)) => {
+                (BrightnessRequest::Read, Ok(actual)) => {
                     self.brightness_updates.remove(&id);
+                    if let BrightnessTarget::Hardware(monitor) = id
+                        && self.app_settings.restore_brightness.is_some()
+                    {
+                        self.update_app_settings(
+                            |s| {
+                                if let Some(levels) = &mut s.restore_brightness {
+                                    levels.insert(monitor, actual);
+                                }
+                            },
+                            cx,
+                        );
+                    }
                 }
             }
         }
