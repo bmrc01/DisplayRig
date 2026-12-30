@@ -14,6 +14,8 @@ pub use controls::{
     content_dialog::{ContentDialog, DialogAction},
     drop_down_button::DropDownButton,
     expander::Expander,
+    flyout::{DismissReason, Flyout, FlyoutAnchor},
+    hyperlink_button::HyperlinkButton,
     info_bar::{InfoBar, InfoSeverity},
     lists::{ListView, MenuCheckKind, MenuFlyout, MenuFlyoutItem},
     navigation_view::{
@@ -26,6 +28,7 @@ pub use controls::{
     scroll_viewer::ScrollViewer,
     settings::{SettingsCard, SettingsContentAlignment, SettingsExpander},
     slider::Slider,
+    teaching_tip::TeachingTip,
     text_box::{TextBox, bind_text_box_keys},
     title_bar::TitleBar,
     toggle_switch::ToggleSwitch,

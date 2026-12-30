@@ -222,3 +222,216 @@ fn menu_flyout_and_dropdown_button_open_navigate_and_invoke_commands() {
     press(cx, "enter"); // invokes 15 and closes cascade
     assert_eq!(sample.read_with(cx, |s, _| s.invoked.clone()), vec![11, 15]);
 }
+
+struct OverlaySample {
+    anchor: crate::FlyoutAnchor,
+    anchor_mounted: bool,
+    link_focus: FocusHandle,
+    flyout_focus: FocusHandle,
+    link_clicks: u32,
+    link_enabled: bool,
+    flyout_open: bool,
+    tip_open: bool,
+    tip_preserve_focus: bool,
+    dismisses: Vec<crate::DismissReason>,
+    tip_actions: u32,
+}
+
+impl Render for OverlaySample {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let owner_flyout = cx.entity().downgrade();
+        let owner_tip = cx.entity().downgrade();
+        let owner_action = cx.entity().downgrade();
+        div()
+            .size_full()
+            .p(px(80.))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_4()
+            .when(self.anchor_mounted, |el| {
+                el.child(
+                    div()
+                        .relative()
+                        .child(
+                            crate::HyperlinkButton::new("sample-link", "Learn more")
+                                .focus(&self.link_focus)
+                                .enabled(self.link_enabled)
+                                .on_click(cx.listener(|sample, _, _, cx| {
+                                    sample.link_clicks += 1;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(self.anchor.measure()),
+                )
+            })
+            .child(
+                crate::Flyout::new(
+                    "sample-flyout",
+                    div().child(
+                        Button::new("flyout-inner", "Cancel").focus(&self.flyout_focus),
+                    ),
+                )
+                .anchor(&self.anchor)
+                .open(self.flyout_open)
+                .initial_focus(&self.flyout_focus)
+                .on_dismiss(move |reason, _, cx| {
+                    let _ = owner_flyout.update(cx, |sample, cx| {
+                        sample.flyout_open = false;
+                        sample.dismisses.push(reason);
+                        cx.notify();
+                    });
+                }),
+            )
+            .child(
+                crate::TeachingTip::new("sample-tip")
+                    .target(&self.anchor)
+                    .title("Profile saved")
+                    .subtitle("Right-click the tray icon.")
+                    .open(self.tip_open)
+                    .light_dismiss(true)
+                    .preserve_focus(self.tip_preserve_focus)
+                    .action_button("Next", move |_, _, cx| {
+                        let _ = owner_action.update(cx, |sample, cx| {
+                            sample.tip_actions += 1;
+                            cx.notify();
+                        });
+                    })
+                    .on_dismiss(move |reason, _, cx| {
+                        let _ = owner_tip.update(cx, |sample, cx| {
+                            sample.tip_open = false;
+                            sample.dismisses.push(reason);
+                            cx.notify();
+                        });
+                    }),
+            )
+    }
+}
+
+#[test]
+fn hyperlink_button_flyout_and_teaching_tip_handle_keyboard_focus_and_dismissal() {
+    let mut app = TestAppContext::single();
+    app.update(|cx| cx.set_reduce_motion(true));
+    let (sample, cx) = app.add_window_view(|_, cx| OverlaySample {
+        anchor: crate::FlyoutAnchor::new(),
+        anchor_mounted: true,
+        link_focus: cx.focus_handle(),
+        flyout_focus: cx.focus_handle(),
+        link_clicks: 0,
+        link_enabled: true,
+        flyout_open: false,
+        tip_open: false,
+        tip_preserve_focus: true,
+        dismisses: Vec::new(),
+        tip_actions: 0,
+    });
+    sample.update_in(cx, |s, w, cx| {
+        w.focus(&s.link_focus, cx);
+        cx.notify();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+
+    // HyperlinkButton activates once each for Enter, Space, and pointer click.
+    press(cx, "enter");
+    press(cx, "space");
+    let link_pos = cx.update(|w, cx| {
+        let bounds = sample
+            .read(cx)
+            .anchor
+            .bounds_in(w)
+            .expect("anchor measured");
+        bounds.center()
+    });
+    cx.simulate_click(link_pos, Modifiers::none());
+    assert_eq!(sample.read_with(cx, |s, _| s.link_clicks), 3);
+
+    // Disabled HyperlinkButton ignores input.
+    sample.update(cx, |s, cx| {
+        s.link_enabled = false;
+        cx.notify();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.simulate_click(link_pos, Modifiers::none());
+    assert_eq!(sample.read_with(cx, |s, _| s.link_clicks), 3);
+
+    // Re-enable link, focus it, open Flyout: focuses inner control and restores focus on Escape.
+    sample.update_in(cx, |s, w, cx| {
+        s.link_enabled = true;
+        w.focus(&s.link_focus, cx);
+        s.flyout_open = true;
+        cx.notify();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.run_until_parked();
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(cx.update(|w, cx| sample.read(cx).flyout_focus.is_focused(w)));
+
+    press(cx, "escape");
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.run_until_parked();
+    assert!(!sample.read_with(cx, |s, _| s.flyout_open));
+    assert_eq!(
+        sample.read_with(cx, |s, _| s.dismisses.clone()),
+        vec![crate::DismissReason::Escape]
+    );
+    assert!(cx.update(|w, cx| sample.read(cx).link_focus.is_focused(w)));
+
+    // Open Flyout again and click outside: light-dismisses cleanly.
+    sample.update(cx, |s, cx| {
+        s.flyout_open = true;
+        cx.notify();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.run_until_parked();
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.simulate_click(point(px(10.), px(10.)), Modifiers::none());
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.run_until_parked();
+    assert!(!sample.read_with(cx, |s, _| s.flyout_open));
+    assert_eq!(
+        sample.read_with(cx, |s, _| s.dismisses.last().copied()),
+        Some(crate::DismissReason::LightDismiss)
+    );
+
+    // Automatic TeachingTip with preserve_focus keeps focus on the page link.
+    sample.update_in(cx, |s, w, cx| {
+        w.focus(&s.link_focus, cx);
+        s.tip_preserve_focus = true;
+        s.tip_open = true;
+        cx.notify();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.run_until_parked();
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(cx.update(|w, cx| sample.read(cx).link_focus.is_focused(w)));
+
+    // Clicking outside light-dismisses the TeachingTip.
+    cx.simulate_click(point(px(10.), px(10.)), Modifiers::none());
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.run_until_parked();
+    assert!(!sample.read_with(cx, |s, _| s.tip_open));
+    assert_eq!(
+        sample.read_with(cx, |s, _| s.dismisses.last().copied()),
+        Some(crate::DismissReason::LightDismiss)
+    );
+
+    // Unmounting the Flyout's anchor emits TargetLost and dismisses the Flyout.
+    sample.update(cx, |s, cx| {
+        s.flyout_open = true;
+        cx.notify();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.run_until_parked();
+    sample.update(cx, |s, cx| {
+        s.anchor_mounted = false;
+        cx.notify();
+    });
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.run_until_parked();
+    assert!(!sample.read_with(cx, |s, _| s.flyout_open));
+    assert_eq!(
+        sample.read_with(cx, |s, _| s.dismisses.last().copied()),
+        Some(crate::DismissReason::TargetLost)
+    );
+}

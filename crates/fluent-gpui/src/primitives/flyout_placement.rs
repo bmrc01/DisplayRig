@@ -159,6 +159,7 @@ fn try_placement(
     container: Bounds<Pixels>,
     major: MajorPlacement,
     just: Justification,
+    gap: f32,
 ) -> (Point<Pixels>, bool) {
     let (tx, ty, tw, th) = (
         f32::from(target.origin.x),
@@ -179,7 +180,7 @@ fn try_placement(
             th,
             major == MajorPlacement::Bottom,
             ch,
-            FLYOUT_MARGIN,
+            gap,
             ct,
             cb,
         );
@@ -191,7 +192,7 @@ fn try_placement(
             tw,
             major == MajorPlacement::Right,
             cw,
-            FLYOUT_MARGIN,
+            gap,
             cl,
             cr,
         );
@@ -206,6 +207,18 @@ pub(crate) fn place_around_target(
     target: Bounds<Pixels>,
     desired: Size<Pixels>,
     container: Bounds<Pixels>,
+) -> PlacementResult {
+    place_around_target_with_gap(mode, target, desired, container, FLYOUT_MARGIN)
+}
+
+/// Same as `place_around_target`, with a caller-specified gap between the target
+/// and popup (e.g. to leave room for a `TeachingTip` beak).
+pub(crate) fn place_around_target_with_gap(
+    mode: FlyoutPlacementMode,
+    target: Bounds<Pixels>,
+    desired: Size<Pixels>,
+    container: Bounds<Pixels>,
+    gap: f32,
 ) -> PlacementResult {
     let clamped = size(
         desired.width.min(container.size.width).max(px(1.)),
@@ -250,7 +263,7 @@ pub(crate) fn place_around_target(
         ],
         MajorPlacement::Full => unreachable!(),
     };
-    let (first_pos, fits) = try_placement(target, clamped, container, order[0], just);
+    let (first_pos, fits) = try_placement(target, clamped, container, order[0], just, gap);
     if fits {
         return PlacementResult {
             bounds: Bounds::new(first_pos, clamped),
@@ -258,7 +271,7 @@ pub(crate) fn place_around_target(
         };
     }
     for &fallback in &order[1..] {
-        let (pos, ok) = try_placement(target, clamped, container, fallback, just);
+        let (pos, ok) = try_placement(target, clamped, container, fallback, just, gap);
         if ok {
             return PlacementResult {
                 bounds: Bounds::new(pos, clamped),
@@ -271,6 +284,77 @@ pub(crate) fn place_around_target(
         bounds: Bounds::new(first_pos, clamped),
         major: order[0],
     }
+}
+
+/// Which edge of a `TeachingTip` card carries the beak pointing at the target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BeakSide {
+    /// Card is below the target; beak points upward from the card's top edge.
+    Top,
+    /// Card is above the target; beak points downward from the card's bottom edge.
+    Bottom,
+    /// Card is to the right of the target; beak points left from the card's left edge.
+    Left,
+    /// Card is to the left of the target; beak points right from the card's right edge.
+    Right,
+}
+
+impl PlacementResult {
+    /// True when the placed popup intersects the target rect (e.g. tight no-fit fallback).
+    pub(crate) fn overlaps(self, target: Bounds<Pixels>) -> bool {
+        self.bounds.left() < target.right()
+            && self.bounds.right() > target.left()
+            && self.bounds.top() < target.bottom()
+            && self.bounds.bottom() > target.top()
+    }
+}
+
+/// Compute the beak edge and center offset along that edge from the resolved
+/// placement and target center. Returns `None` when the target is offscreen,
+/// overlapped by a no-fit fallback, or the card edge is too small for the beak.
+pub(crate) fn resolve_beak(
+    placed: PlacementResult,
+    target: Bounds<Pixels>,
+    visible_area: Bounds<Pixels>,
+    corner_radius: f32,
+    beak_half: f32,
+) -> Option<(BeakSide, f32)> {
+    // Suppress tail if the target is completely outside the visible container or overlapped.
+    let target_visible = target.right() > visible_area.left()
+        && target.left() < visible_area.right()
+        && target.bottom() > visible_area.top()
+        && target.top() < visible_area.bottom();
+    if !target_visible || placed.overlaps(target) {
+        return None;
+    }
+    let side = match placed.major {
+        MajorPlacement::Top => BeakSide::Bottom,
+        MajorPlacement::Bottom => BeakSide::Top,
+        MajorPlacement::Left => BeakSide::Right,
+        MajorPlacement::Right => BeakSide::Left,
+        MajorPlacement::Full => return None,
+    };
+    let margin = corner_radius + beak_half + 2.;
+    let (extent, raw_center) = match side {
+        BeakSide::Top | BeakSide::Bottom => {
+            let target_cx = f32::from(target.origin.x + target.size.width * 0.5);
+            (
+                f32::from(placed.bounds.size.width),
+                target_cx - f32::from(placed.bounds.origin.x),
+            )
+        }
+        BeakSide::Left | BeakSide::Right => {
+            let target_cy = f32::from(target.origin.y + target.size.height * 0.5);
+            (
+                f32::from(placed.bounds.size.height),
+                target_cy - f32::from(placed.bounds.origin.y),
+            )
+        }
+    };
+    if extent < margin * 2. {
+        return None;
+    }
+    Some((side, raw_center.clamp(margin, extent - margin)))
 }
 
 /// Port of `FlyoutBase::UpdateTargetPosition` for point-anchored context menus.
@@ -636,5 +720,50 @@ mod tests {
         let r0 = reduced.sample(200., start, true);
         assert_eq!(r0.visible_height, 200.);
         assert!(!r0.animating);
+    }
+
+    #[test]
+    fn resolve_beak_handles_all_four_directions_clamping_offscreen_and_overlap() {
+        let container = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.)));
+        let card = size(px(280.), px(120.));
+        let gap = 10.;
+
+        for (mode, expected_side) in [
+            (FlyoutPlacementMode::Top, BeakSide::Bottom),
+            (FlyoutPlacementMode::Bottom, BeakSide::Top),
+            (FlyoutPlacementMode::Left, BeakSide::Right),
+            (FlyoutPlacementMode::Right, BeakSide::Left),
+        ] {
+            let target = Bounds::new(point(px(360.), px(280.)), size(px(80.), px(32.)));
+            let placed = place_around_target_with_gap(mode, target, card, container, gap);
+            let (side, center) =
+                resolve_beak(placed, target, container, 8., 8.).expect("beak visible");
+            assert_eq!(side, expected_side);
+            assert!(center >= 18.);
+        }
+
+        // Clamps beak away from rounded corners when target sits near container edge.
+        let left_edge = Bounds::new(point(px(4.), px(200.)), size(px(16.), px(24.)));
+        let placed = place_around_target_with_gap(
+            FlyoutPlacementMode::Bottom,
+            left_edge,
+            card,
+            container,
+            gap,
+        );
+        let (side, center) = resolve_beak(placed, left_edge, container, 8., 8.).expect("clamped");
+        assert_eq!(side, BeakSide::Top);
+        assert_eq!(center, 18.);
+
+        // Suppresses beak when target is scrolled offscreen.
+        let offscreen = Bounds::new(point(px(200.), px(-60.)), size(px(80.), px(32.)));
+        assert_eq!(resolve_beak(placed, offscreen, container, 8., 8.), None);
+
+        // Suppresses beak when tight container forces no-fit overlap.
+        let tiny = Bounds::new(point(px(0.), px(0.)), size(px(300.), px(150.)));
+        let mid = Bounds::new(point(px(100.), px(60.)), size(px(100.), px(32.)));
+        let overlapped = place_around_target_with_gap(FlyoutPlacementMode::Top, mid, card, tiny, gap);
+        assert!(overlapped.overlaps(mid));
+        assert_eq!(resolve_beak(overlapped, mid, tiny, 8., 8.), None);
     }
 }
