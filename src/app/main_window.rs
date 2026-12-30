@@ -164,6 +164,7 @@ impl Render for DisplayPanel {
                         cx.stop_propagation();
                     } else if event.keystroke.key == "escape" {
                         if panel.cancel_shortcut_capture(window, cx)
+                            || panel.dismiss_overlay_on_escape()
                             || panel.navigation.dismiss_overlay()
                         {
                             cx.stop_propagation();
@@ -347,6 +348,15 @@ impl Render for DisplayPanel {
                                 }),
                         ),
                 )
+            })
+            .when_some(self.home_power_confirm_flyout(theme, cx), |el, flyout| {
+                el.child(flyout)
+            })
+            .when_some(self.sdr_help_flyout(theme, cx), |el, flyout| {
+                el.child(flyout)
+            })
+            .when_some(self.active_teaching_tip(theme, window, cx), |el, tip| {
+                el.child(tip)
             })
             .when_some(self.profile_action_dialog(theme, cx), |el, dialog| {
                 el.child(dialog)

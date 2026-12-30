@@ -73,6 +73,7 @@ impl DisplayPanel {
             && !self.switching
             && self.hotkeys.is_some()
         {
+            self.dismiss_transient_overlays();
             self.shortcut_edit_error = None;
             self.shortcut_capture_token = self.shortcut_capture_token.wrapping_add(1);
             let token = self.shortcut_capture_token;
@@ -338,6 +339,10 @@ impl DisplayPanel {
                 .icon(icon(glyph, 12.))
                 .label(label)
         };
+        let is_profile_shortcut = matches!(
+            capture.target,
+            ShortcutTarget::Profile | ShortcutTarget::Global(Action::Profile(_))
+        );
         let content = div()
             .on_key_down(cx.listener(move |panel, event: &KeyDownEvent, window, cx| {
                 if event.is_held
@@ -366,6 +371,14 @@ impl DisplayPanel {
             .flex_col()
             .w(px(415.))
             .child(div().mt_3().child(tr!("shortcut_modifier")))
+            .when(is_profile_shortcut, |el| {
+                el.child(
+                    theme
+                        .muted()
+                        .mt_1()
+                        .child(tr!("profile_shortcut_immediate_hint")),
+                )
+            })
             .child(
                 div()
                     .id("shortcut-recording-area")
@@ -486,11 +499,17 @@ impl DisplayPanel {
             .as_ref()
             .map_or(&defaults, |profiles| &profiles.shortcuts);
         page(tr!("shortcuts"))
-            .children(self.guide_tip(super::quick_guide::GuideTip::Shortcuts, theme, cx))
             .when_some(self.shortcut_service_error.as_ref(), |el, error| {
                 el.child(theme.muted().text_color(theme.error).child(error.clone()))
             })
-            .child(section_title(tr!("brightness")).mb_1())
+            .child(
+                div()
+                    .relative()
+                    .mb_2()
+                    .child(section_title(tr!("brightness")))
+                    .child(theme.muted().child(tr!("brightness_shortcuts_hint")))
+                    .child(self.anchors.shortcuts_section.measure()),
+            )
             .children([Action::Decrease, Action::Increase].map(|action| {
                 let chord = settings.chord(&action);
                 self.shortcut_row(ShortcutTarget::Global(action), chord, theme, cx)
@@ -628,47 +647,52 @@ impl DisplayPanel {
         let description = (target == ShortcutTarget::Profile).then(|| tr!("optional_hint").into());
         let record = target.clone();
         let invalid_registration = registration_error.is_some();
+        let is_primary_shortcut = target == ShortcutTarget::Global(Action::Decrease);
+        let button_title = title.clone();
+        let button = theme
+            .styled_button(
+                format!("assign-{title}"),
+                if chord.is_some() {
+                    ButtonStyle::Subtle
+                } else {
+                    ButtonStyle::Standard
+                },
+                enabled,
+                cx.listener(move |panel, _, window, cx| {
+                    panel.start_shortcut_capture(&record, chord, window, cx);
+                }),
+            )
+            .customize(move |el| {
+                el.aria_label(chord.map_or_else(
+                    || tr!("assign_for", title = button_title),
+                    |chord| tr!("change_for", title = button_title, chord = chord),
+                ))
+                .when_some(chord, |el, chord| {
+                    el.px_1()
+                        .gap_1()
+                        .children(chord.key_labels().map(|label| {
+                            shortcut_keycap(label, theme, invalid_registration, false)
+                        }))
+                        .child(div().px_1().child(icon("\u{e70f}", 12.)))
+                })
+                .when(chord.is_none(), |el| {
+                    el.child(icon("\u{e710}", 12.)).child(tr!("assign"))
+                })
+            });
+        let trigger: gpui::AnyElement = if is_primary_shortcut && enabled {
+            div()
+                .relative()
+                .child(button)
+                .child(self.anchors.shortcuts_primary.measure())
+                .into_any_element()
+        } else {
+            button.into_any_element()
+        };
         theme
             .control_card(
                 theme
-                    .control_row(icon(glyph, 20.), title.clone(), description)
-                    .child(
-                        theme
-                            .styled_button(
-                                format!("assign-{title}"),
-                                if chord.is_some() {
-                                    ButtonStyle::Subtle
-                                } else {
-                                    ButtonStyle::Standard
-                                },
-                                enabled,
-                                cx.listener(move |panel, _, window, cx| {
-                                    panel.start_shortcut_capture(&record, chord, window, cx);
-                                }),
-                            )
-                            .customize(move |el| {
-                                el.aria_label(chord.map_or_else(
-                                    || tr!("assign_for", title = title),
-                                    |chord| tr!("change_for", title = title, chord = chord),
-                                ))
-                                .when_some(chord, |el, chord| {
-                                    el.px_1()
-                                        .gap_1()
-                                        .children(chord.key_labels().map(|label| {
-                                            shortcut_keycap(
-                                                label,
-                                                theme,
-                                                invalid_registration,
-                                                false,
-                                            )
-                                        }))
-                                        .child(div().px_1().child(icon("\u{e70f}", 12.)))
-                                })
-                                .when(chord.is_none(), |el| {
-                                    el.child(icon("\u{e710}", 12.)).child(tr!("assign"))
-                                })
-                            }),
-                    ),
+                    .control_row(icon(glyph, 20.), title, description)
+                    .child(trigger),
             )
             .when_some(error, |el, error| {
                 el.child(

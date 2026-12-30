@@ -21,6 +21,17 @@ pub(in crate::app) fn monitor_off_button(
     label: String,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> fluent_gpui::Button {
+    monitor_off_button_with_tooltip(id, theme, enabled, label, true, on_click)
+}
+
+pub(in crate::app) fn monitor_off_button_with_tooltip(
+    id: gpui::SharedString,
+    theme: Theme,
+    enabled: bool,
+    label: String,
+    show_tooltip: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> fluent_gpui::Button {
     let tooltip = label.clone();
     theme
         .styled_button(id, ButtonStyle::Subtle, enabled, on_click)
@@ -29,9 +40,11 @@ pub(in crate::app) fn monitor_off_button(
                 .px_0()
                 .flex_shrink_0()
                 .aria_label(label)
-                .tooltip(move |_, cx| {
-                    cx.new(|_| fluent_gpui::FluentTooltip::new(tooltip.clone(), theme.light))
-                        .into()
+                .when(show_tooltip, |el| {
+                    el.tooltip(move |_, cx| {
+                        cx.new(|_| fluent_gpui::FluentTooltip::new(tooltip.clone(), theme.light))
+                            .into()
+                    })
                 })
         })
         .icon(monitor_off_icon())

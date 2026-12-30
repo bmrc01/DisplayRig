@@ -174,6 +174,7 @@ impl DisplayPanel {
                             cx,
                         ),
                         4 => {
+                            panel.dismiss_transient_overlays();
                             panel.delete_profile = Some(name);
                             cx.notify();
                         }
@@ -188,6 +189,7 @@ impl DisplayPanel {
     }
 
     pub(in crate::app) fn cancel_editor(&mut self, action: DiscardAction, cx: &mut Context<Self>) {
+        self.dismiss_transient_overlays();
         if self
             .editor
             .as_ref()

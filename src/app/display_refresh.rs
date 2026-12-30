@@ -206,6 +206,13 @@ impl DisplayPanel {
                 }
                 match result.1 {
                     Ok(profiles) => {
+                        if !panel.initial_profiles_checked {
+                            panel.initial_profiles_checked = true;
+                            if !profiles.entries.is_empty() && !panel.app_settings.seen_profile_tip
+                            {
+                                panel.update_app_settings(|s| s.seen_profile_tip = true, cx);
+                            }
+                        }
                         panel.profiles = Some(profiles);
                         panel.sync_shortcuts();
                     }
@@ -246,10 +253,29 @@ impl DisplayPanel {
                     display.active && display.power_control.is_some() && !display.power_on
                 });
                 self.snapshot_loaded = true;
+                if let Some(confirm) = &self.home_power_confirm
+                    && confirm.target.ids.iter().all(|id| {
+                        !self
+                            .displays
+                            .iter()
+                            .any(|d| d.id == *id && d.active && d.can_power_off())
+                    })
+                {
+                    self.home_power_confirm = None;
+                }
+                if let Some(sdr_id) = &self.sdr_help_display
+                    && !self.displays.iter().any(|d| {
+                        d.id == *sdr_id && d.active && d.settings.hdr_enabled == Some(true)
+                    })
+                {
+                    self.sdr_help_display = None;
+                }
             }
             Err(error) => {
                 self.displays.clear();
                 self.active = None;
+                self.home_power_confirm = None;
+                self.sdr_help_display = None;
                 self.power_controls_fresh = false;
                 self.power_refresh_needed = false;
                 self.snapshot_loaded = false;

@@ -140,13 +140,67 @@ impl DisplayPanel {
             theme,
             cx,
         );
+        let sdr_help_id = display.id.clone();
+        let sdr_help_anchor = self.anchors.sdr_help_button(&display.id);
+        let sdr_help_open = self.sdr_help_display.as_deref() == Some(display.id.as_str());
         controls.child(
             div()
                 .flex()
                 .gap_2()
                 .when(wide, |row| row.items_center().justify_between())
                 .when(!wide, |row| row.flex_col())
-                .child(tr!("sdr_brightness"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(tr!("sdr_brightness"))
+                        .child(
+                            div()
+                                .relative()
+                                .child(
+                                    theme
+                                        .styled_button(
+                                            SharedString::from(format!("sdr-help-{sdr_help_id}")),
+                                            ButtonStyle::Subtle,
+                                            true,
+                                            cx.listener(move |panel, _, _, cx| {
+                                                if panel.sdr_help_display.as_deref()
+                                                    == Some(sdr_help_id.as_str())
+                                                {
+                                                    panel.sdr_help_display = None;
+                                                } else {
+                                                    panel.dismiss_transient_overlays();
+                                                    panel.sdr_help_display =
+                                                        Some(sdr_help_id.clone());
+                                                }
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .icon(icon("\u{e946}", 13.))
+                                        .customize(move |el| {
+                                            el.w(px(24.))
+                                                .h(px(24.))
+                                                .px_0()
+                                                .py_0()
+                                                .aria_label(tr!("sdr_help_label"))
+                                                .aria_expanded(sdr_help_open)
+                                                .when(!sdr_help_open, |el| {
+                                                    el.tooltip(move |_, cx| {
+                                                        cx.new(|_| {
+                                                            fluent_gpui::FluentTooltip::new(
+                                                                tr!("sdr_help_label"),
+                                                                theme.light,
+                                                            )
+                                                        })
+                                                        .into()
+                                                    })
+                                                })
+                                        }),
+                                )
+                                .child(sdr_help_anchor.measure()),
+                        ),
+                )
                 .child(
                     div()
                         .flex()
@@ -186,13 +240,22 @@ impl DisplayPanel {
         let id = display.id.clone();
         let power = can_power_off.then(|| {
             let id = id.clone();
-            monitor_power::monitor_off_button(
-                SharedString::from(format!("home-monitor-off-{id}")),
-                theme,
-                ready,
-                monitor_power::monitor_off_label(display, ready),
-                cx.listener(move |panel, _, _, cx| panel.power_off(Some(id.clone()), cx)),
-            )
+            let anchor = self.anchors.power_button(&display.id);
+            let show_tooltip = self.home_power_confirm.is_none();
+            div()
+                .relative()
+                .flex_shrink_0()
+                .child(monitor_power::monitor_off_button_with_tooltip(
+                    SharedString::from(format!("home-monitor-off-{id}")),
+                    theme,
+                    ready,
+                    monitor_power::monitor_off_label(display, ready),
+                    show_tooltip,
+                    cx.listener(move |panel, _, window, cx| {
+                        panel.request_home_power_off(id.clone(), window, cx)
+                    }),
+                ))
+                .child(anchor.measure())
         });
         let checking_brightness = display.brightness.is_none() && self.is_brightness_checking();
         let help_open = display.brightness.is_none()
@@ -212,24 +275,25 @@ impl DisplayPanel {
             control = control
                 .child(theme.muted().child(tr!("brightness_unavailable")))
                 .child(
-                    theme
-                        .styled_button(
-                            SharedString::from(format!("brightness-help-{}", display.id)),
-                            ButtonStyle::Subtle,
-                            true,
-                            cx.listener(move |panel, _, _, cx| {
-                                if !panel.brightness_help_open.remove(&toggle_id) {
-                                    panel.brightness_help_open.insert(toggle_id.clone());
-                                }
-                                cx.notify();
-                            }),
-                        )
-                        .label(if help_open {
+                    fluent_gpui::HyperlinkButton::new(
+                        SharedString::from(format!("brightness-help-{}", display.id)),
+                        if help_open {
                             tr!("hide_details")
                         } else {
                             tr!("learn_more")
-                        })
-                        .customize(|el| el.px_2().text_size(px(12.))),
+                        },
+                    )
+                    .compact(true)
+                    .role(gpui::Role::Button)
+                    .light_theme(theme.light)
+                    .with_accent(theme.accent)
+                    .customize(move |el| el.aria_expanded(help_open))
+                    .on_click(cx.listener(move |panel, _, _, cx| {
+                        if !panel.brightness_help_open.remove(&toggle_id) {
+                            panel.brightness_help_open.insert(toggle_id.clone());
+                        }
+                        cx.notify();
+                    })),
                 );
         }
         let recovering = display.brightness.is_none()
@@ -307,7 +371,12 @@ impl DisplayPanel {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(section_title(tr!("brightness")))
+                    .child(
+                        div()
+                            .relative()
+                            .child(section_title(tr!("brightness")))
+                            .child(self.anchors.brightness_section.measure()),
+                    )
                     .child(
                         theme
                             .styled_button(
@@ -345,10 +414,12 @@ impl DisplayPanel {
                     .gap_3()
                     .child(
                         div()
+                            .relative()
                             .child(section_title(tr!("profiles")))
                             .when(custom, |el| {
                                 el.child(theme.muted().child(tr!("custom_layout")))
-                            }),
+                            })
+                            .child(self.anchors.profiles_section.measure()),
                     )
                     .when(!no_profiles, |el| {
                         el.child(
@@ -453,41 +524,48 @@ impl DisplayPanel {
                                 let label = tr!("apply_named", name = name);
                                 move |el| el.aria_label(label)
                             });
+                        let profile_anchor = self.anchors.profile_card(name);
                         self.profile_menu(name, index, theme, cx, move |more| {
-                            theme.card().relative().child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .when(active, |el| {
-                                        el.child(
+                            theme
+                                .card()
+                                .relative()
+                                .child(profile_anchor.measure())
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_3()
+                                        .when(active, |el| {
+                                            el.child(
+                                                div()
+                                                    .absolute()
+                                                    .left(px(-16.))
+                                                    .w(px(3.))
+                                                    .h(px(24.))
+                                                    .rounded_full()
+                                                    .bg(theme.accent),
+                                            )
+                                        })
+                                        .child(thumb)
+                                        .child(
                                             div()
-                                                .absolute()
-                                                .left(px(-16.))
-                                                .w(px(3.))
-                                                .h(px(24.))
-                                                .rounded_full()
-                                                .bg(theme.accent),
+                                                .flex_1()
+                                                .min_w_0()
+                                                .child(div().truncate().child(title))
+                                                .child(theme.muted().truncate().child(subtitle)),
                                         )
-                                    })
-                                    .child(thumb)
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(div().truncate().child(title))
-                                            .child(theme.muted().truncate().child(subtitle)),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .when(active, |el| el.child(in_use_badge(theme, 14.)))
-                                            .when(!active && !missing, |el| el.child(apply))
-                                            .child(more),
-                                    ),
-                            )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .when(active, |el| {
+                                                    el.child(in_use_badge(theme, 14.))
+                                                })
+                                                .when(!active && !missing, |el| el.child(apply))
+                                                .child(more),
+                                        ),
+                                )
                         })
                     }),
             )

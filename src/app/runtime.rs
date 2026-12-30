@@ -100,6 +100,8 @@ pub(crate) fn run(first_run: bool, packaged: bool) {
                                 panel.shortcuts_scroll = Scrollbar::default();
 
                                 panel.shortcut_capture = None;
+                                panel.dismiss_transient_overlays();
+                                panel.anchors.clear_all();
                             });
                         }
                     }
@@ -464,18 +466,21 @@ impl WindowManager {
                 });
             }
             Command::OpenHome | Command::OpenOnboarding => {
+                let start_tour = matches!(command, Command::OpenOnboarding);
                 cx.update(|cx| {
                     let mut this = ui.borrow_mut();
                     this.destroy_tray_menu(cx);
                     this.destroy_tray_brightness(cx);
                     this.destroy_brightness_hud(cx);
-                    if matches!(command, Command::OpenOnboarding) {
-                        this.panel(cx).update(cx, |panel, _| {
-                            panel.quick_guide = super::pages::QuickGuide::enabled();
-                        });
-                    }
                 });
                 Self::open_main(ui, Page::Home, cx).await?;
+                if start_tour {
+                    cx.update(|cx| {
+                        if let Some(panel) = &ui.borrow().panel {
+                            panel.update(cx, DisplayPanel::maybe_start_onboarding_tour);
+                        }
+                    });
+                }
             }
             Command::PreviewProfile(name) => {
                 let prepared = cx.update(|cx| -> Result<_> {

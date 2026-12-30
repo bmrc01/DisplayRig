@@ -21,6 +21,11 @@ use tempfile::NamedTempFile;
 pub(in crate::app) struct AppSettings {
     pub language: Language,
     pub show_brightness_flyout: bool,
+    pub seen_welcome_tour: bool,
+    pub seen_profile_tip: bool,
+    pub seen_shortcuts_tip: bool,
+    pub skip_power_off_confirm: bool,
+    pub skip_power_off_all_confirm: bool,
 }
 
 impl Default for AppSettings {
@@ -28,6 +33,11 @@ impl Default for AppSettings {
         Self {
             language: Language::default(),
             show_brightness_flyout: true,
+            seen_welcome_tour: false,
+            seen_profile_tip: false,
+            seen_shortcuts_tip: false,
+            skip_power_off_confirm: false,
+            skip_power_off_all_confirm: false,
         }
     }
 }
@@ -87,7 +97,7 @@ impl DisplayPanel {
                         .child(theme.button(
                             "show-quick-guide",
                             tr!("show_tips"),
-                            !self.busy && !self.switching,
+                            !self.busy && !self.switching && self.editor.is_none(),
                             cx.listener(|panel, _, _, cx| panel.show_quick_guide(cx)),
                         )),
                 ),
@@ -211,15 +221,34 @@ impl DisplayPanel {
             .child(section_title(tr!("related")).mt_5().mb_1())
             .child(
                 gpui::div().flex().child(
-                    gpui::div()
-                        .id("privacy-policy")
-                        .cursor_pointer()
-                        .text_color(theme.accent)
-                        .hover(|style| style.underline())
-                        .child(tr!("privacy"))
+                    fluent_gpui::HyperlinkButton::new("privacy-policy", tr!("privacy"))
+                        .compact(true)
+                        .light_theme(theme.light)
+                        .with_accent(theme.accent)
                         .on_click(|_, _, cx| cx.open_url(crate::analytics::POLICY)),
                 ),
             )
+    }
+
+    pub(in crate::app) fn update_app_settings(
+        &mut self,
+        update: impl FnOnce(&mut AppSettings),
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut next = self.app_settings;
+        update(&mut next);
+        if next == self.app_settings {
+            return true;
+        }
+        if !self.preview_mock
+            && let Err(error) = next.save()
+        {
+            self.report_error(error);
+            return false;
+        }
+        self.app_settings = next;
+        cx.notify();
+        true
     }
 
     fn language_picker(&self, theme: Theme, cx: &Context<Self>) -> Div {
@@ -479,18 +508,30 @@ mod tests {
         assert!(AppSettings::load_from(&path).show_brightness_flyout);
 
         let disabled = AppSettings {
-            language: Language::default(),
             show_brightness_flyout: false,
+            ..AppSettings::default()
         };
         disabled.save_to(&path)?;
         assert_eq!(AppSettings::load_from(&path), disabled);
 
         let enabled = AppSettings {
-            language: Language::default(),
             show_brightness_flyout: true,
+            ..AppSettings::default()
         };
         enabled.save_to(&path)?;
         assert_eq!(AppSettings::load_from(&path), enabled);
+
+        let custom = AppSettings {
+            language: Language::Portuguese,
+            show_brightness_flyout: false,
+            seen_welcome_tour: true,
+            seen_profile_tip: true,
+            seen_shortcuts_tip: true,
+            skip_power_off_confirm: true,
+            skip_power_off_all_confirm: false,
+        };
+        custom.save_to(&path)?;
+        assert_eq!(AppSettings::load_from(&path), custom);
 
         fs::write(&path, "not valid json")?;
         assert_eq!(AppSettings::load_from(&path), AppSettings::default());

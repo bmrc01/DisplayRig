@@ -5,4 +5,4 @@ pub(super) mod profile_editor;
 mod quick_guide;
 pub(super) mod settings;
 pub(super) mod shortcuts;
-pub(super) use quick_guide::QuickGuide;
+pub(super) use quick_guide::{QuickGuide, UiAnchors};

@@ -12,7 +12,7 @@ fn clamped_content_width(viewport_width: f32, nav_inset: f32) -> f32 {
     (viewport_width - nav_inset).min(PAGE_MAX_WIDTH + 2. * PAGE_PADDING)
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum Page {
     #[default]
     Home,
@@ -25,6 +25,7 @@ impl DisplayPanel {
         self.page = page;
         self.shortcut_capture = None;
         self.navigation.dismiss_overlay();
+        self.handle_navigation_overlays(page, cx);
         if page == Page::Settings {
             self.settings_icon.invoke(cx);
         }
